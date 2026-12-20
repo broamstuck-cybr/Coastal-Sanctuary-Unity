@@ -9,13 +9,13 @@ TerrainLayer:
   m_Name: CoastalCliffs
   m_DiffuseTexture: {fileID: 2800000, guid: e3a549ac891be3d508a1162d3ecbf451, type: 3}
   m_NormalMapTexture: {fileID: 2800000, guid: ed1526d7b9d9875deac231f0b8123d76, type: 3}
-  m_MaskMapTexture: {fileID: 0}
+  m_MaskMapTexture: {fileID: 2800000, guid: 1d59106ef153f3a60af4b0b761cc0f7b, type: 3}
   m_TileSize: {x: 24, y: 24}
   m_TileOffset: {x: 0, y: 0}
   m_Specular: {r: 0, g: 0, b: 0, a: 0}
   m_Metallic: 0
-  m_Smoothness: 0.06
-  m_NormalScale: 0.92
+  m_Smoothness: 0.05
+  m_NormalScale: 0.85
   m_DiffuseRemapMin: {x: 0, y: 0, z: 0, w: 0}
   m_DiffuseRemapMax: {x: 1, y: 1, z: 1, w: 1}
   m_MaskMapRemapMin: {x: 0, y: 0, z: 0, w: 0}

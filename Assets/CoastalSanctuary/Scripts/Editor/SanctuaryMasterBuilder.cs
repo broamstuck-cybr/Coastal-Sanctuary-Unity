@@ -161,6 +161,8 @@ namespace CoastalSanctuary.Editor
                     visual.IsGoddess = i == RoxieIndex;
                     visual.UpgradeMaterials(Materials + "/Heroes/" + HeroNames[i]);
 
+                    GetOrAdd<HeroSecondaryMotion>(hero);
+
                     if (i == RoxieIndex && astrolabe != null)
                     {
                         GameObject weapon = InstantiateModel(astrolabe, hero.transform);
@@ -195,6 +197,19 @@ namespace CoastalSanctuary.Editor
                 Camera camera = CreateMainCamera(player.transform);
                 var rig = GetOrAdd<GenshinCameraRig>(camera.gameObject);
 
+                // Plaza HDR ReflectionProbe for metallic bronze rails, Starblade steel, obsidian Boss 2204, and wet stone
+                var probeGo = new GameObject("PlazaHDRReflectionProbe");
+                probeGo.transform.position = new Vector3(0f, 4.5f, 0f);
+                var probe = probeGo.AddComponent<ReflectionProbe>();
+                probe.mode = ReflectionProbeMode.Realtime;
+                probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
+                probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
+                probe.resolution = 256;
+                probe.hdr = true;
+                probe.boxProjection = true;
+                probe.size = new Vector3(85f, 36f, 85f);
+                probe.intensity = 1.05f;
+
                 rig.GameplayTarget = player.transform;
                 rig.ShowcaseTarget = world.ShowcasePedestal;
                 rig.FreeLookEnabled = true;
@@ -214,22 +229,63 @@ namespace CoastalSanctuary.Editor
                 boss.PlayerTransform = player.transform;
                 boss.CombatController = combat;
 
+                var bossSO = new SerializedObject(boss);
                 string bossGlbPath = Root + "/Art/ColabA100/boss_2204_a100.glb";
-                AssetDatabase.ImportAsset(bossGlbPath, ImportAssetOptions.ForceSynchronousImport);
-                GameObject bossPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(bossGlbPath);
-                if (bossPrefab != null)
+                if (File.Exists(bossGlbPath))
                 {
-                    var bossSO = new SerializedObject(boss);
+                    AssetDatabase.ImportAsset(bossGlbPath, ImportAssetOptions.ForceSynchronousImport);
+                    GameObject bossPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(bossGlbPath);
                     SerializedProperty bossModelProp = bossSO.FindProperty("boss2204Model");
-                    if (bossModelProp != null)
-                    {
+                    if (bossPrefab != null && bossModelProp != null)
                         bossModelProp.objectReferenceValue = bossPrefab;
-                        bossSO.ApplyModifiedPropertiesWithoutUndo();
-                    }
                 }
+                string eliteGlbPath = Root + "/Art/ColabA100/elite_rift_sentinel_a100.glb";
+                if (File.Exists(eliteGlbPath))
+                {
+                    AssetDatabase.ImportAsset(eliteGlbPath, ImportAssetOptions.ForceSynchronousImport);
+                    GameObject elitePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(eliteGlbPath);
+                    SerializedProperty eliteModelProp = bossSO.FindProperty("eliteSentinelModel");
+                    if (elitePrefab != null && eliteModelProp != null)
+                        eliteModelProp.objectReferenceValue = elitePrefab;
+                }
+                bossSO.ApplyModifiedPropertiesWithoutUndo();
 
                 ui.LoadingArtwork = loading;
                 ui.HeroPortraits = portraits;
+                ui.EquipmentIcons = LoadSpriteBatch(UI + "/Icons", new[]
+                {
+                    "eq_weapon.png", "eq_armor.png", "eq_helm.png",
+                    "eq_boots.png", "eq_ring.png", "eq_amulet.png"
+                });
+                ui.RuneIcons = LoadSpriteBatch(UI + "/Icons", new[]
+                {
+                    "rune_atk.png", "rune_crit.png", "rune_hp.png",
+                    "rune_def.png", "rune_cdr.png", "rune_lifesteal.png"
+                });
+                ui.SkillIcons = LoadSpriteBatch(UI + "/Icons", new[]
+                {
+                    "skill_attack.png", "skill_q.png", "skill_w.png",
+                    "skill_e.png", "skill_r.png", "skill_dash.png"
+                });
+
+                var living = systems.AddComponent<SanctuaryLivingWorld>();
+                living.PlayerTransform = player.transform;
+                living.UIManager = ui;
+                living.HeroController = heroController;
+                living.CafeNpcModel = heroes.Length > 4 ? heroes[4] : null;
+                living.ForgeNpcModel = heroes.Length > 0 ? heroes[0] : null;
+                string chestGlb = Root + "/Art/ColabA100/sanctuary_treasure_chest_a100.glb";
+                if (File.Exists(chestGlb))
+                {
+                    AssetDatabase.ImportAsset(chestGlb, ImportAssetOptions.ForceSynchronousImport);
+                    living.TreasureChestModel = AssetDatabase.LoadAssetAtPath<GameObject>(chestGlb);
+                }
+                string bladeGlb = Root + "/Art/ColabA100/legendary_starblade_a100.glb";
+                if (File.Exists(bladeGlb))
+                {
+                    AssetDatabase.ImportAsset(bladeGlb, ImportAssetOptions.ForceSynchronousImport);
+                    living.StarbladeModel = AssetDatabase.LoadAssetAtPath<GameObject>(bladeGlb);
+                }
                 ui.Combat = combat;
                 ui.CameraRig = rig;
                 ui.Weather = world.WeatherManager;
@@ -473,10 +529,20 @@ namespace CoastalSanctuary.Editor
                 pipeline.supportsCameraDepthTexture = true;
                 pipeline.supportsCameraOpaqueTexture = true;
                 pipeline.shadowDistance = 100f;
+                pipeline.shadowCascadeCount = 4;
 
                 AssetDatabase.CreateAsset(pipeline, PipelinePath);
                 EditorUtility.SetDirty(pipeline);
                 AssetDatabase.SaveAssets();
+            }
+
+            pipeline.shadowCascadeCount = 4;
+            EditorUtility.SetDirty(pipeline);
+
+            var activeRenderer = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(RendererPath);
+            if (activeRenderer != null)
+            {
+                EnsureSSAO(activeRenderer);
             }
 
             if (GraphicsSettings.defaultRenderPipeline != pipeline)
@@ -484,6 +550,53 @@ namespace CoastalSanctuary.Editor
 
             if (QualitySettings.renderPipeline != pipeline)
                 QualitySettings.renderPipeline = pipeline;
+        }
+
+        private static void EnsureSSAO(UniversalRendererData renderer)
+        {
+            foreach (var f in renderer.rendererFeatures)
+            {
+                if (f != null && f.GetType().Name.Contains("ScreenSpaceAmbientOcclusion"))
+                    return;
+            }
+            var ssaoType = typeof(UniversalRendererData).Assembly.GetType(
+                "UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion");
+            if (ssaoType == null) return;
+            var feature = ScriptableObject.CreateInstance(ssaoType) as ScriptableRendererFeature;
+            if (feature == null) return;
+            feature.name = "ScreenSpaceAmbientOcclusion";
+            var so = new SerializedObject(feature);
+            var settingsProp = so.FindProperty("m_Settings");
+            if (settingsProp != null)
+            {
+                var intensity = settingsProp.FindPropertyRelative("Intensity");
+                if (intensity != null) intensity.floatValue = 0.42f;
+                var radius = settingsProp.FindPropertyRelative("Radius");
+                if (radius != null) radius.floatValue = 0.35f;
+                var direct = settingsProp.FindPropertyRelative("DirectLightingStrength");
+                if (direct != null) direct.floatValue = 0.25f;
+                var down = settingsProp.FindPropertyRelative("Downsample");
+                if (down != null) down.boolValue = false;
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+            AssetDatabase.AddObjectToAsset(feature, renderer);
+            renderer.rendererFeatures.Add(feature);
+            renderer.SetDirty();
+            EditorUtility.SetDirty(renderer);
+            AssetDatabase.SaveAssets();
+        }
+
+        private static Sprite[] LoadSpriteBatch(string folder, string[] fileNames)
+        {
+            var sprites = new Sprite[fileNames.Length];
+            for (int i = 0; i < fileNames.Length; i++)
+            {
+                string path = folder + "/" + fileNames[i];
+                if (!File.Exists(path)) continue;
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                sprites[i] = ImportSprite(path, 256);
+            }
+            return sprites;
         }
 
         private static Sprite ImportSprite(string path, int maxSize)

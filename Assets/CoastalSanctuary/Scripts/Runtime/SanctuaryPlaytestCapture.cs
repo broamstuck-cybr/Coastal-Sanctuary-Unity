@@ -62,8 +62,25 @@ namespace CoastalSanctuary.Runtime
                 yield return new WaitForEndOfFrame();
                 CaptureFile("08-playmode-equipment-runes-ui.png");
 
+                ui.OpenModalForPreview("shop");
+                for (int i = 0; i < 10; i++) yield return null;
+                yield return new WaitForEndOfFrame();
+                CaptureFile("11-playmode-shop-forge-ui.png");
+
                 ui.OpenModalForPreview("none");
                 for (int i = 0; i < 8; i++) yield return null;
+            }
+
+            // 2b. Living-world view showing Café NPC, Treasure Chest, Stone Lanterns, Harbor Statue & Seagulls
+            if (cam != null)
+            {
+                if (rig != null) rig.enabled = false;
+                cam.transform.position = new Vector3(-2.5f, 5.8f, -15.2f);
+                cam.transform.LookAt(new Vector3(1.5f, 1.8f, 1.2f));
+                cam.fieldOfView = 50f;
+                for (int i = 0; i < 12; i++) yield return null;
+                yield return new WaitForEndOfFrame();
+                CaptureFile("12-living-world-chests-npcs.png");
             }
 
             // 3. Front close-up of Roxie in animated Idle stance (zero T-pose!)
@@ -86,13 +103,14 @@ namespace CoastalSanctuary.Runtime
             if (boss != null && cam != null && combat != null)
             {
                 boss.StartMode(GameModeType.WorldBoss, 0, 0, StageDifficulty.Normal, 1);
-                for (int i = 0; i < 20; i++) yield return null;
+                for (int i = 0; i < 16; i++) yield return null;
+                combat.TriggerSkill(1);
                 boss.ApplyPlayerAttack(combat.transform.position + combat.transform.forward * 2f, 8f, 120f, false, true);
                 Vector3 basePos = combat.transform.position;
                 cam.transform.position = basePos + new Vector3(-5.5f, 3.8f, -6.5f);
                 cam.transform.LookAt(basePos + new Vector3(0f, 1.8f, 5.5f));
                 cam.fieldOfView = 48f;
-                for (int i = 0; i < 12; i++) yield return null;
+                for (int i = 0; i < 8; i++) yield return null;
                 yield return new WaitForEndOfFrame();
                 CaptureFile("07-playmode-boss2204-combat.png");
             }

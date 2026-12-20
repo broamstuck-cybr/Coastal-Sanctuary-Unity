@@ -132,6 +132,8 @@ namespace CoastalSanctuary.Editor
             public Texture2D SandNormal;
             public Texture2D GrassAlbedo;
             public Texture2D GrassNormal;
+            public Texture2D TerrainMatteMask;
+            public Texture2D TerrainWetSandMask;
         }
 
         private readonly struct FoliagePlacement
@@ -206,6 +208,8 @@ namespace CoastalSanctuary.Editor
                     root, foliageFilter, materials[5], landscape);
 
                 BuildOptionalOverlooks(root, landscape);
+
+                BuildShorelineDetails(root, landscape, materials[7], meta.waterline);
 
                 WaterRefs water = BuildWater(
                     root, waterMat, mirrorShader, textures, meta.waterline);
@@ -417,7 +421,11 @@ namespace CoastalSanctuary.Editor
                 GrassAlbedo = ImportTexture(
                     PbrPath, "terrain_moss_grass_albedo", true),
                 GrassNormal = ImportTexture(
-                    PbrPath, "terrain_moss_grass_normal", false, true)
+                    PbrPath, "terrain_moss_grass_normal", false, true),
+                TerrainMatteMask = ImportTexture(
+                    PbrPath, "terrain_matte_mask", false),
+                TerrainWetSandMask = ImportTexture(
+                    PbrPath, "terrain_wetsand_mask", false)
             };
         }
 
@@ -845,19 +853,23 @@ namespace CoastalSanctuary.Editor
             {
                 TerrainLayerAsset(
                     "CoastalWetSand", textures.SandAlbedo,
-                    textures.SandNormal, 14f, 0.30f, 0.60f),
+                    textures.SandNormal, textures.TerrainWetSandMask,
+                    14f, 0.28f, 0.56f),
 
                 TerrainLayerAsset(
                     "CoastalMossGrass", textures.GrassAlbedo,
-                    textures.GrassNormal, 16f, 0.04f, 0.78f),
+                    textures.GrassNormal, textures.TerrainMatteMask,
+                    16f, 0.04f, 0.72f),
 
                 TerrainLayerAsset(
                     "CoastalCliffs", textures.CoastAlbedo,
-                    textures.CoastNormal, 24f, 0.06f, 0.92f),
+                    textures.CoastNormal, textures.TerrainMatteMask,
+                    24f, 0.05f, 0.85f),
 
                 TerrainLayerAsset(
                     "CoastalAlpineStone", textures.CoastAlbedo,
-                    textures.DetailStone, 20f, 0.04f, 0.48f)
+                    textures.DetailStone, textures.TerrainMatteMask,
+                    20f, 0.04f, 0.44f)
             };
 
             PaintTerrain(data);
@@ -872,6 +884,13 @@ namespace CoastalSanctuary.Editor
 
             if (terrainMaterial.HasProperty("_EnableInstancedPerPixelNormal"))
                 terrainMaterial.SetFloat("_EnableInstancedPerPixelNormal", 1f);
+
+            for (int l = 0; l < 4; l++)
+            {
+                string smoothProp = "_Smoothness" + l;
+                if (terrainMaterial.HasProperty(smoothProp))
+                    terrainMaterial.SetFloat(smoothProp, l == 0 ? 0.28f : 0.05f);
+            }
 
             terrainMaterial.EnableKeyword("_TERRAIN_INSTANCED_PERPIXEL_NORMAL");
 
@@ -1097,7 +1116,7 @@ namespace CoastalSanctuary.Editor
         }
 
         private static TerrainLayer TerrainLayerAsset(
-            string name, Texture2D albedo, Texture2D normal,
+            string name, Texture2D albedo, Texture2D normal, Texture2D mask,
             float tileSize, float smoothness, float strength)
         {
             string path = MaterialsPath + "/" + name + ".terrainlayer";
@@ -1113,7 +1132,7 @@ namespace CoastalSanctuary.Editor
 
             layer.diffuseTexture = albedo;
             layer.normalMapTexture = normal;
-            layer.maskMapTexture = null;
+            layer.maskMapTexture = mask;
             layer.tileSize = new Vector2(tileSize, tileSize);
             layer.tileOffset = Vector2.zero;
             layer.normalScale = strength;
@@ -1615,8 +1634,11 @@ namespace CoastalSanctuary.Editor
         {
             string toriiPath = ColabPath + "/coastal_torii_a100.glb";
             string pinePath = ColabPath + "/coastal_pine_a100.glb";
+            string lanternPath = ColabPath + "/coastal_stone_lantern_a100.glb";
+            string statuePath = ColabPath + "/harbor_angel_statue_a100.glb";
 
-            if (!File.Exists(toriiPath) && !File.Exists(pinePath))
+            if (!File.Exists(toriiPath) && !File.Exists(pinePath) &&
+                !File.Exists(lanternPath) && !File.Exists(statuePath))
                 return;
 
             Transform parent = Node(root, "CoastalOverlookAssets");
@@ -1627,7 +1649,7 @@ namespace CoastalSanctuary.Editor
                     parent, landscape.Terrain, toriiPath,
                     "EastOverlookTorii",
                     landscape.East + new Vector3(3.5f, 0f, 1.5f),
-                    5.8f);
+                    6.8f);
             }
 
             if (File.Exists(pinePath))
@@ -1636,7 +1658,113 @@ namespace CoastalSanctuary.Editor
                     parent, landscape.Terrain, pinePath,
                     "WestOverlookPine",
                     landscape.West + new Vector3(-3.5f, 0f, 1.5f),
-                    6.5f);
+                    7.2f);
+            }
+
+            if (File.Exists(statuePath))
+            {
+                PlaceOptionalOnGround(
+                    parent, statuePath, "HarborAngelStatue",
+                    new Vector3(-13.8f, 0.0f, 10.5f), 4.6f, 132f);
+            }
+
+            if (File.Exists(lanternPath))
+            {
+                Vector3[] spots =
+                {
+                    new Vector3(-7.6f, 0.0f, 3.8f),
+                    new Vector3(7.6f, 0.0f, 3.8f),
+                    new Vector3(-9.2f, 0.0f, -6.4f),
+                    new Vector3(9.8f, 0.0f, -5.8f)
+                };
+                for (int i = 0; i < spots.Length; i++)
+                {
+                    PlaceOptionalOnGround(
+                        parent, lanternPath, "StoneLantern_" + i,
+                        spots[i], 2.05f, i * 90f);
+                }
+            }
+        }
+
+        private static void PlaceOptionalOnGround(
+            Transform parent, string path, string name,
+            Vector3 target, float desiredHeight, float yaw)
+        {
+            GameObject asset = RequireAsset<GameObject>(path);
+            GameObject instance = InstantiateModel(asset, parent);
+            instance.name = name;
+            instance.transform.position = target;
+            instance.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+
+            Renderer[] renderers = instance.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length == 0)
+            {
+                Object.DestroyImmediate(instance);
+                return;
+            }
+
+            Bounds bounds = RendererBounds(renderers);
+            if (bounds.size.y > 0.0001f)
+                instance.transform.localScale *= desiredHeight / bounds.size.y;
+
+            bounds = RendererBounds(renderers);
+            instance.transform.position += new Vector3(
+                target.x - bounds.center.x,
+                target.y - bounds.min.y - 0.02f,
+                target.z - bounds.center.z);
+
+            RecordPrefabChanges(instance.transform);
+            RecordPrefabChanges(instance);
+        }
+
+        private static void BuildShorelineDetails(
+            Transform root, TerrainRefs landscape, Material rockMat, float waterline)
+        {
+            Transform parent = Node(root, "ShorelineBoulders");
+
+            Material foamMat = MaterialAsset(
+                "ShorelineFoamRing", RequireShader("Universal Render Pipeline/Unlit"));
+            foamMat.SetColor("_BaseColor", new Color(0.84f, 0.94f, 0.99f, 0.34f));
+            foamMat.SetFloat("_Surface", 1f);
+            foamMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            foamMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            foamMat.SetFloat("_ZWrite", 0f);
+            foamMat.renderQueue = 3000;
+            EditorUtility.SetDirty(foamMat);
+
+            for (int i = 0; i < 24; i++)
+            {
+                float angle = (i / 24f) * Mathf.PI * 2f + 0.14f;
+                float radius = 38f + ((i * 19) % 28);
+                float x = Mathf.Cos(angle) * radius;
+                float z = Mathf.Sin(angle) * radius;
+                float groundY = landscape.Terrain.SampleHeight(new Vector3(x, 0f, z))
+                    + landscape.Terrain.transform.position.y;
+
+                if (groundY > waterline + 2.8f) continue;
+
+                GameObject rock = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                rock.name = "ShoreBoulder_" + i;
+                rock.transform.SetParent(parent, false);
+                float sx = 1.9f + ((i * 7) % 5) * 0.55f;
+                float sy = 0.85f + ((i * 3) % 4) * 0.28f;
+                float sz = 1.7f + ((i * 11) % 5) * 0.48f;
+                rock.transform.position = new Vector3(x, waterline - 0.15f + sy * 0.28f, z);
+                rock.transform.rotation = Quaternion.Euler(
+                    ((i * 13) % 18) - 9f, (i * 47) % 360, ((i * 9) % 16) - 8f);
+                rock.transform.localScale = new Vector3(sx, sy, sz);
+                rock.GetComponent<Renderer>().sharedMaterial = rockMat;
+                Object.DestroyImmediate(rock.GetComponent<Collider>());
+
+                GameObject foam = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                foam.name = "ShoreFoam_" + i;
+                foam.transform.SetParent(parent, false);
+                foam.transform.position = new Vector3(x, waterline + 0.03f, z);
+                foam.transform.localScale = new Vector3(sx * 1.48f, 0.015f, sz * 1.48f);
+                Renderer fr = foam.GetComponent<Renderer>();
+                fr.sharedMaterial = foamMat;
+                fr.shadowCastingMode = ShadowCastingMode.Off;
+                Object.DestroyImmediate(foam.GetComponent<Collider>());
             }
         }
 

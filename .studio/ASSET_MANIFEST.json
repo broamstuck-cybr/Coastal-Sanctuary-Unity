@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "project": "Coastal Sanctuary Unity v4",
+  "engine": "Unity 6.3 LTS (6000.3.31f1, URP 17.3, Vulkan)",
+  "assets": [
+    { "path": "Assets/CoastalSanctuary/Art/ColabA100/boss_2204_a100.glb", "origin": "generated (Hunyuan3D-2.1 Colab L4 + Blender Cycles PBR bake)", "license": "project-original" },
+    { "path": "Assets/CoastalSanctuary/Art/ColabA100/coastal_torii_a100.glb", "origin": "generated (Hunyuan3D-2.1 Colab L4 + Blender Cycles PBR bake)", "license": "project-original" },
+    { "path": "Assets/CoastalSanctuary/Art/ColabA100/coastal_pine_a100.glb", "origin": "generated (Hunyuan3D-2.1 Colab L4 + Blender Cycles PBR bake)", "license": "project-original" },
+    { "path": "Assets/CoastalSanctuary/Art/ColabA100/elite_rift_sentinel_a100.glb", "origin": "generated (Hunyuan3D-2.1 Colab L4 + Blender Cycles PBR bake)", "license": "project-original" },
+    { "path": "Assets/CoastalSanctuary/Art/ColabA100/legendary_starblade_a100.glb", "origin": "generated (Hunyuan3D-2.1 Colab L4 + Blender Cycles PBR bake)", "license": "project-original" },
+    { "path": "Assets/CoastalSanctuary/Art/ColabA100/sanctuary_treasure_chest_a100.glb", "origin": "generated (Hunyuan3D-2.1 Colab L4 + Blender Cycles PBR bake)", "license": "project-original" },
+    { "path": "Assets/CoastalSanctuary/Art/ColabA100/coastal_stone_lantern_a100.glb", "origin": "generated (Hunyuan3D-2.1 Colab L4 + Blender Cycles PBR bake)", "license": "project-original" },
+    { "path": "Assets/CoastalSanctuary/Art/ColabA100/harbor_angel_statue_a100.glb", "origin": "generated (Hunyuan3D-2.1 Colab L4 + Blender Cycles PBR bake)", "license": "project-original" },
+    { "path": "Assets/CoastalSanctuary/Art/UI/Icons/*.png", "origin": "procedural vector SVG rendered via rsvg-convert (18 icons)", "license": "project-original" }
+  ]
+}

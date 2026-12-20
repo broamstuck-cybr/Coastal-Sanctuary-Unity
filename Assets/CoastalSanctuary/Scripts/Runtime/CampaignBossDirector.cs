@@ -74,6 +74,7 @@ namespace CoastalSanctuary.Runtime
         [SerializeField] private LayerMask groundLayers = ~0;
         [SerializeField] private Transform arenaAnchor;
         [SerializeField] private GameObject boss2204Model;
+        [SerializeField] private GameObject eliteSentinelModel;
         [SerializeField] private Shader litShader;
 
         [Header("Combat")]
@@ -953,7 +954,9 @@ namespace CoastalSanctuary.Runtime
 
             f.body = Node("Rig", f.root, Vector3.zero);
 
-            if (kind != EnemyKind.Titan || !TryAttachTitanModel(f))
+            if (kind == EnemyKind.Titan && TryAttachTitanModel(f)) { }
+            else if ((kind == EnemyKind.Guardian || kind == EnemyKind.MiniBoss || kind == EnemyKind.StageBoss) && TryAttachEliteModel(f)) { }
+            else
                 BuildFighterRig(f);
 
             f.baseBodyPosition = f.body.localPosition;
@@ -1679,6 +1682,7 @@ namespace CoastalSanctuary.Runtime
                         f.IsBoss ? 3.4f : 1.1f,
                         f.kind == EnemyKind.Guardian ? goldGlow : riftGlow,
                         f.IsBoss ? 0.5f : 0.22f);
+                    SpawnLootBeam(f.root.position, f.IsBoss || f.kind == EnemyKind.Guardian);
                 }
 
                 f.root.gameObject.SetActive(false);
@@ -3219,6 +3223,91 @@ namespace CoastalSanctuary.Runtime
 
             radius = Mathf.Max(0.001f, radius);
             ring.localScale = new Vector3(radius, 1f, radius);
+        }
+
+        private bool TryAttachEliteModel(Fighter f)
+        {
+            if (!eliteSentinelModel) return false;
+            GameObject instance = Instantiate(eliteSentinelModel, f.body, false);
+            instance.name = "EliteRiftSentinel";
+            instance.SetActive(true);
+            foreach (var col in instance.GetComponentsInChildren<Collider>(true)) col.enabled = false;
+            Renderer[] renderers = instance.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length == 0) { Destroy(instance); return false; }
+            Bounds b = renderers[0].bounds;
+            for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
+            if (b.size.y <= 0.01f) { Destroy(instance); return false; }
+            float targetH = f.kind == EnemyKind.StageBoss || f.kind == EnemyKind.MiniBoss ? 2.8f : 2.25f;
+            float scale = targetH / b.size.y;
+            Vector3 lc = f.body.InverseTransformPoint(b.center);
+            float lb = f.body.InverseTransformPoint(b.min).y;
+            instance.transform.localScale *= scale;
+            instance.transform.localPosition = new Vector3(-lc.x * scale, -lb * scale, -lc.z * scale);
+            return true;
+        }
+
+        private void SpawnLootBeam(Vector3 position, bool legendary)
+        {
+            if (!encounterRoot) return;
+            var beamRoot = new GameObject(legendary ? "LootDropBeam_Gold" : "LootDropBeam_Sapphire");
+            beamRoot.transform.SetParent(encounterRoot, true);
+            beamRoot.transform.position = new Vector3(position.x, position.y + 0.05f, position.z);
+
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit");
+            if (!unlit) return;
+            var mat = new Material(unlit);
+            Color col = legendary ? new Color(1f, 0.80f, 0.28f, 0.42f) : new Color(0.28f, 0.78f, 1f, 0.36f);
+            mat.SetColor("_BaseColor", col);
+            mat.SetFloat("_Surface", 1f);
+            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
+            mat.SetFloat("_ZWrite", 0f);
+            mat.renderQueue = 3060;
+
+            var pillar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            pillar.transform.SetParent(beamRoot.transform, false);
+            pillar.transform.localPosition = new Vector3(0f, legendary ? 2.4f : 1.5f, 0f);
+            pillar.transform.localScale = new Vector3(legendary ? 0.34f : 0.22f, legendary ? 2.4f : 1.5f, legendary ? 0.34f : 0.22f);
+            pillar.GetComponent<Renderer>().sharedMaterial = mat;
+            pillar.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            Destroy(pillar.GetComponent<Collider>());
+
+            var orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            orb.transform.SetParent(beamRoot.transform, false);
+            orb.transform.localPosition = new Vector3(0f, 0.45f, 0f);
+            orb.transform.localScale = Vector3.one * (legendary ? 0.38f : 0.26f);
+            orb.GetComponent<Renderer>().sharedMaterial = mat;
+            orb.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            Destroy(orb.GetComponent<Collider>());
+
+            var pickup = beamRoot.AddComponent<LootDropPickup>();
+            pickup.Coins = legendary ? 45 : 20;
+            pickup.Dust = legendary ? 6 : 2;
+        }
+
+        private sealed class LootDropPickup : MonoBehaviour
+        {
+            public int Coins;
+            public int Dust;
+            private float born;
+            private void Start() => born = Time.time;
+            private void Update()
+            {
+                if (Time.time - born > 20f) { Destroy(gameObject); return; }
+                transform.Rotate(0f, Time.deltaTime * 60f, 0f);
+                var combat = FindFirstObjectByType<GenshinCombatController>();
+                if (combat && Vector3.Distance(combat.transform.position, transform.position) <= 2.4f)
+                {
+                    var st = SanctuaryGameState.Instance;
+                    if (st != null)
+                    {
+                        st.Data.coins += Coins;
+                        st.Data.runeDust += Dust;
+                        st.NotifyStateChanged();
+                    }
+                    Destroy(gameObject);
+                }
+            }
         }
 
         private static Vector3 Flat(Vector3 value)

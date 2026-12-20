@@ -739,6 +739,9 @@ Shader "CoastalSanctuary/GenshinCharacter"
                             verticalStrand
                         );
 
+                    float hairLum = dot(albedo, float3(0.299, 0.587, 0.114));
+                    float paleDamp = lerp(1.0, 0.32, smoothstep(0.55, 0.92, hairLum));
+
                     color = albedo * shadowTint * illumination;
 
                     color += HairHighlights(
@@ -750,7 +753,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                         headUp,
                         input.uv,
                         visibility
-                    ) * directColor;
+                    ) * directColor * paleDamp;
 
                     float crown =
                         smoothstep(-0.30, 0.65, dot(N, headUp));
@@ -758,9 +761,12 @@ Shader "CoastalSanctuary/GenshinCharacter"
                     float crispRim =
                         smoothstep(0.10, 0.64, rim);
 
-                    color += rimLight * 0.72
+                    color += (rimLight * 0.62
                         + _RimColor.rgb * crispRim
-                        * _RimStrength * (0.38 + crown * 0.62);
+                        * _RimStrength * (0.36 + crown * 0.58)) * lerp(1.0, 0.42, smoothstep(0.55, 0.92, hairLum));
+
+                    // WHY: Soft shoulder keeps bright silver/white hair strands shaded under low sun.
+                    color = color / (1.0 + max(color - 0.88, 0.0) * 0.58);
                 }
                 else if (mode < 2.5)
                 {

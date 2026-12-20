@@ -14,6 +14,9 @@ namespace CoastalSanctuary.Runtime
     {
         public Sprite LoadingArtwork;
         public Sprite[] HeroPortraits = new Sprite[6];
+        public Sprite[] EquipmentIcons = new Sprite[6];
+        public Sprite[] RuneIcons = new Sprite[6];
+        public Sprite[] SkillIcons = new Sprite[6];
         public GenshinCombatController Combat;
         public GenshinCameraRig CameraRig;
         public SanctuaryWeatherManager Weather;
@@ -34,7 +37,7 @@ namespace CoastalSanctuary.Runtime
         readonly System.Collections.Generic.List<Sprite> assets = new();
         M screen, back = M.Title;
         GameModeType mode;
-        int hero, tab, ch, st, diff;
+        int hero, tab, shopTab, ch, st, diff;
         float dashUntil;
         string result;
         float started, previousScale, nextTick, wDown = -1;
@@ -297,12 +300,16 @@ namespace CoastalSanctuary.Runtime
         public void OpenModalForPreview(string modalName)
         {
             tab = modalName == "runes" ? 2 : modalName == "heroes" ? 1 : 0;
+            shopTab = modalName == "forge" ? 1 : 0;
             ShowScreenForCapture(modalName switch
             {
                 "modes" => "Campaign", "heroes" or "runes" => "Heroes",
+                "shop" or "forge" => "Shop",
                 "weather" => "TimeWeather", "none" => "Play", _ => modalName
             },-1,tab);
         }
+
+        public void ShowNotice(string message) => Toast(message);
 
         public void ShowScreenForCapture(string modeName,int heroIdx=-1,int tabIdx=0)
         {
@@ -399,6 +406,7 @@ namespace CoastalSanctuary.Runtime
                 ButtonAt(panel,"×",1222,24,60,54,()=>Go(back));
                 if (screen==M.Campaign) Modes();
                 else if (screen==M.Heroes) Heroes();
+                else if (screen==M.Shop) ShopForge();
                 else if (screen==M.TimeWeather) Climate();
                 else if (screen==M.Map) Map();
                 else Settings();
@@ -482,18 +490,31 @@ namespace CoastalSanctuary.Runtime
                 Art(page,i==0?disc:i==1?jewel:star,i==0?Gold:Ice,x+11,106,18,19);
                 Label(page,wallet[i],x+31,95,56,40,17,White);
             }
+            // Compact live Quest Tracker pill
+            int chestsOpened = (D.ownedRelics.Contains("chest_0")?1:0) + (D.ownedRelics.Contains("chest_1")?1:0) + (D.ownedRelics.Contains("chest_2")?1:0);
+            string questLine = chestsOpened < 3
+                ? L($"Mở Rương Thánh Địa  {chestsOpened}/3", $"Open Sanctuary Chests  {chestsOpened}/3")
+                : D.bestBossDamage <= 0
+                    ? L("Khiêu chiến Boss 2204", "Challenge Boss 2204")
+                    : L("Rèn Kiếm Tinh Tú · Lò Rèn", "Forge Starblade · Forge");
+            var questBtn = ButtonAt(page,"",30,186,294,54,()=>Go(chestsOpened<3?M.Map:M.Shop));
+            Art(questBtn.transform,null,Gold,0,8,4,38);
+            Label(questBtn.transform,L("NHIỆM VỤ","QUEST"),16,4,260,18,11,Gold,true);
+            Label(questBtn.transform,questLine,16,22,268,26,15,White,true);
+
             string[] names = { L("Chế Độ LoS1","LoS1 Modes"),L("Nhân Vật & Trang Bị","Heroes & Gear"),
-                L("Ngọc Rune","Runes"),L("Thời Tiết","Weather"),L("Bản Đồ","Map"),L("Cài Đặt","Settings") };
-            M[] pages = { M.Campaign,M.Heroes,M.Heroes,M.TimeWeather,M.Map,M.Settings };
-            var tooltip = Art(page,glass,Color.white,width-430,100,400,46);
-            var tip = Label(tooltip.transform,"",8,0,384,46,20,White);
+                L("Ngọc Rune","Runes"),L("Cửa Hàng & Lò Rèn","Shop & Forge"),
+                L("Thời Tiết","Weather"),L("Bản Đồ","Map"),L("Cài Đặt","Settings") };
+            M[] pages = { M.Campaign,M.Heroes,M.Heroes,M.Shop,M.TimeWeather,M.Map,M.Settings };
+            var tooltip = Art(page,glass,Color.white,width-490,100,460,46);
+            var tip = Label(tooltip.transform,"",8,0,444,46,20,White);
             tooltip.gameObject.SetActive(false);
-            for (int i=0;i<6;i++)
+            for (int i=0;i<7;i++)
             {
                 int id=i;
-                var btn = ButtonAt(page,"",width-456+i*72,28,63,63,()=>{tab=id==2?2:0;Go(pages[id]);});
+                var btn = ButtonAt(page,"",width-524+i*72,28,62,62,()=>{tab=id==2?2:0;Go(pages[id]);});
                 btn.name=names[i];
-                Glyph(btn.transform,i,31.5f,31.5f,1);
+                Glyph(btn.transform,id==3?5:id>3?id-1:id,31f,31f,0.95f);
                 var trigger=btn.gameObject.AddComponent<EventTrigger>();
                 void Tip(EventTriggerType type,string text)
                 {
@@ -533,8 +554,16 @@ namespace CoastalSanctuary.Runtime
                 Art(page,halo,i==4?Gold:Ink,x-r/2,y-r/2,size*1.5f,size*1.5f);
                 var b=ButtonAt(page,"",x,y,size,size,()=>{if(id==5){Combat.TriggerDash();dashUntil=Time.time+.55f;}else Combat.TriggerSkill(id);});
                 b.sprite=disc;b.type=Image.Type.Simple;b.color=i==4?new Color(.06f,.29f,.53f):Ink;
-                Art(b.transform,ring,i==4?Gold:Ice,0,0,size,size);
-                Glyph(b.transform,new[]{0,3,1,2,4,6}[i],r,r-3,size/73);
+                Sprite sIcon = SkillIcons != null && i < SkillIcons.Length ? SkillIcons[i] : null;
+                if (sIcon != null)
+                {
+                    Art(b.transform,sIcon,Color.white,2,2,size-4,size-4);
+                }
+                else
+                {
+                    Art(b.transform,ring,i==4?Gold:Ice,0,0,size,size);
+                    Glyph(b.transform,new[]{0,3,1,2,4,6}[i],r,r-3,size/73);
+                }
                 var cover=sweep[i]=Art(b.transform,disc,new Color(0,0,0,.79f),2,2,size-4,size-4);
                 cover.type=Image.Type.Filled;cover.fillMethod=Image.FillMethod.Radial360;cover.fillOrigin=2;
                 timers[i]=Label(b.transform,"",0,0,size,size,23,White);
@@ -817,8 +846,19 @@ namespace CoastalSanctuary.Runtime
                 var tile=Art(panel,glass,Color.white,414+i%2*435,332+i/2*128,422,116);
                 int grade=tab==1?(int)D.equipment[i].rarity:level/3;
                 Color rarity=grade>=3?Gold:grade>=2?new Color(.82f,.61f,1):grade>=1?Ice:Jade;
-                Art(tile.transform,ring,rarity,14,25,64,64);
-                Glyph(tile.transform,slot%6,46,57,.86f);
+                Sprite itemSprite = tab == 1 && EquipmentIcons != null && i < EquipmentIcons.Length ? EquipmentIcons[i]
+                    : tab == 2 && RuneIcons != null && i < RuneIcons.Length ? RuneIcons[i]
+                    : tab == 0 && SkillIcons != null && i + 1 < SkillIcons.Length ? SkillIcons[i + 1]
+                    : null;
+                if (itemSprite != null)
+                {
+                    Art(tile.transform,itemSprite,Color.white,12,22,68,68);
+                }
+                else
+                {
+                    Art(tile.transform,ring,rarity,14,25,64,64);
+                    Glyph(tile.transform,slot%6,46,57,.86f);
+                }
                 Label(tile.transform,names[i+(tab==0?1:0)]+(tab==0?"  Lv. "+(level+1):"  +"+level),85,16,155,42,20,White,true);
                 bool max=cost<=0;
                 Label(tile.transform,max?"MAX":cost+" "+(tab==2?L("Bụi","Dust"):L("Vàng","Gold")),85,56,150,40,18,Gold,true);
@@ -901,6 +941,86 @@ namespace CoastalSanctuary.Runtime
                     Combat.TeleportTo(point.position,point.yaw);
                     State.RecordLandmarkVisited(point.index);
                 });
+            }
+        }
+
+        void ShopForge()
+        {
+            Heading(L("Cửa Hàng & Lò Rèn","Shop & Forge"));
+            for (int i = 0; i < 2; i++)
+            {
+                int n = i;
+                ButtonAt(panel, L("Cửa Hàng|Lò Rèn","Shop|Forge").Split('|')[i],
+                    44 + i * 310, 120, 290, 58, () => { shopTab = n; Changed(); }, shopTab == i);
+            }
+            if (shopTab == 0)
+            {
+                var items = new (string name, string desc, int goldCost, int iconIdx, Action buy)[]
+                {
+                    (L("Hộp Bụi Ngọc","Rune Dust Crate"), L("+25 Bụi Ngọc","+25 Rune Dust"), 100, 1, () =>
+                        { D.runeDust += 25; Toast(L("Đã mua +25 Bụi Ngọc","Bought +25 Dust")); }),
+                    (L("Đá Hồn Anh Hùng","Hero Soul Stones"), L("+4 Đá Hồn","+4 Soul Stones"), 120, 5, () =>
+                        { D.soulStones += 4; Toast(L("Đã mua +4 Đá Hồn","Bought +4 Souls")); }),
+                    (L("Triệu Hồi Tinh Tú","Astral Wish ×1"), L("Ngẫu nhiên báu vật","Random relic bonus"), 160, 4, () =>
+                        { D.wishes++; D.pityCount = (D.pityCount + 1) % 10; D.shards += 2; D.runeDust += 15;
+                          if (D.pityCount == 0) { D.soulStones += 8; Toast(L("Nổ Bảo Hiểm! +8 Đá Hồn","Pity Hit! +8 Souls")); }
+                          else Toast(L("Triệu hồi +2 Mảnh · +15 Bụi","Wish +2 Shards · +15 Dust")); }),
+                    (L("Bình Hồi Sinh Lực","Vitality Elixir"), L("Hồi 100% HP đội hình","Full heal party"), 60, 2, () =>
+                        { Combat.HealFull(); Array.Fill(health, 1f); Toast(L("Đã hồi đầy HP","Fully healed")); })
+                };
+                for (int i = 0; i < items.Length; i++)
+                {
+                    var it = items[i];
+                    var card = Art(panel, glass, Color.white, 44 + (i % 2) * 624, 212 + (i / 2) * 238, 600, 210);
+                    Sprite ic = RuneIcons != null && it.iconIdx < RuneIcons.Length ? RuneIcons[it.iconIdx] : null;
+                    if (ic != null) Art(card.transform, ic, Color.white, 28, 42, 118, 118);
+                    Label(card.transform, it.name, 168, 30, 404, 48, 25, White, true);
+                    Label(card.transform, it.desc, 168, 76, 404, 38, 19, Ice, true);
+                    ButtonAt(card.transform, it.goldCost + " " + L("Vàng","Gold"), 168, 128, 256, 56, () =>
+                    {
+                        if (D.coins < it.goldCost) { Toast(L("Không đủ Vàng","Not enough Gold")); return; }
+                        D.coins -= it.goldCost; it.buy(); State.Save(); State.NotifyStateChanged();
+                    }, true);
+                }
+            }
+            else
+            {
+                bool hasBlade = D.ownedRelics.Contains("starblade_forged");
+                bool hasRelic = D.ownedRelics.Contains("harbor_relic");
+                var forgeList = new (string name, string desc, int gold, int dust, int souls, bool done, string id, Sprite ic)[]
+                {
+                    (L("Kiếm Tinh Tú","Legendary Starblade"),
+                     L("Cộng vĩnh viễn +18% ATK đội hình","Permanent +18% Party ATK"),
+                     240, 20, 4, hasBlade, "starblade_forged",
+                     EquipmentIcons != null && EquipmentIcons.Length > 0 ? EquipmentIcons[0] : null),
+                    (L("Thánh Vật Hải Cảng","Harbor Sanctuary Relic"),
+                     L("Cộng vĩnh viễn +12% CRIT & +20% HP","Permanent +12% CRIT & +20% HP"),
+                     200, 15, 3, hasRelic, "harbor_relic",
+                     EquipmentIcons != null && EquipmentIcons.Length > 5 ? EquipmentIcons[5] : null)
+                };
+                for (int i = 0; i < forgeList.Length; i++)
+                {
+                    var fg = forgeList[i];
+                    var card = Art(panel, glass, Color.white, 44 + i * 624, 224, 600, 440);
+                    if (fg.ic != null) Art(card.transform, fg.ic, Color.white, 226, 36, 148, 148);
+                    Label(card.transform, fg.name, 30, 198, 540, 48, 28, Gold);
+                    Label(card.transform, fg.desc, 30, 250, 540, 42, 19, Ice);
+                    Label(card.transform, $"{fg.gold} {L("Vàng","Gold")}  ·  {fg.dust} {L("Bụi","Dust")}  ·  {fg.souls} {L("Đá Hồn","Souls")}",
+                        30, 298, 540, 38, 18, White);
+                    if (fg.done)
+                        Label(card.transform, L("ĐÃ RÈN HOÀN TẤT","FORGED"), 140, 358, 320, 56, 22, Jade);
+                    else
+                        ButtonAt(card.transform, L("Rèn Ngay","Forge Now"), 150, 356, 300, 62, () =>
+                        {
+                            if (D.coins < fg.gold || D.runeDust < fg.dust || D.soulStones < fg.souls)
+                            { Toast(L("Thiếu nguyên liệu rèn","Missing forge materials")); return; }
+                            D.coins -= fg.gold; D.runeDust -= fg.dust; D.soulStones -= fg.souls;
+                            D.ownedRelics.Add(fg.id);
+                            D.upgrades[i] = Math.Max(D.upgrades[i], 1);
+                            State.Save(); State.NotifyStateChanged();
+                            Toast(L("Rèn thành công ","Forged ") + fg.name + "!");
+                        }, true);
+                }
             }
         }
 
