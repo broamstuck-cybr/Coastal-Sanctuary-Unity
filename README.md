@@ -25,6 +25,6 @@ Dự án đã có sẵn `.github/workflows/build-unity.yml` (dùng GameCI). Sau 
 ## Tạo nhân vật & tài nguyên 3D siêu nét trên Google Colab A100
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/broamstuck-cybr/Coastal-Sanctuary-Unity/blob/main/notebooks/Coastal_3D_Studio_A100.ipynb)
 
-- File notebook: `notebooks/Coastal_3D_Studio_A100.ipynb` (gồm **`microsoft/TRELLIS.2-4B` bản 4K**, **`tencent/Hunyuan3D-2.1` full PBR 9 góc** và **`VAST-AI-Research/UniRig`** tự gắn xương).
+- File notebook: `notebooks/Coastal_3D_Studio_A100.ipynb` (gồm **`microsoft/TRELLIS.2-4B` bản 4K**, **`tencent/Hunyuan3D-2mv` 3 góc + `Hunyuan3D-2.1` full PBR 9 góc** và **`VAST-AI-Research/SkinTokens` / TokenRig** tự gắn xương thế hệ mới thay thế UniRig).
 - Bộ ảnh mẫu đã cắt sạch: `notebooks/inputs/goddess_front.png`, `goddess_side.png`, `goddess_back.png` (từ `refs/goddess_bible/`).
 - Vì repo đang ở chế độ **private**, trong Colab bạn bật **Include private repos** khi mở từ GitHub (hoặc tải file `.ipynb` lên Colab).
