@@ -245,6 +245,17 @@ namespace CoastalSanctuary.Runtime
 
         private readonly PoseBone headPose = new();
         private readonly PoseBone neckPose = new();
+        private readonly PoseBone leftUpperArmPose = new();
+        private readonly PoseBone rightUpperArmPose = new();
+        private readonly PoseBone leftLowerArmPose = new();
+        private readonly PoseBone rightLowerArmPose = new();
+        private readonly PoseBone spinePose = new();
+        private Transform leftUpperArmBone;
+        private Transform rightUpperArmBone;
+        private Transform leftLowerArmBone;
+        private Transform rightLowerArmBone;
+        private Transform spineBone;
+        private Transform boundWeapon;
 
         private Transform[] rigTransforms;
         private Transform leftSocket;
@@ -292,6 +303,18 @@ namespace CoastalSanctuary.Runtime
 
             if (!rightHandBone)
                 rightHandBone = ResolveHand(false);
+
+            leftUpperArmBone = ResolveBoneByNames("J_Bip_L_UpperArm", "LeftUpperArm", "upperarm_l");
+            rightUpperArmBone = ResolveBoneByNames("J_Bip_R_UpperArm", "RightUpperArm", "upperarm_r");
+            leftLowerArmBone = ResolveBoneByNames("J_Bip_L_LowerArm", "LeftLowerArm", "lowerarm_l");
+            rightLowerArmBone = ResolveBoneByNames("J_Bip_R_LowerArm", "RightLowerArm", "lowerarm_r");
+            spineBone = ResolveBoneByNames("J_Bip_C_UpperChest", "J_Bip_C_Chest", "J_Bip_C_Spine");
+
+            leftUpperArmPose.Bone = leftUpperArmBone;
+            rightUpperArmPose.Bone = rightUpperArmBone;
+            leftLowerArmPose.Bone = leftLowerArmBone;
+            rightLowerArmPose.Bone = rightLowerArmBone;
+            spinePose.Bone = spineBone;
 
             if (head && neck && !head.IsChildOf(neck))
                 neck = null;
@@ -698,6 +721,7 @@ namespace CoastalSanctuary.Runtime
 
             weapon.transform.SetParent(socket, false);
             weapon.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            boundWeapon = weapon.transform;
 
             return socket;
         }
@@ -807,6 +831,7 @@ namespace CoastalSanctuary.Runtime
         {
             float deltaTime = Time.deltaTime;
 
+            ApplyGracefulIdleFallback();
             UpdateGaze(deltaTime);
 
             if (enableSecondarySway && swayStrength > 0f)
@@ -816,6 +841,74 @@ namespace CoastalSanctuary.Runtime
                 UpdateBlink(deltaTime);
 
             UpdateFaceVectors();
+        }
+
+        private Transform ResolveBoneByNames(params string[] names)
+        {
+            if (rigTransforms == null) return null;
+            foreach (string target in names)
+            {
+                foreach (Transform t in rigTransforms)
+                {
+                    if (t && string.Equals(t.name, target, StringComparison.OrdinalIgnoreCase))
+                        return t;
+                }
+            }
+            return null;
+        }
+
+        // Lowers arms from horizontal T-pose into a soft Genshin-style resting silhouette whenever no clip overrides them.
+        public void ApplyGracefulIdleFallback()
+        {
+            InitializeRig();
+            float t = Application.isPlaying ? Time.time : 0f;
+            float breathe = Mathf.Sin(t * 1.85f) * 1.6f;
+
+            if (leftUpperArmBone && leftLowerArmBone)
+            {
+                Vector3 armDir = (leftLowerArmBone.position - leftUpperArmBone.position).normalized;
+                if (Mathf.Abs(armDir.y) < 0.35f)
+                {
+                    Quaternion drop = Quaternion.AngleAxis(66f + breathe * 0.6f, Vector3.Cross(armDir, Vector3.down).normalized);
+                    Quaternion parentRot = leftUpperArmBone.parent ? leftUpperArmBone.parent.rotation : Quaternion.identity;
+                    leftUpperArmPose.Apply(Quaternion.Inverse(parentRot) * drop * leftUpperArmBone.rotation);
+
+                    Quaternion bend = Quaternion.AngleAxis(-18f, transform.right);
+                    Quaternion lParent = leftLowerArmBone.parent ? leftLowerArmBone.parent.rotation : Quaternion.identity;
+                    leftLowerArmPose.Apply(Quaternion.Inverse(lParent) * bend * leftLowerArmBone.rotation);
+                }
+            }
+
+            if (rightUpperArmBone && rightLowerArmBone)
+            {
+                Vector3 armDir = (rightLowerArmBone.position - rightUpperArmBone.position).normalized;
+                if (Mathf.Abs(armDir.y) < 0.35f)
+                {
+                    Quaternion drop = Quaternion.AngleAxis(62f - breathe * 0.6f, Vector3.Cross(armDir, Vector3.down).normalized);
+                    Quaternion parentRot = rightUpperArmBone.parent ? rightUpperArmBone.parent.rotation : Quaternion.identity;
+                    rightUpperArmPose.Apply(Quaternion.Inverse(parentRot) * drop * rightUpperArmBone.rotation);
+
+                    Quaternion bend = Quaternion.AngleAxis(-22f, transform.right);
+                    Quaternion rParent = rightLowerArmBone.parent ? rightLowerArmBone.parent.rotation : Quaternion.identity;
+                    rightLowerArmPose.Apply(Quaternion.Inverse(rParent) * bend * rightLowerArmBone.rotation);
+                }
+            }
+
+            if (spineBone && Application.isPlaying)
+            {
+                Quaternion sway = Quaternion.AngleAxis(breathe * 0.85f, transform.right);
+                Quaternion pRot = spineBone.parent ? spineBone.parent.rotation : Quaternion.identity;
+                spinePose.Apply(Quaternion.Inverse(pRot) * sway * spineBone.rotation);
+            }
+
+            // Align polearm shaft cleanly upright beside the right shoulder instead of piercing across the head.
+            if (boundWeapon && rightHandBone)
+            {
+                Vector3 worldUp = (transform.up + transform.right * 0.14f - transform.forward * 0.08f).normalized;
+                Quaternion desired = Quaternion.FromToRotation(Vector3.up, worldUp);
+                boundWeapon.rotation = desired;
+                boundWeapon.localPosition = new Vector3(0.0f, 0.02f, 0.02f);
+            }
         }
 
         private void UpdateGaze(float deltaTime)

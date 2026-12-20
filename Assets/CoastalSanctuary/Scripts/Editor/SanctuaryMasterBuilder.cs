@@ -107,6 +107,7 @@ namespace CoastalSanctuary.Editor
 
                 var boss = systems.AddComponent<CampaignBossDirector>();
                 var ui = systems.AddComponent<GenshinUIManager>();
+                systems.AddComponent<SanctuaryPlaytestCapture>();
 
                 var player = new GameObject("HeroContainer");
                 player.transform.SetPositionAndRotation(
@@ -193,6 +194,8 @@ namespace CoastalSanctuary.Editor
                 combat.ShowcasePedestal = world.ShowcasePedestal;
                 combat.HeroModels = heroes;
                 combat.WeaponModels = weapons;
+                combat.MeleeHeroIndex = RoxieIndex;
+                combat.RangedHeroIndex = 5; // Lyra
                 combat.SitAnchors = world.SitAnchors;
                 combat.BossDirector = boss;
                 combat.WeatherManager = world.WeatherManager;
@@ -318,120 +321,93 @@ namespace CoastalSanctuary.Editor
                     scene, origin, "PlazaFountain", "Fountain", "CentralPlaza", "Plaza");
 
                 Vector3 cafe = LandmarkPosition(
-                    scene, origin + new Vector3(12f, 0f, 6f),
+                    scene, new Vector3(21.9f, 0f, -0.7f),
                     "CafePergola", "CaféPergola", "Pergola", "Cafe", "Café");
 
-                Vector3 arena = LandmarkPosition(
-                    scene, origin + new Vector3(-24f, 0f, 32f),
-                    "RiftBossArena", "BossArena", "RiftArena", "RiftPortal", "Rift");
+                Vector3 garden = LandmarkPosition(
+                    scene, new Vector3(-20.5f, 0f, -0.7f),
+                    "WinterGarden", "Garden");
 
-                SetSun(sun, new Vector3(15f, -48f, 0f),
-                    new Color(1f, 0.67f, 0.43f), 1.35f);
+                Vector3 shrine = LandmarkPosition(
+                    scene, new Vector3(68f, 2.2f, -0.7f),
+                    "ToriiShrine", "Shrine");
 
-                ShowProgress("Capturing sanctuary overview", 0.08f);
+                Vector3 jade = LandmarkPosition(
+                    scene, new Vector3(-60f, 1.4f, -0.7f),
+                    "JadeTerraces", "Jade");
 
-                Capture(camera, "01-overview-dusk.png",
-                    plaza + new Vector3(26f, 21f, -34f),
-                    plaza + Vector3.up * 2.3f, 49f);
+                Vector3 aqueduct = LandmarkPosition(
+                    scene, new Vector3(0f, 6.2f, 76f),
+                    "StarfallAqueduct", "Aqueduct");
 
-                ShowProgress("Capturing Roxie", 0.24f);
+                SetSun(sun, new Vector3(26f, -124f, 0f),
+                    new Color(1f, 0.78f, 0.56f), 1.65f);
 
-                Vector3 faceForward = player != null ? player.forward : Vector3.forward;
-                Vector3 faceCenter = origin + Vector3.up * 1.56f;
-                Bounds heroBounds = new Bounds(origin + Vector3.up * 0.9f, new Vector3(0.8f, 1.8f, 0.8f));
+                if (roxie != null && roxie.TryGetComponent<HeroVisualUpgrader>(out var roxieUp))
+                    roxieUp.ApplyGracefulIdleFallback();
 
-                if (roxie != null)
-                {
-                    bool hasBody = false;
-                    Renderer faceRenderer = null;
-                    Renderer hairRenderer = null;
+                ShowProgress("Capturing 1:1 original plaza", 0.12f);
 
-                    foreach (SkinnedMeshRenderer smr in roxie.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                    {
-                        if (!smr.enabled || smr.bounds.size.sqrMagnitude < 0.0001f)
-                            continue;
+                Capture(camera, "01-core-plaza-original.png",
+                    new Vector3(0f, 4.2f, -14.2f),
+                    new Vector3(0f, 5.2f, 22f), 50f);
 
-                        if (!hasBody)
-                        {
-                            heroBounds = smr.bounds;
-                            hasBody = true;
-                        }
-                        else
-                        {
-                            heroBounds.Encapsulate(smr.bounds);
-                        }
+                ShowProgress("Capturing 1:1 original café", 0.28f);
 
-                        string lowerName = smr.name.ToLowerInvariant();
-                        if (faceRenderer == null && lowerName.Contains("face"))
-                            faceRenderer = smr;
-                        if (hairRenderer == null && lowerName.Contains("hair"))
-                            hairRenderer = smr;
-                    }
+                Capture(camera, "02-cafe-afterlight-original.png",
+                    cafe + new Vector3(-11.5f, 2.8f, -10.5f),
+                    cafe + new Vector3(0f, 2.4f, 0f), 50f);
 
-                    if (faceRenderer != null)
-                        faceCenter = faceRenderer.bounds.center;
-                    else
-                        faceCenter = new Vector3(heroBounds.center.x, heroBounds.max.y - 0.22f, heroBounds.center.z);
+                ShowProgress("Capturing 1:1 original winter garden", 0.44f);
 
-                    if (faceRenderer != null && hairRenderer != null)
-                    {
-                        Vector3 projected = Vector3.ProjectOnPlane(
-                            faceRenderer.bounds.center - hairRenderer.bounds.center, Vector3.up);
-                        if (projected.sqrMagnitude > 0.0001f)
-                            faceForward = projected.normalized;
-                    }
-                }
+                Capture(camera, "03-winter-garden-original.png",
+                    garden + new Vector3(11.5f, 3.6f, -8.5f),
+                    garden + new Vector3(0f, 2.4f, 0f), 54f);
 
-                Vector3 faceRight = Vector3.Cross(Vector3.up, faceForward).normalized;
-                Vector3 closeupFocus = new Vector3(faceCenter.x, faceCenter.y - 0.14f, faceCenter.z);
+                ShowProgress("Capturing +300% world overview", 0.60f);
 
-                Capture(camera, "02-roxie-closeup.png",
-                    closeupFocus + faceForward * 1.35f + faceRight * 0.16f + Vector3.up * 0.04f,
-                    closeupFocus, 34f);
+                Capture(camera, "04-world-300pct-overview.png",
+                    new Vector3(95f, 68f, -102f),
+                    new Vector3(0f, 2f, 0f), 52f);
 
-                Vector3 fullBodyFocus = heroBounds.center + Vector3.up * 0.05f;
-                Capture(camera, "07-roxie-fullbody.png",
-                    fullBodyFocus + faceForward * 2.9f + faceRight * 0.35f + Vector3.up * 0.18f,
-                    fullBodyFocus, 40f);
+                ShowProgress("Capturing Genshin Torii Shrine district", 0.74f);
 
-                ShowProgress("Capturing the plaza", 0.40f);
+                Capture(camera, "05-genshin-landmarks-shrine-jade.png",
+                    new Vector3(36f, 11f, -20f),
+                    shrine + new Vector3(4f, 2.2f, 0f), 50f);
 
-                Capture(camera, "03-plaza-fountain.png",
-                    plaza + new Vector3(-5.2f, 3.4f, -8.2f),
-                    plaza + Vector3.up * 1.15f, 48f);
+                ShowProgress("Capturing Fontaine Aqueduct", 0.80f);
 
-                ShowProgress("Capturing the café", 0.56f);
+                Capture(camera, "10-genshin-aqueduct-north.png",
+                    new Vector3(24f, 16f, 48f),
+                    aqueduct + new Vector3(0f, 4.5f, 0f), 50f);
 
-                Capture(camera, "04-cafe-pergola.png",
-                    cafe + new Vector3(7.4f, 3.1f, -8.2f),
-                    cafe + Vector3.up * 1.45f, 45f);
+                ShowProgress("Capturing Jade Terraces", 0.84f);
 
-                ShowProgress("Capturing the rift arena", 0.72f);
+                Capture(camera, "11-genshin-jade-west.png",
+                    new Vector3(-34f, 13f, -22f),
+                    jade + new Vector3(-6f, 2.0f, 0f), 52f);
 
-                Capture(camera, "05-rift-boss-arena.png",
-                    arena + new Vector3(-13f, 8.5f, -17f),
-                    arena + Vector3.up * 2.1f, 52f);
+                ShowProgress("Capturing Afterlight rain", 0.90f);
 
-                ShowProgress("Capturing Afterlight rain", 0.88f);
-
-                SetSun(sun, new Vector3(9f, -65f, 0f),
-                    new Color(0.55f, 0.67f, 0.88f), 0.65f);
+                SetSun(sun, new Vector3(14f, -110f, 0f),
+                    new Color(0.58f, 0.70f, 0.92f), 0.78f);
 
                 RenderSettings.fog = true;
                 RenderSettings.fogMode = FogMode.ExponentialSquared;
-                RenderSettings.fogColor = new Color(0.25f, 0.32f, 0.42f);
-                RenderSettings.fogDensity = 0.021f;
-                RenderSettings.ambientIntensity = oldAmbientIntensity * 0.72f;
+                RenderSettings.fogColor = new Color(0.24f, 0.31f, 0.42f);
+                RenderSettings.fogDensity = 0.011f;
+                RenderSettings.ambientIntensity = oldAmbientIntensity * 0.75f;
 
-                Vector3 rainCamera = plaza + new Vector3(5.8f, 2.8f, -9.5f);
+                Vector3 rainCamera = new Vector3(6.5f, 3.0f, -11.5f);
 
                 rain = CreateVerificationRain(
-                    Vector3.Lerp(rainCamera, plaza, 0.5f), out rainMaterial);
+                    Vector3.Lerp(rainCamera, plaza, 0.45f), out rainMaterial);
 
-                Capture(camera, "06-afterlight-rain.png",
-                    rainCamera, plaza + Vector3.up * 1.5f, 47f);
+                Capture(camera, "08-afterlight-rain-original.png",
+                    rainCamera, new Vector3(0f, 3.5f, 18f), 49f);
 
-                Debug.Log("Saved six verification shots to " + ShotDirectory);
+                Debug.Log("Saved verification shots to " + ShotDirectory);
             }
             finally
             {
@@ -1054,6 +1030,28 @@ namespace CoastalSanctuary.Editor
             }
 
             return true;
+        }
+
+        [MenuItem("Coastal Sanctuary/3. Build Playtest Player")]
+        public static void BuildPlaytestPlayer()
+        {
+            const string outDir = "/tmp/coastal-playtest";
+            if (Directory.Exists(outDir))
+                Directory.Delete(outDir, true);
+            Directory.CreateDirectory(outDir);
+
+            var options = new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = Path.Combine(outDir, "CoastalSanctuary.x86_64"),
+                target = BuildTarget.StandaloneLinux64,
+                options = BuildOptions.None
+            };
+            var report = BuildPipeline.BuildPlayer(options);
+            if (report.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded)
+                throw new InvalidOperationException("Playtest build failed: " + report.summary.result);
+
+            Debug.Log("Built playtest player at " + options.locationPathName);
         }
 
         private static void ShowProgress(string message, float progress)

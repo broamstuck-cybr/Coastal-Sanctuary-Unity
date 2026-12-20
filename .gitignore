@@ -39,5 +39,10 @@ sysinfo.txt
 *.aab
 *.unitypackage
 *.app
+# Generated mesh sectors (rebuilt deterministically from OriginalWorld JSON + GLB)
+/Assets/CoastalSanctuary/Art/Generated/
+/Assets/CoastalSanctuary/Art/Generated.meta
+
+# Crashlytics / macOS
 crashlytics-build.properties
 *.DS_Store
