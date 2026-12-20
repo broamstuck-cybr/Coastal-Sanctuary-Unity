@@ -1,0 +1,1033 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace CoastalSanctuary.Runtime
+{
+    [DisallowMultipleComponent]
+    [DefaultExecutionOrder(100)]
+    public class HeroVisualUpgrader : MonoBehaviour
+    {
+        public string HeroName = "Roxie";
+        public bool IsGoddess = false;
+
+        [Header("Character Rig")]
+        [SerializeField] private Animator animator;
+        [SerializeField] private Transform head;
+        [SerializeField] private Transform neck;
+        [SerializeField] private Transform leftHandBone;
+        [SerializeField] private Transform rightHandBone;
+
+        [Header("Visual Settings")]
+        [SerializeField] private bool upgradeOnStart = true;
+        [SerializeField] private bool enableBlinking = true;
+        [SerializeField] private bool enableSecondarySway = true;
+        [SerializeField, Range(0f, 2f)] private float swayStrength = 1f;
+        [SerializeField, Range(1f, 20f)] private float gazeResponsiveness = 7f;
+
+        private const string ShaderName = "CoastalSanctuary/GenshinCharacter";
+        private const float BlinkCloseTime = 0.085f;
+        private const float BlinkHoldTime = 0.035f;
+        private const float BlinkOpenTime = 0.145f;
+        private const float MaxYaw = 45f;
+        private const float MaxPitch = 25f;
+
+        private enum Surface
+        {
+            SkinFace = 0,
+            HairAniso = 1,
+            EyesStarlight = 2,
+            SilkCloth = 3,
+            GoldMetal = 4
+        }
+
+        private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
+        private static readonly int MainTexId = Shader.PropertyToID("_MainTex");
+        private static readonly int EmissionMapId = Shader.PropertyToID("_EmissionMap");
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int ColorId = Shader.PropertyToID("_Color");
+        private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+        private static readonly int FaceForwardId = Shader.PropertyToID("_FaceForward");
+        private static readonly int FaceUpId = Shader.PropertyToID("_FaceUp");
+        private static readonly int ShadowColorId = Shader.PropertyToID("_ShadowColor");
+        private static readonly int ShadowColor2Id = Shader.PropertyToID("_ShadowColor2");
+        private static readonly int RimColorId = Shader.PropertyToID("_RimColor");
+        private static readonly int OutlineColorId = Shader.PropertyToID("_OutlineColor");
+        private static readonly int RimStrengthId = Shader.PropertyToID("_RimStrength");
+        private static readonly int OutlineWidthId = Shader.PropertyToID("_OutlineWidth");
+        private static readonly int GoddessId = Shader.PropertyToID("_IsGoddess");
+        private static readonly int CutoffId = Shader.PropertyToID("_Cutoff");
+        private static readonly int CullId = Shader.PropertyToID("_Cull");
+
+        private static readonly int[] SurfaceIds =
+        {
+            Shader.PropertyToID("_SurfaceMode"),
+            Shader.PropertyToID("_MaterialType"),
+            Shader.PropertyToID("_SurfaceType"),
+            Shader.PropertyToID("_CharacterType"),
+            Shader.PropertyToID("_PartType")
+        };
+
+        private static readonly string[] EyeNames =
+        {
+            "eye", "iris", "pupil", "lash", "brow", "eyeline", "mouth"
+        };
+
+        private static readonly string[] SkinNames =
+        {
+            "face", "skin", "head", "porcelain"
+        };
+
+        private static readonly string[] HairNames =
+        {
+            "hair", "bangs", "braid", "lock", "moonlight", "pearl"
+        };
+
+        private static readonly string[] MetalNames =
+        {
+            "metal", "gold", "brass", "armor", "armour",
+            "crown", "ornament", "gem", "filigree", "sun",
+            "tideheart", "helios", "polaris", "moonstone"
+        };
+
+        private static readonly string[] AlphaCutoutNames =
+        {
+            "eyeline", "eyelash", "lash", "brow", "iris",
+            "highlight", "extra", "chiffon"
+        };
+
+        private static readonly string[] SwayNames =
+        {
+            "hair", "ribbon", "silk", "skirt", "cape"
+        };
+
+        private static readonly string[] BlinkNames =
+        {
+            "Blink", "Fcl_EYE_Close", "blink"
+        };
+
+        private readonly struct Palette
+        {
+            public readonly Color Shadow;
+            public readonly Color DeepShadow;
+            public readonly Color Rim;
+            public readonly Color Outline;
+            public readonly float RimStrength;
+            public readonly float OutlineWidth;
+
+            public Palette(
+                Color shadow,
+                Color deepShadow,
+                Color rim,
+                Color outline,
+                float rimStrength,
+                float outlineWidth)
+            {
+                Shadow = shadow;
+                DeepShadow = deepShadow;
+                Rim = rim;
+                Outline = outline;
+                RimStrength = rimStrength;
+                OutlineWidth = outlineWidth;
+            }
+        }
+
+        private static readonly Palette[] Palettes =
+        {
+            new Palette(
+                new Color(0.92f, 0.69f, 0.61f),
+                new Color(0.73f, 0.43f, 0.37f),
+                new Color(1.00f, 0.87f, 0.74f),
+                new Color(0.35f, 0.19f, 0.16f),
+                0.32f, 0.85f),
+
+            new Palette(
+                new Color(0.57f, 0.53f, 0.68f),
+                new Color(0.34f, 0.29f, 0.48f),
+                new Color(0.91f, 0.87f, 1.00f),
+                new Color(0.16f, 0.13f, 0.23f),
+                0.58f, 1.15f),
+
+            new Palette(
+                new Color(0.69f, 0.75f, 0.91f),
+                new Color(0.36f, 0.43f, 0.68f),
+                new Color(0.83f, 0.96f, 1.00f),
+                new Color(0.13f, 0.14f, 0.24f),
+                0.42f, 0.0f),
+
+            new Palette(
+                new Color(0.53f, 0.62f, 0.76f),
+                new Color(0.28f, 0.35f, 0.52f),
+                new Color(0.73f, 0.87f, 1.00f),
+                new Color(0.10f, 0.15f, 0.24f),
+                0.46f, 1.20f),
+
+            new Palette(
+                new Color(0.91f, 0.65f, 0.29f),
+                new Color(0.65f, 0.38f, 0.13f),
+                new Color(1.00f, 0.91f, 0.56f),
+                new Color(0.34f, 0.21f, 0.08f),
+                0.78f, 0.95f)
+        };
+
+        private readonly struct TextureBinding
+        {
+            public readonly Texture Texture;
+            private readonly Vector2 scale;
+            private readonly Vector2 offset;
+
+            public TextureBinding(Material material, int property)
+            {
+                bool exists = material.HasProperty(property);
+                Texture = exists ? material.GetTexture(property) : null;
+                scale = exists ? material.GetTextureScale(property) : Vector2.one;
+                offset = exists ? material.GetTextureOffset(property) : Vector2.zero;
+            }
+
+            public void Apply(Material material, int property)
+            {
+                if (!Texture || !material.HasProperty(property))
+                    return;
+
+                material.SetTexture(property, Texture);
+                material.SetTextureScale(property, scale);
+                material.SetTextureOffset(property, offset);
+            }
+        }
+
+        private sealed class BlinkBinding
+        {
+            public SkinnedMeshRenderer Renderer;
+            public Mesh Mesh;
+            public int Index;
+            public float OriginalWeight;
+            public float AppliedWeight;
+            public bool Applied;
+        }
+
+        private sealed class PoseBone
+        {
+            public Transform Bone;
+            public Quaternion Original;
+            public Quaternion Applied;
+            public bool Modified;
+            public float Phase;
+            public float Amplitude;
+
+            public void Apply(Quaternion rotation)
+            {
+                if (!Bone)
+                    return;
+
+                Original = Bone.localRotation;
+                Applied = rotation;
+                Bone.localRotation = Applied;
+                Modified = true;
+            }
+
+            public void Restore()
+            {
+                if (!Modified)
+                    return;
+
+                if (Bone && Quaternion.Angle(Bone.localRotation, Applied) < 0.01f)
+                    Bone.localRotation = Original;
+
+                Modified = false;
+            }
+        }
+
+        private readonly Dictionary<Material, Material> materialInstances = new();
+        private readonly Dictionary<Material, Material> originalMaterials = new();
+        private readonly List<Material> faceMaterials = new();
+        private readonly List<BlinkBinding> blinkBindings = new();
+        private readonly List<PoseBone> swayBones = new();
+
+        private readonly PoseBone headPose = new();
+        private readonly PoseBone neckPose = new();
+
+        private Transform[] rigTransforms;
+        private Transform leftSocket;
+        private Transform rightSocket;
+
+        private Quaternion headAxisCorrection = Quaternion.identity;
+        private Vector3 gazeTarget;
+        private Vector2 gazeAngles;
+        private float gazeWeight;
+        private float blinkTimer;
+        private float windTime;
+        private bool blinking;
+        private bool initialized;
+
+        private void Awake()
+        {
+            InitializeRig();
+        }
+
+        private void Start()
+        {
+            if (upgradeOnStart)
+                UpgradeMaterials();
+        }
+
+        private void InitializeRig()
+        {
+            if (initialized)
+                return;
+
+            initialized = true;
+            rigTransforms = GetComponentsInChildren<Transform>(true);
+
+            if (!animator)
+                animator = GetComponentInChildren<Animator>(true);
+
+            if (!head)
+                head = ResolveBone(HumanBodyBones.Head, "head");
+
+            if (!neck)
+                neck = ResolveBone(HumanBodyBones.Neck, "neck");
+
+            if (!leftHandBone)
+                leftHandBone = ResolveHand(true);
+
+            if (!rightHandBone)
+                rightHandBone = ResolveHand(false);
+
+            if (head && neck && !head.IsChildOf(neck))
+                neck = null;
+
+            headPose.Bone = head;
+            neckPose.Bone = neck;
+
+            if (head)
+                headAxisCorrection = Quaternion.Inverse(head.rotation) * transform.rotation;
+
+            CacheBlinkBindings();
+            CacheSwayBones();
+
+            blinkTimer = UnityEngine.Random.Range(3.5f, 5.2f);
+            windTime = UnityEngine.Random.Range(0f, 6.283185f);
+        }
+
+        public void UpgradeMaterials(string editorAssetFolder = null)
+        {
+            InitializeRig();
+
+            Shader shader = Shader.Find(ShaderName);
+
+            if (!shader || !shader.isSupported)
+            {
+                Debug.LogWarning(
+                    $"[{HeroName}] Character shader is missing or unsupported: {ShaderName}",
+                    this);
+                return;
+            }
+
+            faceMaterials.Clear();
+            bool persistAssets = false;
+
+#if UNITY_EDITOR
+            persistAssets = !Application.isPlaying && !string.IsNullOrEmpty(editorAssetFolder);
+            if (persistAssets)
+                EnsureEditorFolder(editorAssetFolder);
+#endif
+
+            foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
+            {
+                if (renderer is not MeshRenderer && renderer is not SkinnedMeshRenderer)
+                    continue;
+
+                Material[] materials = renderer.sharedMaterials;
+                bool changed = false;
+
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    Material source = materials[i];
+
+                    if (!source)
+                        continue;
+
+                    Surface surface = Classify(source.name);
+
+                    if (Application.isPlaying && source.shader != null && source.shader.name == ShaderName)
+                    {
+                        if (surface == Surface.SkinFace && !faceMaterials.Contains(source))
+                            faceMaterials.Add(source);
+                        continue;
+                    }
+
+                    if (originalMaterials.TryGetValue(source, out Material original))
+                        source = original;
+
+                    if (!source)
+                        continue;
+
+                    Material target;
+
+#if UNITY_EDITOR
+                    if (persistAssets)
+                    {
+                        string assetPath = $"{editorAssetFolder}/{SanitizeAssetName(source.name)}.mat";
+                        Material existing = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(assetPath);
+                        Material generated = CreateMaterial(source, shader, false);
+                        ConfigureMaterial(generated, surface, source.name, source);
+
+                        if (existing != null)
+                        {
+                            UnityEditor.EditorUtility.CopySerialized(generated, existing);
+                            UnityEditor.EditorUtility.SetDirty(existing);
+                            DestroyImmediate(generated);
+                            target = existing;
+                        }
+                        else
+                        {
+                            UnityEditor.AssetDatabase.CreateAsset(generated, assetPath);
+                            target = generated;
+                        }
+
+                        if (surface == Surface.SkinFace && !faceMaterials.Contains(target))
+                            faceMaterials.Add(target);
+
+                        if (materials[i] != target)
+                        {
+                            materials[i] = target;
+                            changed = true;
+                        }
+                        continue;
+                    }
+#endif
+
+                    if (!materialInstances.TryGetValue(source, out target) || !target)
+                    {
+                        target = CreateMaterial(source, shader, true);
+                        materialInstances[source] = target;
+                        originalMaterials[target] = source;
+                    }
+
+                    ConfigureMaterial(target, surface, source.name, source);
+
+                    if (surface == Surface.SkinFace && !faceMaterials.Contains(target))
+                        faceMaterials.Add(target);
+
+                    if (materials[i] == target)
+                        continue;
+
+                    materials[i] = target;
+                    changed = true;
+                }
+
+                if (changed)
+                {
+                    renderer.sharedMaterials = materials;
+#if UNITY_EDITOR
+                    if (persistAssets)
+                        UnityEditor.PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+#endif
+                }
+            }
+
+            UpdateFaceVectors();
+        }
+
+        private Material CreateMaterial(Material source, Shader shader, bool transient)
+        {
+            TextureBinding baseMap = new(source, BaseMapId);
+            TextureBinding mainTex = new(source, MainTexId);
+            TextureBinding emission = new(source, EmissionMapId);
+
+            Color baseColor = source.HasProperty(BaseColorId)
+                ? source.GetColor(BaseColorId)
+                : source.HasProperty(ColorId)
+                    ? source.GetColor(ColorId)
+                    : Color.white;
+
+            Color emissionColor = source.HasProperty(EmissionColorId)
+                ? source.GetColor(EmissionColorId)
+                : Color.black;
+
+            Material instance = new(source)
+            {
+                name = $"{HeroName} - {source.name}",
+                shader = shader,
+                hideFlags = transient ? HideFlags.DontSave : HideFlags.None
+            };
+
+            TextureBinding albedo = baseMap.Texture ? baseMap : mainTex;
+            albedo.Apply(instance, BaseMapId);
+            (mainTex.Texture ? mainTex : albedo).Apply(instance, MainTexId);
+            emission.Apply(instance, EmissionMapId);
+
+            SetColor(instance, BaseColorId, baseColor);
+            SetColor(instance, ColorId, baseColor);
+            SetColor(instance, EmissionColorId, emissionColor);
+
+            if (emission.Texture || emissionColor.maxColorComponent > 0f)
+                instance.EnableKeyword("_EMISSION");
+
+            return instance;
+        }
+
+        private void ConfigureMaterial(Material material, Surface surface, string sourceName, Material source)
+        {
+            Palette palette = Palettes[(int)surface];
+
+            foreach (int property in SurfaceIds)
+                SetFloat(material, property, (float)surface);
+
+            Color rim = IsGoddess
+                ? Color.Lerp(palette.Rim, new Color(1f, 0.94f, 0.75f), 0.35f)
+                : palette.Rim;
+
+            bool isCutout = ContainsAny(sourceName, AlphaCutoutNames)
+                || (source != null && (source.renderQueue >= 2450
+                    || source.IsKeywordEnabled("_ALPHATEST_ON")
+                    || source.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT")));
+
+            bool isChiffon = sourceName.IndexOf("chiffon", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            float outlineWidth = isCutout ? 0.0f : palette.OutlineWidth;
+            float cutoff = isCutout ? (isChiffon ? 0.12f : 0.35f) : 0.01f;
+            float cull = (isCutout || surface == Surface.HairAniso || surface == Surface.SilkCloth) ? 0.0f : 2.0f;
+
+            SetColor(material, ShadowColorId, palette.Shadow);
+            SetColor(material, ShadowColor2Id, palette.DeepShadow);
+            SetColor(material, RimColorId, rim);
+            SetColor(material, OutlineColorId, palette.Outline);
+            SetFloat(material, RimStrengthId, palette.RimStrength * (IsGoddess ? 1.25f : 1f));
+            SetFloat(material, OutlineWidthId, outlineWidth);
+            SetFloat(material, CutoffId, cutoff);
+            SetFloat(material, CullId, cull);
+            SetFloat(material, GoddessId, IsGoddess ? 1f : 0f);
+        }
+
+#if UNITY_EDITOR
+        private static void EnsureEditorFolder(string folderPath)
+        {
+            if (UnityEditor.AssetDatabase.IsValidFolder(folderPath))
+                return;
+
+            int separator = folderPath.LastIndexOf('/');
+            if (separator <= 0)
+                return;
+
+            string parent = folderPath.Substring(0, separator);
+            EnsureEditorFolder(parent);
+            UnityEditor.AssetDatabase.CreateFolder(parent, folderPath.Substring(separator + 1));
+        }
+
+        private static string SanitizeAssetName(string rawName)
+        {
+            string cleaned = string.IsNullOrWhiteSpace(rawName) ? "Material" : rawName.Trim();
+            foreach (char invalid in System.IO.Path.GetInvalidFileNameChars())
+                cleaned = cleaned.Replace(invalid, '_');
+            return cleaned.Replace('/', '_').Replace('\\', '_').Replace(':', '_');
+        }
+#endif
+
+        private static Surface Classify(string materialName)
+        {
+            if (ContainsAny(materialName, EyeNames))
+                return Surface.EyesStarlight;
+
+            if (ContainsAny(materialName, SkinNames))
+                return Surface.SkinFace;
+
+            if (ContainsAny(materialName, HairNames))
+                return Surface.HairAniso;
+
+            if (ContainsAny(materialName, MetalNames))
+                return Surface.GoldMetal;
+
+            return Surface.SilkCloth;
+        }
+
+        private static bool ContainsAny(string value, string[] names)
+        {
+            foreach (string name in names)
+            {
+                if (value.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static void SetColor(Material material, int property, Color value)
+        {
+            if (material.HasProperty(property))
+                material.SetColor(property, value);
+        }
+
+        private static void SetFloat(Material material, int property, float value)
+        {
+            if (material.HasProperty(property))
+                material.SetFloat(property, value);
+        }
+
+        private Transform HumanoidBone(HumanBodyBones bone)
+        {
+            return animator && animator.avatar && animator.avatar.isValid && animator.isHuman
+                ? animator.GetBoneTransform(bone)
+                : null;
+        }
+
+        private Transform ResolveBone(HumanBodyBones bone, string keyword)
+        {
+            Transform humanoid = HumanoidBone(bone);
+
+            if (humanoid)
+                return humanoid;
+
+            Transform best = null;
+            int bestScore = int.MinValue;
+
+            foreach (Transform candidate in rigTransforms)
+            {
+                if (!candidate || candidate == transform)
+                    continue;
+
+                string name = candidate.name.ToLowerInvariant();
+
+                if (!name.Contains(keyword) || name.Contains("end")
+                    || name.Contains("mesh") || candidate.GetComponent<Renderer>())
+                    continue;
+
+                int score = name == keyword ? 100 : name.EndsWith(keyword) ? 70 : 30;
+                score -= name.Length;
+
+                if (score <= bestScore)
+                    continue;
+
+                bestScore = score;
+                best = candidate;
+            }
+
+            return best;
+        }
+
+        private Transform ResolveHand(bool left)
+        {
+            Transform humanoid = HumanoidBone(
+                left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
+
+            if (humanoid)
+                return humanoid;
+
+            Transform best = null;
+            int bestScore = int.MinValue;
+            string side = left ? "left" : "right";
+            string letter = left ? "l" : "r";
+
+            foreach (Transform candidate in rigTransforms)
+            {
+                if (!candidate || candidate == transform)
+                    continue;
+
+                string name = candidate.name.ToLowerInvariant();
+
+                if ((!name.Contains("hand") && !name.Contains("wrist"))
+                    || name.Contains("finger") || name.Contains("thumb")
+                    || name.Contains("index") || name.Contains("middle")
+                    || name.Contains("ring") || name.Contains("pinky")
+                    || name.Contains("socket") || name.Contains("end")
+                    || candidate.GetComponent<Renderer>())
+                    continue;
+
+                string compact = name.Replace("_", "").Replace(".", "")
+                    .Replace("-", "").Replace(" ", "");
+
+                bool matches = name.Contains(side)
+                    || compact.EndsWith("hand" + letter)
+                    || compact.EndsWith("wrist" + letter)
+                    || compact.EndsWith(letter + "hand")
+                    || compact.EndsWith(letter + "wrist")
+                    || name.Contains("_" + letter + "_")
+                    || name.Contains("." + letter + ".");
+
+                if (!matches)
+                    continue;
+
+                int score = (name.Contains("hand") ? 100 : 80) - name.Length;
+
+                if (name.Contains("ik") || name.Contains("twist"))
+                    score -= 50;
+
+                if (score <= bestScore)
+                    continue;
+
+                bestScore = score;
+                best = candidate;
+            }
+
+            return best;
+        }
+
+        public Transform BindWeaponSocket(GameObject weapon, bool leftHand = false)
+        {
+            if (!weapon)
+                return null;
+
+            InitializeRig();
+
+            Transform hand = leftHand ? leftHandBone : rightHandBone;
+
+            if (!hand || hand.IsChildOf(weapon.transform))
+                return null;
+
+            Transform socket = leftHand ? leftSocket : rightSocket;
+
+            if (!socket)
+            {
+                string socketName = leftHand ? "WeaponSocket_L" : "WeaponSocket_R";
+                socket = hand.Find(socketName);
+
+                if (!socket)
+                {
+                    socket = new GameObject(socketName).transform;
+                    socket.SetParent(hand, false);
+                }
+
+                if (leftHand)
+                    leftSocket = socket;
+                else
+                    rightSocket = socket;
+            }
+
+            if (socket.IsChildOf(weapon.transform))
+                return null;
+
+            weapon.transform.SetParent(socket, false);
+            weapon.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+
+            return socket;
+        }
+
+        public void ApplyGaze(Vector3 worldTarget, float weight = 1f)
+        {
+            gazeTarget = worldTarget;
+            gazeWeight = Mathf.Clamp01(weight);
+        }
+
+        private void CacheBlinkBindings()
+        {
+            blinkBindings.Clear();
+
+            foreach (SkinnedMeshRenderer renderer
+                     in GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                Mesh mesh = renderer.sharedMesh;
+
+                if (!mesh || mesh.blendShapeCount == 0)
+                    continue;
+
+                int index = -1;
+
+                foreach (string name in BlinkNames)
+                {
+                    index = mesh.GetBlendShapeIndex(name);
+
+                    if (index >= 0)
+                        break;
+                }
+
+                if (index < 0)
+                    continue;
+
+                blinkBindings.Add(new BlinkBinding
+                {
+                    Renderer = renderer,
+                    Mesh = mesh,
+                    Index = index
+                });
+            }
+        }
+
+        private void CacheSwayBones()
+        {
+            swayBones.Clear();
+
+            HashSet<Transform> skinnedBones = new();
+
+            foreach (SkinnedMeshRenderer renderer
+                     in GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                foreach (Transform bone in renderer.bones)
+                {
+                    if (bone)
+                        skinnedBones.Add(bone);
+                }
+            }
+
+            foreach (Transform bone in rigTransforms)
+            {
+                if (!bone || bone == transform || bone == head || bone == neck
+                    || bone == leftHandBone || bone == rightHandBone
+                    || !ContainsAny(bone.name, SwayNames)
+                    || bone.GetComponent<Renderer>() || bone.GetComponent<Rigidbody>())
+                    continue;
+
+                if (skinnedBones.Count > 0 && !skinnedBones.Contains(bone))
+                    continue;
+
+                if ((head && head.IsChildOf(bone))
+                    || (leftHandBone && leftHandBone.IsChildOf(bone))
+                    || (rightHandBone && rightHandBone.IsChildOf(bone)))
+                    continue;
+
+                int depth = 0;
+                Transform parent = bone.parent;
+
+                while (parent && parent != transform && ContainsAny(parent.name, SwayNames))
+                {
+                    depth++;
+                    parent = parent.parent;
+                }
+
+                string name = bone.name.ToLowerInvariant();
+                float amplitude = name.Contains("ribbon") ? 1.8f
+                    : name.Contains("hair") ? 1.25f
+                    : name.Contains("skirt") ? 0.55f
+                    : 1.0f;
+
+                swayBones.Add(new PoseBone
+                {
+                    Bone = bone,
+                    Phase = depth * 0.38f + swayBones.Count * 0.17f,
+                    Amplitude = amplitude / (1f + depth * 0.45f)
+                });
+            }
+        }
+
+        private void Update()
+        {
+            RestoreProceduralPose();
+        }
+
+        private void LateUpdate()
+        {
+            float deltaTime = Time.deltaTime;
+
+            UpdateGaze(deltaTime);
+
+            if (enableSecondarySway && swayStrength > 0f)
+                UpdateSway(deltaTime);
+
+            if (enableBlinking && blinkBindings.Count > 0)
+                UpdateBlink(deltaTime);
+
+            UpdateFaceVectors();
+        }
+
+        private void UpdateGaze(float deltaTime)
+        {
+            if (!head && !neck)
+                return;
+
+            Transform pivot = head ? head : neck;
+            Vector2 desired = Vector2.zero;
+            Vector3 direction = gazeTarget - pivot.position;
+
+            if (gazeWeight > 0f && direction.sqrMagnitude > 0.0001f)
+            {
+                Vector3 local = transform.InverseTransformDirection(direction.normalized);
+                float yaw = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
+                float pitch = Mathf.Asin(Mathf.Clamp(local.y, -1f, 1f)) * Mathf.Rad2Deg;
+
+                desired.x = Mathf.Clamp(yaw, -MaxYaw, MaxYaw) * gazeWeight;
+                desired.y = Mathf.Clamp(pitch, -MaxPitch, MaxPitch) * gazeWeight;
+            }
+
+            float blend = 1f - Mathf.Exp(-gazeResponsiveness * deltaTime);
+            gazeAngles = Vector2.Lerp(gazeAngles, desired, blend);
+
+            if (gazeAngles.sqrMagnitude < 0.0001f)
+                return;
+
+            if (neck)
+                RotateGazeBone(neckPose, head ? 0.35f : 1f);
+
+            if (head)
+                RotateGazeBone(headPose, neck ? 0.65f : 1f);
+        }
+
+        private void RotateGazeBone(PoseBone pose, float fraction)
+        {
+            Transform bone = pose.Bone;
+            Quaternion parentRotation = bone.parent ? bone.parent.rotation : Quaternion.identity;
+
+            Quaternion yaw = Quaternion.AngleAxis(gazeAngles.x * fraction, transform.up);
+            Quaternion pitch = Quaternion.AngleAxis(-gazeAngles.y * fraction, transform.right);
+
+            Quaternion localRotation = Quaternion.Inverse(parentRotation)
+                * yaw * pitch * bone.rotation;
+
+            pose.Apply(localRotation);
+        }
+
+        private void UpdateSway(float deltaTime)
+        {
+            windTime = Mathf.Repeat(windTime + deltaTime, 2000f * Mathf.PI);
+
+            foreach (PoseBone pose in swayBones)
+            {
+                if (!pose.Bone)
+                    continue;
+
+                float phase = pose.Phase;
+                float strength = Mathf.Min(2.5f, pose.Amplitude * swayStrength);
+
+                float roll = Mathf.Sin(windTime * 1.35f + phase) * 0.68f
+                    + Mathf.Sin(windTime * 2.17f + phase * 1.3f) * 0.32f;
+
+                float pitch = Mathf.Sin(windTime * 1.13f + phase + 0.7f) * 0.55f;
+
+                Quaternion offset = Quaternion.Euler(pitch * strength, 0f, roll * strength);
+                pose.Apply(pose.Bone.localRotation * offset);
+            }
+        }
+
+        private void UpdateBlink(float deltaTime)
+        {
+            if (!blinking)
+            {
+                blinkTimer -= deltaTime;
+
+                if (blinkTimer > 0f)
+                    return;
+
+                blinking = true;
+                blinkTimer = 0f;
+            }
+
+            blinkTimer += deltaTime;
+
+            float closeEnd = BlinkCloseTime;
+            float holdEnd = closeEnd + BlinkHoldTime;
+            float openEnd = holdEnd + BlinkOpenTime;
+
+            if (blinkTimer >= openEnd)
+            {
+                blinking = false;
+                blinkTimer = UnityEngine.Random.Range(3.5f, 5.2f);
+                return;
+            }
+
+            float amount = blinkTimer < closeEnd
+                ? Mathf.SmoothStep(0f, 1f, blinkTimer / BlinkCloseTime)
+                : blinkTimer < holdEnd
+                    ? 1f
+                    : Mathf.SmoothStep(1f, 0f, (blinkTimer - holdEnd) / BlinkOpenTime);
+
+            foreach (BlinkBinding binding in blinkBindings)
+            {
+                if (!binding.Renderer || !binding.Mesh
+                    || binding.Renderer.sharedMesh != binding.Mesh)
+                    continue;
+
+                binding.OriginalWeight = binding.Renderer.GetBlendShapeWeight(binding.Index);
+                binding.AppliedWeight = Mathf.Lerp(binding.OriginalWeight, 100f, amount);
+                binding.Renderer.SetBlendShapeWeight(binding.Index, binding.AppliedWeight);
+                binding.Applied = true;
+            }
+        }
+
+        private void UpdateFaceVectors()
+        {
+            Quaternion orientation = head
+                ? head.rotation * headAxisCorrection
+                : transform.rotation;
+
+            Vector3 forward = orientation * Vector3.forward;
+            Vector3 up = orientation * Vector3.up;
+
+            Vector4 forwardVector = new(forward.x, forward.y, forward.z, 0f);
+            Vector4 upVector = new(up.x, up.y, up.z, 0f);
+
+            foreach (Material material in faceMaterials)
+            {
+                if (!material)
+                    continue;
+
+                material.SetVector(FaceForwardId, forwardVector);
+                material.SetVector(FaceUpId, upVector);
+            }
+        }
+
+        private void RestoreProceduralPose()
+        {
+            headPose.Restore();
+            neckPose.Restore();
+
+            foreach (PoseBone pose in swayBones)
+                pose.Restore();
+
+            foreach (BlinkBinding binding in blinkBindings)
+            {
+                if (!binding.Applied)
+                    continue;
+
+                if (binding.Renderer && binding.Mesh
+                    && binding.Renderer.sharedMesh == binding.Mesh
+                    && Mathf.Abs(binding.Renderer.GetBlendShapeWeight(binding.Index)
+                        - binding.AppliedWeight) < 0.01f)
+                {
+                    binding.Renderer.SetBlendShapeWeight(
+                        binding.Index, binding.OriginalWeight);
+                }
+
+                binding.Applied = false;
+            }
+        }
+
+        private void OnDisable()
+        {
+            RestoreProceduralPose();
+
+            gazeAngles = Vector2.zero;
+            blinking = false;
+            blinkTimer = UnityEngine.Random.Range(3.5f, 5.2f);
+        }
+
+        private void OnDestroy()
+        {
+            RestoreProceduralPose();
+
+            if (materialInstances.Count == 0)
+                return;
+
+            foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
+            {
+                Material[] materials = renderer.sharedMaterials;
+                bool changed = false;
+
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    if (!materials[i]
+                        || !originalMaterials.TryGetValue(materials[i], out Material original))
+                        continue;
+
+                    materials[i] = original;
+                    changed = true;
+                }
+
+                if (changed)
+                    renderer.sharedMaterials = materials;
+            }
+
+            foreach (Material instance in materialInstances.Values)
+            {
+                if (!instance)
+                    continue;
+
+                if (Application.isPlaying)
+                    Destroy(instance);
+                else
+                    DestroyImmediate(instance);
+            }
+
+            materialInstances.Clear();
+            originalMaterials.Clear();
+            faceMaterials.Clear();
+        }
+    }
+}

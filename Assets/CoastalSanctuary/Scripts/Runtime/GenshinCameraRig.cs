@@ -1,0 +1,848 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace CoastalSanctuary.Runtime
+{
+    public enum CameraMode
+    {
+        TitleOrbit,
+        GameplayOrbit,
+        ShowcasePedestal
+    }
+
+    [DisallowMultipleComponent]
+    [RequireComponent(typeof(Camera))]
+    [DefaultExecutionOrder(100)]
+    public class GenshinCameraRig : MonoBehaviour
+    {
+        [Header("Targets")]
+        public Transform GameplayTarget;
+        public Transform ShowcaseTarget;
+
+        [Header("Controls")]
+        public bool FreeLookEnabled = true;
+        public bool ReducedMotion = false;
+
+        [Range(0.05f, 5f)]
+        public float Sensitivity = 1.0f;
+
+        [Header("Gameplay Orbit")]
+        [SerializeField] private float gameplayFocusHeight = 1.42f;
+        [SerializeField] private float gameplayDistance = 4.6f;
+        [SerializeField] private float gameplayPitch = 16f;
+        [SerializeField] private float gameplayYaw;
+        [SerializeField] private float gameplayFov = 58f;
+
+        [SerializeField, Min(0.001f)]
+        private float lookSmoothTime = 0.055f;
+
+        [SerializeField, Min(0.001f)]
+        private float followSmoothTime = 0.075f;
+
+        [SerializeField, Min(0.001f)]
+        private float zoomSmoothTime = 0.14f;
+
+        [SerializeField, Min(0.001f)]
+        private float mouseDegreesPerPixel = 0.145f;
+
+        [SerializeField, Min(0.01f)]
+        private float scrollZoomStep = 0.48f;
+
+        [Header("Camera Collision")]
+        [SerializeField] private LayerMask collisionMask = ~0;
+
+        [SerializeField, Min(0.01f)]
+        private float collisionRadius = 0.22f;
+
+        [SerializeField, Min(0f)]
+        private float collisionPadding = 0.055f;
+
+        [SerializeField, Min(0.001f)]
+        private float collisionRecoveryTime = 0.18f;
+
+        [Header("Showcase Pedestal")]
+        [SerializeField] private float showcaseYaw = 180f;
+        [SerializeField] private float showcasePitch = 3f;
+
+        [SerializeField, Min(0.001f)]
+        private float showcaseSmoothTime = 0.18f;
+
+        [SerializeField, Min(0.001f)]
+        private float showcaseDragSpeed = 0.24f;
+
+        [SerializeField, Min(0.1f)]
+        private float showcaseFriction = 7.5f;
+
+        [SerializeField, Min(1f)]
+        private float showcaseMaxSpeed = 540f;
+
+        [Header("Title Orbit")]
+        [SerializeField] private Transform titleFocus;
+        [SerializeField] private Vector3 titleFocusOffset = new Vector3(0f, 2.8f, 0f);
+        [SerializeField] private float titleDistance = 19f;
+        [SerializeField] private float titlePitch = 19f;
+        [SerializeField] private float titleYaw = -32f;
+        [SerializeField] private float titleFov = 48f;
+        [SerializeField] private float titleOrbitSpeed = 1.65f;
+        [SerializeField] private float titleDriftHeight = 0.28f;
+        [SerializeField] private float titleDriftSpeed = 0.32f;
+
+        [Header("Impact")]
+        [SerializeField, Min(0f)]
+        private float shakePositionStrength = 0.055f;
+
+        [SerializeField, Min(0f)]
+        private float shakeRotationStrength = 0.65f;
+
+        [SerializeField, Min(0.01f)]
+        private float shakeDecay = 5.8f;
+
+        [SerializeField, Min(1f)]
+        private float shakeFrequency = 28f;
+
+        public CameraMode Mode { get; private set; } = CameraMode.TitleOrbit;
+
+        public Vector3 LookDirectionXZ
+        {
+            get
+            {
+                float radians = _viewYaw * Mathf.Deg2Rad;
+                return new Vector3(Mathf.Sin(radians), 0f, Mathf.Cos(radians));
+            }
+        }
+
+        public Vector3 RightDirectionXZ
+        {
+            get
+            {
+                float radians = _viewYaw * Mathf.Deg2Rad;
+                return new Vector3(Mathf.Cos(radians), 0f, -Mathf.Sin(radians));
+            }
+        }
+
+        private const float MinPitch = -14f;
+        private const float MaxPitch = 70f;
+        private const float MinDistance = 2.4f;
+        private const float MaxDistance = 6.8f;
+        private const float MaxFrameTime = 0.1f;
+        private const float TeleportThreshold = 8f;
+
+        private readonly struct ShowcasePreset
+        {
+            public readonly float Height;
+            public readonly float Distance;
+            public readonly float Fov;
+
+            public ShowcasePreset(float height, float distance, float fov)
+            {
+                Height = height;
+                Distance = distance;
+                Fov = fov;
+            }
+        }
+
+        private static readonly ShowcasePreset[] ShowcasePresets =
+        {
+            new ShowcasePreset(0.95f, 3.25f, 42f),
+            new ShowcasePreset(1.32f, 1.85f, 38f),
+            new ShowcasePreset(1.55f, 0.92f, 32f)
+        };
+
+        private Camera _camera;
+        private Transform _cachedTransform;
+        private Transform _lastTarget;
+
+        private RaycastHit[] _castHits = new RaycastHit[16];
+        private Collider[] _overlaps = new Collider[16];
+
+        private Vector3 _fallbackTitleFocus;
+        private Vector3 _smoothedFocus;
+        private Vector3 _focusVelocity;
+
+        private float _viewYaw;
+        private float _viewPitch;
+        private float _yawVelocity;
+        private float _pitchVelocity;
+
+        private float _smoothedDistance;
+        private float _distanceVelocity;
+        private float _collisionDistance;
+        private float _collisionVelocity;
+        private float _fovVelocity;
+
+        private int _showcasePreset;
+        private float _showcaseAngularVelocity;
+        private int _lastShowcaseInputFrame = -1;
+        private bool _showcaseDragging;
+
+        private float _titleAngle;
+        private float _titleTime;
+        private float _shakeAmount;
+        private float _shakeTime;
+
+        private bool _snapPending = true;
+        private bool _applicationFocused = true;
+        private bool _skipMouseDelta = true;
+        private bool _wasPointerLocked;
+
+        private void Awake()
+        {
+            _cachedTransform = transform;
+            _camera = GetComponent<Camera>();
+
+            _camera.orthographic = false;
+            _camera.nearClipPlane = Mathf.Clamp(_camera.nearClipPlane, 0.01f, 0.08f);
+
+            gameplayDistance = Mathf.Clamp(gameplayDistance, MinDistance, MaxDistance);
+            gameplayPitch = Mathf.Clamp(gameplayPitch, MinPitch, MaxPitch);
+
+            _titleAngle = titleYaw;
+            _viewYaw = titleYaw;
+            _viewPitch = titlePitch;
+
+            _fallbackTitleFocus = _cachedTransform.position
+                + _cachedTransform.forward * Mathf.Max(0.1f, titleDistance);
+
+            _applicationFocused = Application.isFocused;
+        }
+
+        private void OnEnable()
+        {
+            _snapPending = true;
+            _skipMouseDelta = true;
+            _wasPointerLocked = Cursor.lockState == CursorLockMode.Locked;
+        }
+
+        private void OnDisable()
+        {
+            ResetMotion();
+            _shakeAmount = 0f;
+        }
+
+        private void OnApplicationFocus(bool hasFocus)
+        {
+            _applicationFocused = hasFocus;
+            _skipMouseDelta = true;
+            _showcaseDragging = false;
+            _showcaseAngularVelocity = 0f;
+        }
+
+        private void OnValidate()
+        {
+            gameplayDistance = Mathf.Clamp(gameplayDistance, MinDistance, MaxDistance);
+            gameplayPitch = Mathf.Clamp(gameplayPitch, MinPitch, MaxPitch);
+            gameplayFov = Mathf.Clamp(gameplayFov, 15f, 100f);
+
+            showcasePitch = Mathf.Clamp(showcasePitch, -15f, 30f);
+            titleDistance = Mathf.Max(0.1f, titleDistance);
+            titlePitch = Mathf.Clamp(titlePitch, -10f, 80f);
+            titleFov = Mathf.Clamp(titleFov, 15f, 100f);
+
+            Sensitivity = Mathf.Clamp(Sensitivity, 0.05f, 5f);
+        }
+
+        public void SetMode(CameraMode mode)
+        {
+            if (mode != CameraMode.TitleOrbit
+                && mode != CameraMode.GameplayOrbit
+                && mode != CameraMode.ShowcasePedestal)
+            {
+                return;
+            }
+
+            if (Mode == mode)
+                return;
+
+            Mode = mode;
+            _snapPending = true;
+            _skipMouseDelta = true;
+            _shakeAmount = 0f;
+            _lastTarget = null;
+
+            ResetMotion();
+
+            switch (Mode)
+            {
+                case CameraMode.GameplayOrbit:
+                    _viewYaw = gameplayYaw;
+                    _viewPitch = gameplayPitch;
+                    break;
+
+                case CameraMode.ShowcasePedestal:
+                    _viewYaw = showcaseYaw;
+                    _viewPitch = showcasePitch;
+                    break;
+
+                case CameraMode.TitleOrbit:
+                    _viewYaw = _titleAngle;
+                    _viewPitch = titlePitch;
+                    break;
+            }
+        }
+
+        public void SetShowcaseZoom(int preset)
+        {
+            _showcasePreset = Mathf.Clamp(preset, 0, ShowcasePresets.Length - 1);
+        }
+
+        public void RotateShowcase(float deltaYaw)
+        {
+            if (!float.IsFinite(deltaYaw))
+                return;
+
+            if (_lastShowcaseInputFrame != Time.frameCount)
+                _showcaseAngularVelocity = 0f;
+
+            showcaseYaw = WrapAngle(showcaseYaw + deltaYaw);
+
+            float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0.001f, MaxFrameTime);
+
+            _showcaseAngularVelocity = ReducedMotion
+                ? 0f
+                : Mathf.Clamp(
+                    _showcaseAngularVelocity + deltaYaw / dt,
+                    -showcaseMaxSpeed,
+                    showcaseMaxSpeed);
+
+            _lastShowcaseInputFrame = Time.frameCount;
+        }
+
+        public void AddShake(float amount)
+        {
+            if (ReducedMotion || amount <= 0f || !float.IsFinite(amount))
+                return;
+
+            _shakeAmount = Mathf.Clamp01(_shakeAmount + amount);
+        }
+
+        private void LateUpdate()
+        {
+            if (_camera == null)
+                return;
+
+            float dt = Mathf.Min(Time.unscaledDeltaTime, MaxFrameTime);
+
+            if (dt <= 0f)
+                return;
+
+            Mouse mouse = Mouse.current;
+            Keyboard keyboard = Keyboard.current;
+
+            bool pointerLocked = Cursor.lockState == CursorLockMode.Locked;
+
+            if (_wasPointerLocked != pointerLocked)
+            {
+                _wasPointerLocked = pointerLocked;
+                _skipMouseDelta = true;
+            }
+
+            bool allowInput = _applicationFocused
+                && mouse != null
+                && (keyboard == null || !keyboard.escapeKey.wasPressedThisFrame);
+
+            Vector2 mouseDelta = allowInput && !_skipMouseDelta
+                ? mouse.delta.ReadValue()
+                : Vector2.zero;
+
+            _skipMouseDelta = false;
+
+            switch (Mode)
+            {
+                case CameraMode.GameplayOrbit:
+                    UpdateGameplay(mouse, mouseDelta, allowInput, pointerLocked, dt);
+                    break;
+
+                case CameraMode.ShowcasePedestal:
+                    UpdateShowcase(mouse, mouseDelta, allowInput, dt);
+                    break;
+
+                case CameraMode.TitleOrbit:
+                    UpdateTitle(dt);
+                    break;
+            }
+
+            if (ReducedMotion)
+            {
+                _shakeAmount = 0f;
+            }
+            else
+            {
+                _shakeAmount = Mathf.MoveTowards(_shakeAmount, 0f, shakeDecay * dt);
+                _shakeTime += dt * shakeFrequency;
+            }
+        }
+
+        private void UpdateGameplay(
+            Mouse mouse,
+            Vector2 mouseDelta,
+            bool allowInput,
+            bool pointerLocked,
+            float dt)
+        {
+            if (GameplayTarget == null)
+            {
+                _snapPending = true;
+                return;
+            }
+
+            TrackTarget(GameplayTarget);
+
+            if (allowInput)
+            {
+                bool dragging = mouse.rightButton.isPressed
+                    || mouse.leftButton.isPressed;
+
+                bool looking = FreeLookEnabled ? pointerLocked : dragging;
+
+                if (looking)
+                {
+                    float speed = mouseDegreesPerPixel * Mathf.Max(0f, Sensitivity);
+
+                    gameplayYaw = WrapAngle(gameplayYaw + mouseDelta.x * speed);
+                    gameplayPitch = Mathf.Clamp(
+                        gameplayPitch - mouseDelta.y * speed,
+                        MinPitch,
+                        MaxPitch);
+                }
+
+                float scroll = mouse.scroll.ReadValue().y;
+
+                if (Mathf.Abs(scroll) > 0.001f)
+                {
+                    float steps = Mathf.Abs(scroll) > 10f
+                        ? scroll / 120f
+                        : scroll;
+
+                    gameplayDistance = Mathf.Clamp(
+                        gameplayDistance - steps * scrollZoomStep,
+                        MinDistance,
+                        MaxDistance);
+                }
+            }
+
+            Vector3 focus = GameplayTarget.position + Vector3.up * gameplayFocusHeight;
+
+            if ((focus - _smoothedFocus).sqrMagnitude
+                > TeleportThreshold * TeleportThreshold)
+            {
+                _snapPending = true;
+            }
+
+            ApplyOrbit(
+                focus,
+                gameplayYaw,
+                gameplayPitch,
+                gameplayDistance,
+                gameplayFov,
+                lookSmoothTime,
+                followSmoothTime,
+                zoomSmoothTime,
+                true,
+                dt);
+        }
+
+        private void UpdateShowcase(
+            Mouse mouse,
+            Vector2 mouseDelta,
+            bool allowInput,
+            float dt)
+        {
+            if (ShowcaseTarget == null)
+            {
+                _snapPending = true;
+                return;
+            }
+
+            TrackTarget(ShowcaseTarget);
+
+            bool dragging = allowInput
+                && (mouse.leftButton.isPressed || mouse.rightButton.isPressed);
+
+            bool externalInput = _lastShowcaseInputFrame == Time.frameCount;
+
+            if (dragging && !externalInput)
+            {
+                if (!_showcaseDragging)
+                {
+                    _showcaseAngularVelocity = 0f;
+                }
+                else
+                {
+                    float delta = mouseDelta.x
+                        * showcaseDragSpeed
+                        * Mathf.Max(0f, Sensitivity);
+
+                    showcaseYaw = WrapAngle(showcaseYaw + delta);
+
+                    float speed = Mathf.Clamp(
+                        delta / dt,
+                        -showcaseMaxSpeed,
+                        showcaseMaxSpeed);
+
+                    _showcaseAngularVelocity = ReducedMotion
+                        ? 0f
+                        : Mathf.Lerp(
+                            _showcaseAngularVelocity,
+                            speed,
+                            1f - Mathf.Exp(-24f * dt));
+                }
+            }
+            else if (!externalInput && !ReducedMotion)
+            {
+                float friction = Mathf.Max(0.1f, showcaseFriction);
+                float decay = Mathf.Exp(-friction * dt);
+
+                showcaseYaw = WrapAngle(
+                    showcaseYaw
+                    + _showcaseAngularVelocity * (1f - decay) / friction);
+
+                _showcaseAngularVelocity *= decay;
+
+                if (Mathf.Abs(_showcaseAngularVelocity) < 0.05f)
+                    _showcaseAngularVelocity = 0f;
+            }
+
+            if (ReducedMotion)
+                _showcaseAngularVelocity = 0f;
+
+            _showcaseDragging = dragging;
+
+            ShowcasePreset preset = ShowcasePresets[_showcasePreset];
+            Vector3 focus = ShowcaseTarget.position + Vector3.up * preset.Height;
+
+            float rotationTime = dragging || externalInput ? 0.035f : 0.085f;
+
+            ApplyOrbit(
+                focus,
+                showcaseYaw,
+                showcasePitch,
+                preset.Distance,
+                preset.Fov,
+                rotationTime,
+                showcaseSmoothTime,
+                showcaseSmoothTime,
+                false,
+                dt);
+        }
+
+        private void UpdateTitle(float dt)
+        {
+            Transform anchor = titleFocus != null ? titleFocus : GameplayTarget;
+
+            TrackTarget(anchor);
+
+            if (!ReducedMotion)
+            {
+                _titleTime += dt;
+                _titleAngle = WrapAngle(_titleAngle + titleOrbitSpeed * dt);
+            }
+
+            Vector3 focus = anchor != null
+                ? anchor.position + titleFocusOffset
+                : _fallbackTitleFocus;
+
+            float pitch = titlePitch;
+
+            if (!ReducedMotion)
+            {
+                float phase = _titleTime * titleDriftSpeed;
+
+                focus.y += Mathf.Sin(phase) * titleDriftHeight;
+                pitch += Mathf.Sin(phase * 0.73f) * 0.65f;
+            }
+
+            ApplyOrbit(
+                focus,
+                _titleAngle,
+                pitch,
+                titleDistance,
+                titleFov,
+                0.42f,
+                0.55f,
+                0.55f,
+                false,
+                dt);
+        }
+
+        private void ApplyOrbit(
+            Vector3 focus,
+            float yaw,
+            float pitch,
+            float distance,
+            float fov,
+            float rotationTime,
+            float focusTime,
+            float distanceTime,
+            bool resolveCollision,
+            float dt)
+        {
+            bool snap = _snapPending;
+
+            if (snap)
+            {
+                ResetSmoothing();
+
+                _smoothedFocus = focus;
+                _viewYaw = yaw;
+                _viewPitch = pitch;
+                _smoothedDistance = distance;
+                _collisionDistance = distance;
+                _camera.fieldOfView = fov;
+                _snapPending = false;
+            }
+            else
+            {
+                _smoothedFocus = Vector3.SmoothDamp(
+                    _smoothedFocus,
+                    focus,
+                    ref _focusVelocity,
+                    focusTime,
+                    Mathf.Infinity,
+                    dt);
+
+                _viewYaw = Mathf.SmoothDampAngle(
+                    _viewYaw,
+                    yaw,
+                    ref _yawVelocity,
+                    rotationTime,
+                    Mathf.Infinity,
+                    dt);
+
+                _viewPitch = Mathf.SmoothDampAngle(
+                    _viewPitch,
+                    pitch,
+                    ref _pitchVelocity,
+                    rotationTime,
+                    Mathf.Infinity,
+                    dt);
+
+                _smoothedDistance = Mathf.SmoothDamp(
+                    _smoothedDistance,
+                    distance,
+                    ref _distanceVelocity,
+                    distanceTime,
+                    Mathf.Infinity,
+                    dt);
+
+                _camera.fieldOfView = Mathf.SmoothDamp(
+                    _camera.fieldOfView,
+                    fov,
+                    ref _fovVelocity,
+                    distanceTime,
+                    Mathf.Infinity,
+                    dt);
+            }
+
+            Quaternion rotation = Quaternion.Euler(_viewPitch, _viewYaw, 0f);
+            Vector3 offset = rotation * Vector3.back * _smoothedDistance;
+
+            if (!ReducedMotion && _shakeAmount > 0f && resolveCollision)
+            {
+                float strength = _shakeAmount * _shakeAmount;
+
+                float x = SampleNoise(13.17f);
+                float y = SampleNoise(37.83f);
+                float roll = SampleNoise(71.49f);
+
+                offset += rotation * new Vector3(x, y, 0f)
+                    * (shakePositionStrength * strength);
+
+                rotation *= Quaternion.Euler(
+                    y * shakeRotationStrength * strength,
+                    x * shakeRotationStrength * strength,
+                    roll * shakeRotationStrength * strength * 0.55f);
+            }
+
+            Vector3 position;
+
+            if (resolveCollision)
+            {
+                float desiredDistance = offset.magnitude;
+
+                Vector3 direction = desiredDistance > 0.0001f
+                    ? offset / desiredDistance
+                    : rotation * Vector3.back;
+
+                float safeDistance = GetSafeDistance(
+                    _smoothedFocus,
+                    direction,
+                    desiredDistance);
+
+                if (snap || safeDistance <= _collisionDistance)
+                {
+                    _collisionDistance = safeDistance;
+                    _collisionVelocity = 0f;
+                }
+                else
+                {
+                    _collisionDistance = Mathf.SmoothDamp(
+                        _collisionDistance,
+                        safeDistance,
+                        ref _collisionVelocity,
+                        collisionRecoveryTime,
+                        Mathf.Infinity,
+                        dt);
+
+                    _collisionDistance = Mathf.Min(_collisionDistance, safeDistance);
+                }
+
+                position = _smoothedFocus + direction * _collisionDistance;
+            }
+            else
+            {
+                position = _smoothedFocus + offset;
+            }
+
+            _cachedTransform.SetPositionAndRotation(position, rotation);
+        }
+
+        private float GetSafeDistance(
+            Vector3 origin,
+            Vector3 direction,
+            float desiredDistance)
+        {
+            float near = _camera.nearClipPlane;
+            float halfHeight = near * Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad);
+            float halfWidth = halfHeight * _camera.aspect;
+
+            float radius = Mathf.Max(
+                collisionRadius,
+                Mathf.Sqrt(near * near + halfHeight * halfHeight + halfWidth * halfWidth));
+
+            int overlapCount;
+
+            do
+            {
+                overlapCount = Physics.OverlapSphereNonAlloc(
+                    origin,
+                    radius,
+                    _overlaps,
+                    collisionMask,
+                    QueryTriggerInteraction.Ignore);
+
+                if (overlapCount < _overlaps.Length)
+                    break;
+
+                System.Array.Resize(ref _overlaps, _overlaps.Length * 2);
+            }
+            while (true);
+
+            for (int i = 0; i < overlapCount; i++)
+            {
+                Collider obstacle = _overlaps[i];
+
+                if (IsIgnored(obstacle))
+                    continue;
+
+                Vector3 away = origin - obstacle.ClosestPoint(origin);
+
+                if (away.sqrMagnitude < 0.000001f
+                    || Vector3.Dot(away, direction) <= 0f)
+                {
+                    return 0f;
+                }
+            }
+
+            int hitCount;
+
+            do
+            {
+                hitCount = Physics.SphereCastNonAlloc(
+                    origin,
+                    radius,
+                    direction,
+                    _castHits,
+                    desiredDistance + collisionPadding,
+                    collisionMask,
+                    QueryTriggerInteraction.Ignore);
+
+                if (hitCount < _castHits.Length)
+                    break;
+
+                System.Array.Resize(ref _castHits, _castHits.Length * 2);
+            }
+            while (true);
+
+            float safeDistance = desiredDistance;
+
+            for (int i = 0; i < hitCount; i++)
+            {
+                RaycastHit hit = _castHits[i];
+
+                if (IsIgnored(hit.collider))
+                    continue;
+
+                safeDistance = Mathf.Min(
+                    safeDistance,
+                    Mathf.Max(0f, hit.distance - collisionPadding));
+            }
+
+            return safeDistance;
+        }
+
+        private bool IsIgnored(Collider obstacle)
+        {
+            if (obstacle == null)
+                return true;
+
+            Transform obstacleTransform = obstacle.transform;
+
+            if (obstacleTransform == _cachedTransform
+                || obstacleTransform.IsChildOf(_cachedTransform))
+            {
+                return true;
+            }
+
+            if (GameplayTarget == null)
+                return false;
+
+            if (obstacleTransform == GameplayTarget
+                || obstacleTransform.IsChildOf(GameplayTarget))
+            {
+                return true;
+            }
+
+            Rigidbody body = obstacle.attachedRigidbody;
+
+            return body != null && GameplayTarget.IsChildOf(body.transform);
+        }
+
+        private void TrackTarget(Transform target)
+        {
+            if (_lastTarget == target)
+                return;
+
+            _lastTarget = target;
+            _snapPending = true;
+        }
+
+        private void ResetMotion()
+        {
+            ResetSmoothing();
+
+            _showcaseAngularVelocity = 0f;
+            _showcaseDragging = false;
+            _lastShowcaseInputFrame = -1;
+        }
+
+        private void ResetSmoothing()
+        {
+            _focusVelocity = Vector3.zero;
+            _yawVelocity = 0f;
+            _pitchVelocity = 0f;
+            _distanceVelocity = 0f;
+            _collisionVelocity = 0f;
+            _fovVelocity = 0f;
+        }
+
+        private float SampleNoise(float seed)
+        {
+            return Mathf.PerlinNoise(seed, _shakeTime) * 2f - 1f;
+        }
+
+        private static float WrapAngle(float angle)
+        {
+            return Mathf.Repeat(angle + 180f, 360f) - 180f;
+        }
+    }
+}
