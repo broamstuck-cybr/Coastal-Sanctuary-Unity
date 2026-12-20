@@ -126,6 +126,10 @@ namespace CoastalSanctuary.Editor
                 var heroes = new GameObject[HeroNames.Length];
                 var weapons = new GameObject[HeroNames.Length];
 
+                ShowProgress("Building hero animation controller", 0.38f);
+                RuntimeAnimatorController heroController =
+                    HeroAnimationRetargeter.BuildOrLoadController();
+
                 GameObject astrolabe = LoadModel("Astrolabe.glb");
 
                 for (int i = 0; i < HeroNames.Length; i++)
@@ -144,6 +148,13 @@ namespace CoastalSanctuary.Editor
                     hero.transform.localPosition = Vector3.zero;
                     hero.transform.localRotation = Quaternion.identity;
                     hero.SetActive(true);
+
+                    if (heroController != null)
+                    {
+                        var anim = GetOrAdd<Animator>(hero);
+                        anim.runtimeAnimatorController = heroController;
+                        anim.applyRootMotion = false;
+                    }
 
                     var visual = GetOrAdd<HeroVisualUpgrader>(hero);
                     visual.HeroName = HeroNames[i];
@@ -202,6 +213,20 @@ namespace CoastalSanctuary.Editor
 
                 boss.PlayerTransform = player.transform;
                 boss.CombatController = combat;
+
+                string bossGlbPath = Root + "/Art/ColabA100/boss_2204_a100.glb";
+                AssetDatabase.ImportAsset(bossGlbPath, ImportAssetOptions.ForceSynchronousImport);
+                GameObject bossPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(bossGlbPath);
+                if (bossPrefab != null)
+                {
+                    var bossSO = new SerializedObject(boss);
+                    SerializedProperty bossModelProp = bossSO.FindProperty("boss2204Model");
+                    if (bossModelProp != null)
+                    {
+                        bossModelProp.objectReferenceValue = bossPrefab;
+                        bossSO.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                }
 
                 ui.LoadingArtwork = loading;
                 ui.HeroPortraits = portraits;
@@ -328,67 +353,50 @@ namespace CoastalSanctuary.Editor
                     scene, new Vector3(-20.5f, 0f, -0.7f),
                     "WinterGarden", "Garden");
 
-                Vector3 shrine = LandmarkPosition(
-                    scene, new Vector3(68f, 2.2f, -0.7f),
-                    "ToriiShrine", "Shrine");
-
-                Vector3 jade = LandmarkPosition(
-                    scene, new Vector3(-60f, 1.4f, -0.7f),
-                    "JadeTerraces", "Jade");
-
-                Vector3 aqueduct = LandmarkPosition(
-                    scene, new Vector3(0f, 6.2f, 76f),
-                    "StarfallAqueduct", "Aqueduct");
-
-                SetSun(sun, new Vector3(26f, -124f, 0f),
-                    new Color(1f, 0.78f, 0.56f), 1.65f);
+                SetSun(sun, new Vector3(22f, -128f, 0f),
+                    new Color(1f, 0.77f, 0.55f), 1.75f);
 
                 if (roxie != null && roxie.TryGetComponent<HeroVisualUpgrader>(out var roxieUp))
                     roxieUp.ApplyGracefulIdleFallback();
 
-                ShowProgress("Capturing 1:1 original plaza", 0.12f);
+                var mirrors = Object.FindObjectsByType<PlanarMirrorReflection>(FindObjectsSortMode.None);
 
-                Capture(camera, "01-core-plaza-original.png",
-                    new Vector3(0f, 4.2f, -14.2f),
-                    new Vector3(0f, 5.2f, 22f), 50f);
+                ShowProgress("Capturing Afterlight plaza with real planar mirror", 0.16f);
 
-                ShowProgress("Capturing 1:1 original café", 0.28f);
+                Vector3 plazaCam = new Vector3(0f, 3.8f, -13.6f);
+                camera.transform.SetPositionAndRotation(plazaCam,
+                    Quaternion.LookRotation(new Vector3(0f, 4.8f, 22f) - plazaCam, Vector3.up));
+                camera.fieldOfView = 50f;
+                foreach (var m in mirrors) m.RenderOnce(camera);
+                Capture(camera, "01-afterlight-plaza-mirror.png",
+                    plazaCam, new Vector3(0f, 4.8f, 22f), 50f);
 
-                Capture(camera, "02-cafe-afterlight-original.png",
-                    cafe + new Vector3(-11.5f, 2.8f, -10.5f),
-                    cafe + new Vector3(0f, 2.4f, 0f), 50f);
+                ShowProgress("Capturing Afterlight café with 2K PBR detail", 0.34f);
 
-                ShowProgress("Capturing 1:1 original winter garden", 0.44f);
+                Vector3 cafeCam = cafe + new Vector3(-11.2f, 2.7f, -10.2f);
+                camera.transform.SetPositionAndRotation(cafeCam,
+                    Quaternion.LookRotation((cafe + new Vector3(0f, 2.3f, 0f)) - cafeCam, Vector3.up));
+                foreach (var m in mirrors) m.RenderOnce(camera);
+                Capture(camera, "02-afterlight-cafe-pbr.png",
+                    cafeCam, cafe + new Vector3(0f, 2.3f, 0f), 50f);
 
-                Capture(camera, "03-winter-garden-original.png",
+                ShowProgress("Capturing Unity Terrain mountains & archipelago", 0.52f);
+
+                Vector3 terrainCam = new Vector3(68f, 44f, -86f);
+                camera.transform.SetPositionAndRotation(terrainCam,
+                    Quaternion.LookRotation(new Vector3(-8f, 8f, 28f) - terrainCam, Vector3.up));
+                camera.fieldOfView = 54f;
+                foreach (var m in mirrors) m.RenderOnce(camera);
+                Capture(camera, "03-unity-terrain-mountains.png",
+                    terrainCam, new Vector3(-8f, 8f, 28f), 54f);
+
+                ShowProgress("Capturing Winter Garden glasshouse", 0.68f);
+
+                Capture(camera, "10-afterlight-winter-garden.png",
                     garden + new Vector3(11.5f, 3.6f, -8.5f),
                     garden + new Vector3(0f, 2.4f, 0f), 54f);
 
-                ShowProgress("Capturing +300% world overview", 0.60f);
-
-                Capture(camera, "04-world-300pct-overview.png",
-                    new Vector3(95f, 68f, -102f),
-                    new Vector3(0f, 2f, 0f), 52f);
-
-                ShowProgress("Capturing Genshin Torii Shrine district", 0.74f);
-
-                Capture(camera, "05-genshin-landmarks-shrine-jade.png",
-                    new Vector3(36f, 11f, -20f),
-                    shrine + new Vector3(4f, 2.2f, 0f), 50f);
-
-                ShowProgress("Capturing Fontaine Aqueduct", 0.80f);
-
-                Capture(camera, "10-genshin-aqueduct-north.png",
-                    new Vector3(24f, 16f, 48f),
-                    aqueduct + new Vector3(0f, 4.5f, 0f), 50f);
-
-                ShowProgress("Capturing Jade Terraces", 0.84f);
-
-                Capture(camera, "11-genshin-jade-west.png",
-                    new Vector3(-34f, 13f, -22f),
-                    jade + new Vector3(-6f, 2.0f, 0f), 52f);
-
-                ShowProgress("Capturing Afterlight rain", 0.90f);
+                ShowProgress("Capturing Afterlight rain", 0.86f);
 
                 SetSun(sun, new Vector3(14f, -110f, 0f),
                     new Color(0.58f, 0.70f, 0.92f), 0.78f);
@@ -396,15 +404,18 @@ namespace CoastalSanctuary.Editor
                 RenderSettings.fog = true;
                 RenderSettings.fogMode = FogMode.ExponentialSquared;
                 RenderSettings.fogColor = new Color(0.24f, 0.31f, 0.42f);
-                RenderSettings.fogDensity = 0.011f;
+                RenderSettings.fogDensity = 0.0085f;
                 RenderSettings.ambientIntensity = oldAmbientIntensity * 0.75f;
 
-                Vector3 rainCamera = new Vector3(6.5f, 3.0f, -11.5f);
+                Vector3 rainCamera = new Vector3(6.2f, 2.9f, -11.2f);
+                camera.transform.SetPositionAndRotation(rainCamera,
+                    Quaternion.LookRotation(new Vector3(0f, 3.5f, 18f) - rainCamera, Vector3.up));
+                foreach (var m in mirrors) m.RenderOnce(camera);
 
                 rain = CreateVerificationRain(
                     Vector3.Lerp(rainCamera, plaza, 0.45f), out rainMaterial);
 
-                Capture(camera, "08-afterlight-rain-original.png",
+                Capture(camera, "09-afterlight-rain-wet.png",
                     rainCamera, new Vector3(0f, 3.5f, 18f), 49f);
 
                 Debug.Log("Saved verification shots to " + ShotDirectory);

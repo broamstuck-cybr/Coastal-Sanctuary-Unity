@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using CoastalSanctuary.Runtime;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
-using CoastalSanctuary.Runtime;
+using Object = UnityEngine.Object;
 
 namespace CoastalSanctuary.Editor
 {
@@ -23,646 +24,2353 @@ namespace CoastalSanctuary.Editor
             public Material WaterMaterial;
         }
 
-        private const string WorldFolder = "Assets/CoastalSanctuary/Art/Environment/OriginalWorld";
-        private const string LightFolder = "Assets/CoastalSanctuary/Art/Environment/Lighting";
-        private const string MaterialsPath = "Assets/CoastalSanctuary/Materials";
-        private const string GeneratedPath = "Assets/CoastalSanctuary/Art/Generated";
-        private const string WorldShaderName = "CoastalSanctuary/SanctuaryWorldLit";
-        private const string GlassShaderName = "CoastalSanctuary/SanctuaryWorldGlass";
+        private const string BasePath = "Assets/CoastalSanctuary";
+        private const string EnvironmentPath = BasePath + "/Art/Environment";
+        private const string WorldPath = EnvironmentPath + "/OriginalWorld";
+        private const string PbrPath = EnvironmentPath + "/PBR";
+        private const string LightingPath = EnvironmentPath + "/Lighting";
+        private const string GeneratedPath = BasePath + "/Art/Generated";
+        private const string MaterialsPath = BasePath + "/Materials";
+        private const string ColabPath = BasePath + "/Art/ColabA100";
+        private const string TerrainPath = GeneratedPath + "/CoastalTerrainData.asset";
+
+        private const string WorldShader = "CoastalSanctuary/SanctuaryWorldLit";
+        private const string GlassShader = "CoastalSanctuary/SanctuaryWorldGlass";
+        private const string MirrorShader = "CoastalSanctuary/MirrorPool";
+        private const string TerrainShader = "Universal Render Pipeline/Terrain/Lit";
+
+        private const float zFlip = -1f;
+        private const float HubRadius = 36f;
+        private const float TerrainExtent = 256f;
+        private const float TerrainBase = -6f;
+        private const float TerrainHeight = 84f;
+        private const int HeightResolution = 513;
+        private const int PaintResolution = 512;
+
+        private static readonly Vector3 TerrainOrigin =
+            new Vector3(-256f, -6f, -256f);
+
+        private static readonly Vector3 TerrainSize =
+            new Vector3(512f, 84f, 512f);
 
         [Serializable]
-        private class Vec3Json
+        private sealed class Vec3Json
         {
             public float x, y, z;
-            public Vector3 ToUnity(float zFlip) => new Vector3(x, y, z * zFlip);
+
+            public Vector3 ToUnity()
+            {
+                return new Vector3(x, y, z * zFlip);
+            }
         }
 
         [Serializable]
-        private class LampJson
+        private sealed class IslandJson
         {
-            public float x, y, z, r, g, b, intensity, range;
+            public float x, y, z, radius;
         }
 
         [Serializable]
-        private class IslandJson
-        {
-            public float x, z, y, radius;
-        }
-
-        [Serializable]
-        private class ColliderJson
+        private sealed class ColliderJson
         {
             public float[] center;
             public float[] size;
             public float rotY;
-            public float rise;
             public bool isBlock;
         }
 
         [Serializable]
-        private class WaypointJson
+        private sealed class LandmarksJson
         {
-            public string id, label;
-            public float x, y, z;
+            public Vec3Json plaza;
+            public Vec3Json cafe;
+            public Vec3Json winterGarden;
+            public Vec3Json rift;
+            public Vec3Json spire;
+            public Vec3Json forge;
+            public Vec3Json pergola;
+            public Vec3Json lanternQuay;
+            public Vec3Json astralCrown;
         }
 
         [Serializable]
-        private class LandmarksJson
+        private sealed class WorldMetaJson
         {
-            public Vec3Json plaza, cafe, winterGarden, rift, spire, forge, pergola;
-            public Vec3Json lanternQuay, astralCrown;
-            public Vec3Json starfallAqueduct, toriiShrine, jadeTerraces, harborLighthouse;
-        }
-
-        [Serializable]
-        private class WorldMetaJson
-        {
-            public int version;
             public float waterline;
             public Vec3Json heroSpawn;
-            public LampJson[] lamps;
             public IslandJson[] islands;
             public ColliderJson[] colliders;
-            public WaypointJson[] waypoints;
             public LandmarksJson landmarks;
         }
 
         [Serializable]
-        private class FoliageInstanceJson
+        private sealed class FoliageJson
         {
             public float[] p;
             public float[] r;
             public float[] s;
             public float[] c;
-            public int a;
         }
 
         [Serializable]
-        private class FoliageListWrapper
+        private sealed class FoliageWrapper
         {
-            public FoliageInstanceJson[] items;
+            public FoliageJson[] items;
         }
 
-        public static WorldRefs BuildSanctuaryWorld(Material waterMat, Shader charShader)
+        private sealed class SurfaceTextures
         {
+            public Texture2D CoastAlbedo;
+            public Texture2D CoastNormal;
+            public Texture2D DetailStone;
+            public Texture2D DetailWood;
+            public Texture2D DetailAlloy;
+            public Texture2D DetailSalt;
+            public Texture2D DirectAtlas;
+            public Texture2D IndirectAtlas;
+            public Texture2D SandAlbedo;
+            public Texture2D SandNormal;
+            public Texture2D GrassAlbedo;
+            public Texture2D GrassNormal;
+        }
+
+        private readonly struct FoliagePlacement
+        {
+            public readonly Matrix4x4 Matrix;
+            public readonly Color Tint;
+
+            public FoliagePlacement(
+                Vector3 position, Quaternion rotation, Vector3 scale, Color tint)
+            {
+                Matrix = Matrix4x4.TRS(position, rotation, scale);
+                Tint = tint;
+            }
+        }
+
+        private sealed class WaterRefs
+        {
+            public Material[] Materials;
+            public Renderer[] Renderers;
+            public Transform[] WaterfallAnchors;
+        }
+
+        private sealed class TerrainRefs
+        {
+            public Terrain Terrain;
+            public Vector3 East;
+            public Vector3 West;
+            public Vector3 North;
+        }
+
+        public static WorldRefs BuildSanctuaryWorld(
+            Material waterMat, Shader charShader)
+        {
+            if (waterMat == null)
+                throw new ArgumentNullException(nameof(waterMat));
+
             EnsureFolder(MaterialsPath);
             EnsureFolder(GeneratedPath);
 
-            Shader worldShader = Shader.Find(WorldShaderName);
-            if (worldShader == null)
-                throw new InvalidOperationException("Missing shader: " + WorldShaderName);
+            WorldMetaJson meta = LoadMetadata();
+            SurfaceTextures textures = LoadTextures();
 
-            Shader glassShader = Shader.Find(GlassShaderName);
-            if (glassShader == null)
-                glassShader = worldShader;
+            Shader worldShader = RequireShader(WorldShader);
+            Shader glassShader = RequireShader(GlassShader);
+            Shader mirrorShader = RequireShader(MirrorShader);
+            Shader terrainShader = RequireShader(TerrainShader);
 
-            Texture2D directAtlas = ConfigureRawAtlas(LightFolder + "/direct_raw.png");
-            Texture2D indirectAtlas = ConfigureRawAtlas(LightFolder + "/indirect_raw.png");
+            Material[] materials = CreateWorldMaterials(
+                worldShader, glassShader, textures);
 
-            WorldMetaJson meta = LoadWorldMeta();
-            // WHY: UniVRM/UniGLTF imports glTF right-handed +Z as Unity -Z (reverseAxis = Axes.Z).
-            const float zFlip = -1f;
+            GameObject foliagePrefab = RequireAsset<GameObject>(
+                WorldPath + "/FoliageUnit.glb");
 
-            Material[] worldMats = CreateWorldMaterials(worldShader, glassShader, directAtlas, indirectAtlas, zFlip);
+            MeshFilter foliageFilter =
+                foliagePrefab.GetComponentInChildren<MeshFilter>(true);
 
-            var rootGo = new GameObject("CoastalSanctuaryWorld");
-            Transform root = rootGo.transform;
+            if (foliageFilter == null || foliageFilter.sharedMesh == null)
+                throw new InvalidDataException("FoliageUnit.glb has no mesh.");
 
-            var districtsRoot = new GameObject("OriginalAndExpandedDistricts").transform;
-            districtsRoot.SetParent(root, false);
+            GameObject rootObject = new GameObject("CoastalSanctuaryWorld");
+            Transform root = rootObject.transform;
 
-            string[] glbPaths = Directory.GetFiles(WorldFolder, "*.glb");
-            Array.Sort(glbPaths, StringComparer.OrdinalIgnoreCase);
-
-            GameObject foliageUnitPrefab = null;
-            foreach (string fsPath in glbPaths)
+            try
             {
-                string fileName = Path.GetFileName(fsPath);
-                string assetPath = WorldFolder + "/" + fileName;
-                if (string.Equals(fileName, "FoliageUnit.glb", StringComparison.OrdinalIgnoreCase))
+                BuildOriginalDistricts(root, materials);
+                BuildIslandColliders(root, meta);
+
+                TerrainRefs landscape = BuildTerrain(
+                    root, terrainShader, textures);
+
+                BuildFoliage(
+                    root, foliageFilter, materials[5], landscape);
+
+                BuildOptionalOverlooks(root, landscape);
+
+                WaterRefs water = BuildWater(
+                    root, waterMat, mirrorShader, textures, meta.waterline);
+
+                Light sun = BuildSun(root);
+                Light[] lights = BuildLandmarkLights(root, meta);
+                Volume volume = BuildVolume(root);
+
+                Transform markers = Node(root, "Landmarks");
+
+                Transform plaza = Node(
+                    markers, "PlazaFountain", meta.landmarks.plaza.ToUnity());
+
+                Transform garden = Node(
+                    markers, "WinterGarden",
+                    meta.landmarks.winterGarden.ToUnity());
+
+                Transform cafe = Node(
+                    markers, "CafePergola", meta.landmarks.cafe.ToUnity());
+
+                Transform rift = Node(
+                    markers, "RiftBossArena", meta.landmarks.rift.ToUnity());
+
+                Transform offshore = Node(
+                    markers, "OffshoreBossArena",
+                    meta.landmarks.astralCrown.ToUnity());
+
+                Transform quay = Node(
+                    markers, "LanternQuay",
+                    meta.landmarks.lanternQuay.ToUnity());
+
+                Transform east = Node(
+                    markers, "EastOverlook", landscape.East);
+
+                Transform west = Node(
+                    markers, "WestOverlook", landscape.West);
+
+                Transform north = Node(
+                    markers, "NorthRidge", landscape.North);
+
+                Transform spire = Node(
+                    markers, "ObservatorySpire", meta.landmarks.spire.ToUnity());
+
+                Transform forge = Node(
+                    markers, "ArtisanForge", meta.landmarks.forge.ToUnity());
+
+                Transform pergola = Node(
+                    markers, "HarborPergola", meta.landmarks.pergola.ToUnity());
+
+                FaceHub(east);
+                FaceHub(west);
+                FaceHub(north);
+                FaceHub(quay);
+                FaceHub(offshore);
+                FaceHub(cafe);
+                FaceHub(garden);
+                FaceHub(rift);
+
+                Transform heroSpawn = Node(
+                    root, "HeroSpawn", meta.heroSpawn.ToUnity());
+
+                FaceTarget(heroSpawn, plaza.position);
+
+                Transform showcase = BuildShowcase(root, charShader);
+
+                Transform seats = Node(root, "SitAnchors");
+
+                Transform[] sitAnchors =
                 {
-                    foliageUnitPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
-                    continue;
+                    Node(seats, "Sit_Pergola",
+                        new Vector3(16.03f, 0.085f, -13.866f)),
+                    Node(seats, "Sit_Cafe",
+                        cafe.position + new Vector3(-2.5f, 0.1f, -2f)),
+                    Node(seats, "Sit_EastOverlook",
+                        Ground(landscape.Terrain,
+                            landscape.East.x - 2.4f,
+                            landscape.East.z - 1.8f) + Vector3.up * 0.08f),
+                    Node(seats, "Sit_WestOverlook",
+                        Ground(landscape.Terrain,
+                            landscape.West.x + 2.4f,
+                            landscape.West.z - 1.8f) + Vector3.up * 0.08f)
+                };
+
+                foreach (Transform seat in sitAnchors)
+                    FaceHub(seat);
+
+                Transform[] anchors =
+                {
+                    plaza, garden, cafe, rift, offshore, quay, east, west,
+                    north, spire, forge, pergola
+                };
+
+                string[] english =
+                {
+                    "Plaza Fountain", "Winter Garden", "Café Pergola",
+                    "Rift Arena", "Astral Crown", "Lantern Quay",
+                    "East Overlook", "West Overlook", "North Ridge",
+                    "Observatory Spire", "Artisan Forge", "Harbor Pergola"
+                };
+
+                string[] vietnamese =
+                {
+                    "Đài phun nước", "Vườn mùa đông", "Quán cà phê",
+                    "Đấu trường Khe Nứt", "Vương miện Tinh Tú",
+                    "Bến Đèn Lồng", "Đồi phía Đông", "Đồi phía Tây",
+                    "Sống núi phía Bắc", "Tháp quan sát",
+                    "Lò rèn nghệ nhân", "Nhà nghỉ ven cảng"
+                };
+
+                var landmarks = new SanctuaryLandmark[anchors.Length];
+
+                for (int i = 0; i < anchors.Length; i++)
+                {
+                    Transform anchor = anchors[i];
+
+                    landmarks[i] = new SanctuaryLandmark(
+                        i, anchor.name, english[i], vietnamese[i],
+                        anchor.position, anchor.eulerAngles.y);
                 }
 
-                GameObject asset = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
-                if (asset == null)
+                SanctuaryWeatherManager weather =
+                    Node(root, "SanctuaryWeatherManager")
+                        .gameObject.AddComponent<SanctuaryWeatherManager>();
+
+                weather.SunLight = sun;
+                weather.GlobalVolume = volume;
+                weather.SkyMaterial = RenderSettings.skybox;
+                weather.WaterMaterials = water.Materials;
+                weather.WaterRenderers = water.Renderers;
+                weather.WaterfallAnchors = water.WaterfallAnchors;
+                weather.LandmarkAnchors = anchors;
+                weather.Landmarks = landmarks;
+                weather.Lanterns = new[] { lights[1], lights[2], lights[3] };
+                weather.LanternColor = new Color(1f, 0.61f, 0.29f);
+                weather.TimeOfDay = 16.5f;
+                weather.WeatherIndex = 1;
+                weather.AutoCycleTime = false;
+
+                EditorUtility.SetDirty(weather);
+                AssetDatabase.SaveAssets();
+
+                return new WorldRefs
                 {
-                    Debug.LogWarning("Could not load district GLB: " + assetPath);
-                    continue;
-                }
+                    Root = rootObject,
+                    SunLight = sun,
+                    GlobalVolume = volume,
+                    WeatherManager = weather,
+                    HeroSpawn = heroSpawn,
+                    ShowcasePedestal = showcase,
+                    SitAnchors = sitAnchors,
+                    WaterMaterial = waterMat
+                };
+            }
+            catch
+            {
+                Object.DestroyImmediate(rootObject);
+                throw;
+            }
+        }
 
-                var instance = PrefabUtility.InstantiatePrefab(asset, districtsRoot) as GameObject;
-                if (instance == null)
-                    continue;
+        private static WorldMetaJson LoadMetadata()
+        {
+            string path = WorldPath + "/sanctuary_world_meta.json";
 
-                string baseName = Path.GetFileNameWithoutExtension(fileName);
-                instance.name = baseName;
-                bool isExpansionOrOffshore = baseName.StartsWith("Expansion_") || baseName.StartsWith("Offshore_");
-                bool isHorizon = baseName.StartsWith("Expansion_HorizonPeaks");
-                bool isWalkableDistrict = !isHorizon && !baseName.Contains("sea_stacks") && !baseName.Contains("kinetic");
+            if (!File.Exists(path))
+                throw new FileNotFoundException("Missing world metadata.", path);
 
-                foreach (Renderer renderer in instance.GetComponentsInChildren<Renderer>(true))
-                {
-                    Material[] mats = renderer.sharedMaterials;
-                    int primaryKind = 0;
-                    for (int i = 0; i < mats.Length; i++)
-                    {
-                        string mName = mats[i] != null ? mats[i].name : "";
-                        int kind = ResolveMaterialKind(mName, renderer.name);
-                        if (i == 0) primaryKind = kind;
-                        mats[i] = worldMats[kind];
-                    }
-                    renderer.sharedMaterials = mats;
-                    renderer.shadowCastingMode = primaryKind == 3 || primaryKind == 4 || isHorizon
-                        ? ShadowCastingMode.Off
-                        : ShadowCastingMode.On;
-                    renderer.receiveShadows = primaryKind != 3;
+            WorldMetaJson meta =
+                JsonUtility.FromJson<WorldMetaJson>(File.ReadAllText(path));
 
-                    // Add mesh colliders for walkable surfaces so stairways, bridges, plaza & expansion islands support movement cleanly.
-                    if (isWalkableDistrict && (primaryKind == 0 || primaryKind == 2 || primaryKind == 6))
-                    {
-                        var mf = renderer.GetComponent<MeshFilter>();
-                        if (mf != null && mf.sharedMesh != null && mf.sharedMesh.vertexCount > 0)
-                        {
-                            var mc = renderer.gameObject.GetComponent<MeshCollider>();
-                            if (mc == null) mc = renderer.gameObject.AddComponent<MeshCollider>();
-                            mc.sharedMesh = mf.sharedMesh;
-                        }
-                    }
-
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
-                }
+            if (meta == null || meta.heroSpawn == null ||
+                meta.landmarks == null || meta.islands == null ||
+                meta.colliders == null)
+            {
+                throw new InvalidDataException("Incomplete world metadata.");
             }
 
-            // Build exact original + expansion foliage from JSON into batched sector meshes (100% original silhouette).
-            BuildFoliageSectors(root, foliageUnitPrefab, worldMats[5], zFlip);
+            LandmarksJson lm = meta.landmarks;
 
-            // Build ocean, plaza mirror basin, and Jade Terrace turquoise pools using CoastalAfterlightWater.
-            var waterGo = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            waterGo.name = "Open Ocean";
-            waterGo.transform.SetParent(root, false);
-            waterGo.transform.position = new Vector3(0f, meta.waterline, 0f);
-            waterGo.transform.localScale = new Vector3(260f, 1f, 260f);
-            UnityEngine.Object.DestroyImmediate(waterGo.GetComponent<Collider>());
-            waterGo.GetComponent<Renderer>().sharedMaterial = waterMat;
-
-            var plazaPool = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            plazaPool.name = "Plaza Mirror Pool";
-            plazaPool.transform.SetParent(root, false);
-            plazaPool.transform.position = new Vector3(0f, -0.008f, 0f);
-            plazaPool.transform.localScale = new Vector3(15.6f, 0.006f, 15.6f);
-            UnityEngine.Object.DestroyImmediate(plazaPool.GetComponent<Collider>());
-            plazaPool.GetComponent<Renderer>().sharedMaterial = waterMat;
-
-            // Invisible solid ground safety discs under every original & expansion island so heroes never fall through seams.
-            var floorsRoot = new GameObject("IslandGroundColliders").transform;
-            floorsRoot.SetParent(root, false);
-            if (meta.islands != null)
+            if (lm.plaza == null || lm.cafe == null ||
+                lm.winterGarden == null || lm.rift == null ||
+                lm.astralCrown == null || lm.lanternQuay == null ||
+                lm.spire == null || lm.forge == null || lm.pergola == null)
             {
-                Mesh cylMesh = Resources.GetBuiltinResource<Mesh>("Cylinder.fbx");
-                for (int i = 0; i < meta.islands.Length; i++)
-                {
-                    var isl = meta.islands[i];
-                    var go = new GameObject($"GroundDisc_{i}");
-                    go.transform.SetParent(floorsRoot, false);
-                    go.transform.position = new Vector3(isl.x, isl.y - 0.15f, isl.z * zFlip);
-                    go.transform.localScale = new Vector3(isl.radius * 2f, 0.15f, isl.radius * 2f);
-                    var flat = go.AddComponent<MeshCollider>();
-                    flat.sharedMesh = cylMesh;
-                    flat.convex = true;
-                }
+                throw new InvalidDataException("Missing sanctuary landmarks.");
             }
 
-            // Invisible physics barrier boxes from exported colliders (only blocking walls; walkable surfaces use real MeshColliders).
-            var barriersRoot = new GameObject("SanctuaryBarriers").transform;
-            barriersRoot.SetParent(root, false);
-            if (meta.colliders != null)
+            return meta;
+        }
+
+        private static SurfaceTextures LoadTextures()
+        {
+            return new SurfaceTextures
             {
-                foreach (ColliderJson c in meta.colliders)
-                {
-                    if (!c.isBlock || c.center == null || c.size == null) continue;
-                    var go = new GameObject("WallCollider");
-                    go.transform.SetParent(barriersRoot, false);
-                    go.transform.position = new Vector3(c.center[0], c.center[1] + c.size[1] * 0.5f, c.center[2] * zFlip);
-                    go.transform.rotation = Quaternion.Euler(0f, -c.rotY * Mathf.Rad2Deg, 0f);
-                    var bc = go.AddComponent<BoxCollider>();
-                    bc.size = new Vector3(Mathf.Max(0.15f, c.size[0]), Mathf.Max(0.4f, c.size[1]), Mathf.Max(0.15f, c.size[2]));
-                }
-            }
-
-            // Build Dusk Afterlight directional sun (matching 16:30 golden-twilight angle in atmosphere.ts).
-            Light sun = BuildSun(root);
-
-            // Build curated realtime landmark PointLights (baked GI atlas already handles all 89 core lamps in shader!).
-            Light[] activeLanterns = BuildLandmarkLights(root, meta, zFlip);
-
-            // Post-processing volume matching Afterlight ACES + gentle Bloom.
-            Volume volume = BuildVolume(root);
-
-            // Named landmark transforms & sit anchors.
-            var markers = new GameObject("Landmarks").transform;
-            markers.SetParent(root, false);
-            Transform plazaMarker = MakeMarker(markers, "PlazaFountain", meta.landmarks.plaza.ToUnity(zFlip));
-            Transform cafeMarker = MakeMarker(markers, "CafePergola", meta.landmarks.cafe.ToUnity(zFlip));
-            Transform gardenMarker = MakeMarker(markers, "WinterGarden", meta.landmarks.winterGarden.ToUnity(zFlip));
-            Transform riftMarker = MakeMarker(markers, "RiftBossArena", meta.landmarks.rift.ToUnity(zFlip));
-            Transform spireMarker = MakeMarker(markers, "ObservatorySpire", meta.landmarks.spire.ToUnity(zFlip));
-            Transform forgeMarker = MakeMarker(markers, "ArtisanForge", meta.landmarks.forge.ToUnity(zFlip));
-            Transform pergolaMarker = MakeMarker(markers, "HarborPergola", meta.landmarks.pergola.ToUnity(zFlip));
-            Transform quayMarker = MakeMarker(markers, "LanternQuay", meta.landmarks.lanternQuay.ToUnity(zFlip));
-            Transform bossMarker = MakeMarker(markers, "OffshoreBossArena", meta.landmarks.astralCrown.ToUnity(zFlip));
-            Transform aqMarker = MakeMarker(markers, "StarfallAqueduct", meta.landmarks.starfallAqueduct.ToUnity(zFlip));
-            Transform shrineMarker = MakeMarker(markers, "ToriiShrine", meta.landmarks.toriiShrine.ToUnity(zFlip));
-            Transform jadeMarker = MakeMarker(markers, "JadeTerraces", meta.landmarks.jadeTerraces.ToUnity(zFlip));
-            Transform lightMarker = MakeMarker(markers, "HarborLighthouse", meta.landmarks.harborLighthouse.ToUnity(zFlip));
-
-            // Hero spawn on the original south plaza promenade facing the Mirror Pool & Rift Portal.
-            Vector3 spawnPos = meta.heroSpawn.ToUnity(zFlip);
-            var heroSpawn = new GameObject("HeroSpawn").transform;
-            heroSpawn.SetParent(root, false);
-            heroSpawn.position = spawnPos;
-            heroSpawn.rotation = Quaternion.LookRotation((plazaMarker.position - spawnPos).normalized, Vector3.up);
-
-            // Showcase pedestal high away from hub sightlines for character inspector camera.
-            Transform showcase = BuildShowcasePedestal(root, charShader);
-
-            // Sit anchors at pergola, café & shrine overlook.
-            var sitAnchors = new[]
-            {
-                MakeMarker(markers, "Sit_Pergola", new Vector3(16.03f, 0.085f, -13.866f)),
-                MakeMarker(markers, "Sit_Cafe", cafeMarker.position + new Vector3(-2.5f, 0.1f, -2.0f)),
-                MakeMarker(markers, "Sit_ToriiShrine", shrineMarker.position + new Vector3(9.5f, 3.2f, 11.5f)),
-            };
-
-            // Attach SanctuaryWeatherManager with all 10 Afterlight presets + landmark teleport list.
-            var weatherGo = new GameObject("SanctuaryWeatherManager");
-            weatherGo.transform.SetParent(root, false);
-            var weather = weatherGo.AddComponent<SanctuaryWeatherManager>();
-            weather.SunLight = sun;
-            weather.GlobalVolume = volume;
-            weather.WaterMaterials = new[] { waterMat };
-            weather.Lanterns = activeLanterns;
-            weather.LandmarkAnchors = new[]
-            {
-                plazaMarker, cafeMarker, gardenMarker, riftMarker, spireMarker,
-                forgeMarker, pergolaMarker, aqMarker, shrineMarker, jadeMarker,
-                lightMarker, quayMarker, bossMarker
-            };
-            weather.TimeOfDay = 16.5f;
-            weather.WeatherIndex = 1; // After rain — signature Afterlight wet dusk glow!
-
-            return new WorldRefs
-            {
-                Root = rootGo,
-                SunLight = sun,
-                GlobalVolume = volume,
-                WeatherManager = weather,
-                HeroSpawn = heroSpawn,
-                ShowcasePedestal = showcase,
-                SitAnchors = sitAnchors,
-                WaterMaterial = waterMat,
+                CoastAlbedo = ImportTexture(PbrPath, "coast_2k_albedo", true),
+                CoastNormal = ImportTexture(PbrPath, "coast_2k_normal", false, true),
+                DetailStone = ImportTexture(PbrPath, "detail_stone", false),
+                DetailWood = ImportTexture(PbrPath, "detail_wood", false),
+                DetailAlloy = ImportTexture(PbrPath, "detail_alloy", false),
+                DetailSalt = ImportTexture(PbrPath, "detail_salt", false),
+                DirectAtlas = ImportTexture(
+                    LightingPath, "direct_raw", false, false, true),
+                IndirectAtlas = ImportTexture(
+                    LightingPath, "indirect_raw", false, false, true),
+                SandAlbedo = ImportTexture(
+                    PbrPath, "terrain_wet_sand_albedo", true),
+                SandNormal = ImportTexture(
+                    PbrPath, "terrain_wet_sand_normal", false, true),
+                GrassAlbedo = ImportTexture(
+                    PbrPath, "terrain_moss_grass_albedo", true),
+                GrassNormal = ImportTexture(
+                    PbrPath, "terrain_moss_grass_normal", false, true)
             };
         }
 
-        private static Texture2D ConfigureRawAtlas(string assetPath)
+        private static Texture2D ImportTexture(
+            string folder, string name, bool srgb,
+            bool normal = false, bool atlas = false)
         {
-            var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
-            if (importer != null)
+            string path = folder + "/" + name + ".png";
+
+            if (!File.Exists(path))
+                throw new FileNotFoundException("Missing surface texture.", path);
+
+            if (AssetImporter.GetAtPath(path) == null)
+                AssetDatabase.ImportAsset(
+                    path, ImportAssetOptions.ForceSynchronousImport);
+
+            TextureImporter importer = AssetImporter.GetAtPath(path)
+                as TextureImporter;
+
+            if (importer == null)
+                throw new InvalidDataException("Invalid texture importer: " + path);
+
+            TextureImporterType type = normal
+                ? TextureImporterType.NormalMap
+                : TextureImporterType.Default;
+
+            TextureWrapMode wrap = atlas
+                ? TextureWrapMode.Clamp
+                : TextureWrapMode.Repeat;
+
+            FilterMode filter = atlas
+                ? FilterMode.Bilinear
+                : FilterMode.Trilinear;
+
+            TextureImporterCompression compression = atlas
+                ? TextureImporterCompression.Uncompressed
+                : TextureImporterCompression.CompressedHQ;
+
+            int anisotropy = atlas ? 1 : 8;
+
+            bool forceNoAlpha = srgb && !normal && !atlas;
+            bool dirty =
+                importer.textureType != type ||
+                importer.sRGBTexture != srgb ||
+                importer.mipmapEnabled != !atlas ||
+                importer.wrapModeU != wrap ||
+                importer.wrapModeV != wrap ||
+                importer.filterMode != filter ||
+                importer.anisoLevel != anisotropy ||
+                importer.textureCompression != compression ||
+                importer.npotScale != TextureImporterNPOTScale.None ||
+                importer.maxTextureSize < 2048 ||
+                importer.alphaIsTransparency ||
+                (forceNoAlpha && importer.alphaSource != TextureImporterAlphaSource.None) ||
+                (normal && importer.convertToNormalmap) ||
+                (atlas && importer.crunchedCompression);
+
+            if (dirty)
             {
-                bool dirty = false;
-                if (importer.sRGBTexture) { importer.sRGBTexture = false; dirty = true; }
-                if (importer.mipmapEnabled) { importer.mipmapEnabled = false; dirty = true; }
-                if (importer.npotScale != TextureImporterNPOTScale.None) { importer.npotScale = TextureImporterNPOTScale.None; dirty = true; }
-                if (importer.textureCompression != TextureImporterCompression.Uncompressed) { importer.textureCompression = TextureImporterCompression.Uncompressed; dirty = true; }
-                if (importer.wrapMode != TextureWrapMode.Clamp) { importer.wrapMode = TextureWrapMode.Clamp; dirty = true; }
-                if (dirty) importer.SaveAndReimport();
+                importer.textureType = type;
+                importer.sRGBTexture = srgb;
+                importer.mipmapEnabled = !atlas;
+                importer.wrapMode = wrap;
+                importer.filterMode = filter;
+                importer.anisoLevel = anisotropy;
+                importer.textureCompression = compression;
+                importer.npotScale = TextureImporterNPOTScale.None;
+                importer.maxTextureSize = Mathf.Max(2048, importer.maxTextureSize);
+                importer.alphaIsTransparency = false;
+
+                if (forceNoAlpha)
+                    importer.alphaSource = TextureImporterAlphaSource.None;
+
+                if (normal)
+                    importer.convertToNormalmap = false;
+
+                if (atlas)
+                    importer.crunchedCompression = false;
+
+                importer.SaveAndReimport();
             }
-            return AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+
+            return RequireAsset<Texture2D>(path);
         }
 
         private static Material[] CreateWorldMaterials(
-            Shader worldShader, Shader glassShader,
-            Texture2D directAtlas, Texture2D indirectAtlas, float zFlip)
+            Shader world, Shader glass, SurfaceTextures textures)
         {
-            string[] names =
+            var result = new Material[8];
+
+            for (int i = 0; i < result.Length; i++)
             {
-                "World_Stone_0", "World_Bronze_1", "World_Wood_2", "World_Light_3",
-                "World_Glass_4", "World_Green_5", "World_Tiles_6", "World_Rock_7"
-            };
-            var mats = new Material[8];
-            for (int k = 0; k < 8; k++)
-            {
-                string matPath = MaterialsPath + "/" + names[k] + ".mat";
-                Material m = AssetDatabase.LoadAssetAtPath<Material>(matPath);
-                bool isGlass = k == 4;
-                if (m == null)
+                Material material = MaterialAsset(
+                    "World_Stone_" + i, i == 4 ? glass : world);
+
+                if (i == 4)
                 {
-                    m = new Material(isGlass ? glassShader : worldShader) { name = names[k] };
-                    AssetDatabase.CreateAsset(m, matPath);
+                    material.SetColor(
+                        "_BaseColor", new Color(0.72f, 0.90f, 0.98f, 0.42f));
+
+                    material.SetColor(
+                        "_RimColor", new Color(0.95f, 0.84f, 0.68f, 1f));
                 }
                 else
                 {
-                    m.shader = isGlass ? glassShader : worldShader;
+                    material.SetColor("_BaseColor", Color.white);
+                    material.SetFloat("_MatKind", i);
+                    material.SetFloat("_ZFlip", zFlip);
+                    material.SetFloat("_HasGI", 1f);
+                    material.SetFloat("_LampPower", 1.55f);
+                    material.SetFloat("_BounceGain", 1.48f);
+                    material.SetFloat("_Wetness", i == 6 ? 0.62f : 0.12f);
+                    material.SetFloat("_WindStrength", i == 5 ? 0.45f : 0f);
+                    material.SetFloat("_Cull", i == 5 ? 0f : 2f);
+
+                    material.SetTexture("_DirectAtlas", textures.DirectAtlas);
+                    material.SetTexture("_IndirectAtlas", textures.IndirectAtlas);
+
+                    BindTexture(material, "_CoastAlbedo", textures.CoastAlbedo);
+                    BindTexture(material, "_CoastNormal", textures.CoastNormal);
+                    BindTexture(material, "_DetailStone", textures.DetailStone);
+                    BindTexture(material, "_DetailWood", textures.DetailWood);
+                    BindTexture(material, "_DetailAlloy", textures.DetailAlloy);
+                    BindTexture(material, "_DetailSalt", textures.DetailSalt);
                 }
 
-                if (isGlass)
-                {
-                    m.SetColor("_BaseColor", new Color(0.72f, 0.90f, 0.98f, 0.42f));
-                    m.SetColor("_RimColor", new Color(0.95f, 0.84f, 0.68f, 1f));
-                }
-                else
-                {
-                    m.SetFloat("_MatKind", k);
-                    m.SetColor("_BaseColor", Color.white);
-                    m.SetTexture("_DirectAtlas", directAtlas);
-                    m.SetTexture("_IndirectAtlas", indirectAtlas);
-                    m.SetFloat("_HasGI", 1f);
-                    m.SetFloat("_ZFlip", zFlip);
-                    m.SetFloat("_Wetness", k == 6 ? 0.62f : 0.0f);
-                    m.SetFloat("_LampPower", 1.55f);
-                    m.SetFloat("_BounceGain", 1.48f);
-                    m.SetFloat("_WindStrength", k == 5 ? 0.45f : 0.0f);
-                    m.SetFloat("_Cull", k == 5 ? 0f : 2f);
-                }
-                EditorUtility.SetDirty(m);
-                mats[k] = m;
+                EditorUtility.SetDirty(material);
+                result[i] = material;
             }
-            AssetDatabase.SaveAssets();
-            return mats;
+
+            if (!result[0].HasProperty("_CoastAlbedo") ||
+                !result[0].HasProperty("_CoastNormal") ||
+                !result[0].HasProperty("_DetailStone") ||
+                !result[0].HasProperty("_DetailWood") ||
+                !result[0].HasProperty("_DetailAlloy") ||
+                !result[0].HasProperty("_DetailSalt"))
+            {
+                Debug.LogWarning(
+                    "SanctuaryWorldLit does not expose all six PBR texture " +
+                    "properties. Their asset references have been serialized, " +
+                    "but the shader must declare and sample them to render " +
+                    "the authored surface detail.");
+            }
+
+            return result;
         }
 
-        private static int ResolveMaterialKind(string matName, string rendererName)
+        private static void BindTexture(
+            Material material, string property, Texture2D texture)
         {
-            string s = (matName + " " + rendererName).ToLowerInvariant();
-            if (s.Contains("bronze") || s.Contains("_1")) return 1;
-            if (s.Contains("wood") || s.Contains("_2")) return 2;
-            if (s.Contains("light") || s.Contains("_3")) return 3;
-            if (s.Contains("glass") || s.Contains("_4")) return 4;
-            if (s.Contains("green") || s.Contains("_5")) return 5;
-            if (s.Contains("tiles") || s.Contains("_6")) return 6;
-            if (s.Contains("rock") || s.Contains("_7")) return 7;
-            return 0;
+            if (material.HasProperty(property))
+            {
+                material.SetTexture(property, texture);
+                return;
+            }
+
+            var serialized = new SerializedObject(material);
+
+            SerializedProperty entries =
+                serialized.FindProperty("m_SavedProperties.m_TexEnvs");
+
+            if (entries == null || !entries.isArray)
+                throw new InvalidOperationException(
+                    "Cannot serialize material texture: " + property);
+
+            int index = -1;
+
+            for (int i = 0; i < entries.arraySize; i++)
+            {
+                SerializedProperty entry = entries.GetArrayElementAtIndex(i);
+
+                if (entry.FindPropertyRelative("first").stringValue == property)
+                {
+                    index = i;
+                    break;
+                }
+            }
+
+            if (index < 0)
+            {
+                index = entries.arraySize;
+                entries.InsertArrayElementAtIndex(index);
+            }
+
+            SerializedProperty pair = entries.GetArrayElementAtIndex(index);
+            pair.FindPropertyRelative("first").stringValue = property;
+
+            SerializedProperty value = pair.FindPropertyRelative("second");
+            value.FindPropertyRelative("m_Texture").objectReferenceValue = texture;
+            value.FindPropertyRelative("m_Scale").vector2Value = Vector2.one;
+            value.FindPropertyRelative("m_Offset").vector2Value = Vector2.zero;
+
+            serialized.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        private static void BuildFoliageSectors(
-            Transform parent, GameObject foliageUnitPrefab, Material foliageMat, float zFlip)
+        private static void BuildOriginalDistricts(
+            Transform root, Material[] materials)
         {
-            string jsonPath = WorldFolder + "/sanctuary_foliage_instances.json";
-            if (!File.Exists(jsonPath) || foliageUnitPrefab == null)
+            Transform districts = Node(root, "OriginalSanctuary");
+
+            string[] files = Directory.GetFiles(
+                WorldPath, "*.glb", SearchOption.TopDirectoryOnly);
+
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+
+            int districtCount = 0;
+
+            foreach (string file in files)
             {
-                Debug.LogWarning("Foliage unit or instances JSON missing.");
-                return;
-            }
+                string name = Path.GetFileNameWithoutExtension(file);
 
-            MeshFilter unitFilter = foliageUnitPrefab.GetComponentInChildren<MeshFilter>(true);
-            if (unitFilter == null || unitFilter.sharedMesh == null)
-                return;
-
-            Mesh unitMesh = unitFilter.sharedMesh;
-            Vector3[] srcPos = unitMesh.vertices;
-            Vector3[] srcNorm = unitMesh.normals;
-            Color[] srcCol = unitMesh.colors;
-            int[] srcIdx = unitMesh.triangles;
-            bool hasCol = srcCol != null && srcCol.Length == srcPos.Length;
-
-            string raw = File.ReadAllText(jsonPath);
-            FoliageListWrapper wrapper = JsonUtility.FromJson<FoliageListWrapper>("{\"items\":" + raw + "}");
-            if (wrapper == null || wrapper.items == null || wrapper.items.Length == 0)
-                return;
-
-            var foliageRoot = new GameObject("SanctuaryFoliage").transform;
-            foliageRoot.SetParent(parent, false);
-
-            // Split into spatial chunks of ~320 clusters each (~56k tris) to stay under UInt16/reasonable mesh sizes.
-            const int maxPerMesh = 320;
-            var chunks = new Dictionary<string, List<FoliageInstanceJson>>();
-            foreach (var inst in wrapper.items)
-            {
-                if (inst.p == null || inst.p.Length < 3) continue;
-                int gx = Mathf.FloorToInt(inst.p[0] / 28f);
-                int gz = Mathf.FloorToInt((inst.p[2] * zFlip) / 28f);
-                string key = $"{gx}_{gz}";
-                if (!chunks.TryGetValue(key, out var list))
+                if (!name.StartsWith("Core_", StringComparison.OrdinalIgnoreCase) &&
+                    !name.StartsWith("Offshore_", StringComparison.OrdinalIgnoreCase))
                 {
-                    list = new List<FoliageInstanceJson>();
-                    chunks[key] = list;
+                    continue;
                 }
-                list.Add(inst);
-            }
 
-            int sectorIdx = 0;
-            foreach (var kv in chunks)
-            {
-                var all = kv.Value;
-                for (int offset = 0; offset < all.Count; offset += maxPerMesh)
+                string path = WorldPath + "/" + Path.GetFileName(file);
+                GameObject asset = RequireAsset<GameObject>(path);
+
+                GameObject instance = InstantiateModel(asset, districts);
+                instance.name = name;
+
+                foreach (Renderer renderer in
+                         instance.GetComponentsInChildren<Renderer>(true))
                 {
-                    int take = Mathf.Min(maxPerMesh, all.Count - offset);
-                    int vTotal = take * srcPos.Length;
-                    int iTotal = take * srcIdx.Length;
-                    var verts = new Vector3[vTotal];
-                    var norms = new Vector3[vTotal];
-                    var cols = new Color[vTotal];
-                    var uv1s = new Vector2[vTotal];
-                    var tris = new int[iTotal];
+                    Material[] slots = renderer.sharedMaterials;
+                    bool walkable = false;
+                    bool castsShadows = false;
+                    bool receivesShadows = false;
 
-                    for (int n = 0; n < take; n++)
+                    for (int i = 0; i < slots.Length; i++)
                     {
-                        var it = all[offset + n];
-                        Vector3 pos = new Vector3(it.p[0], it.p[1], it.p[2] * zFlip);
-                        // Convert right-handed quaternion to Z-flipped left-handed Unity quaternion.
-                        Quaternion rot = new Quaternion(-it.r[0], -it.r[1], it.r[2], it.r[3]);
-                        Vector3 scl = new Vector3(it.s[0], it.s[1], it.s[2]);
-                        Color tint = new Color(it.c[0], it.c[1], it.c[2], 1f);
-                        Matrix4x4 m = Matrix4x4.TRS(pos, rot, scl);
+                        int kind = ResolveKind(
+                            slots[i] != null ? slots[i].name : string.Empty,
+                            renderer.name);
 
-                        int vBase = n * srcPos.Length;
-                        for (int vi = 0; vi < srcPos.Length; vi++)
-                        {
-                            verts[vBase + vi] = m.MultiplyPoint3x4(srcPos[vi]);
-                            Vector3 nn = m.MultiplyVector(srcNorm[vi]);
-                            norms[vBase + vi] = nn.sqrMagnitude > 0.0001f ? nn.normalized : Vector3.up;
-                            Color baseC = hasCol ? srcCol[vi] : Color.white;
-                            cols[vBase + vi] = new Color(baseC.r * tint.r, baseC.g * tint.g, baseC.b * tint.b, 1f);
-                            uv1s[vBase + vi] = new Vector2(-1f, -1f);
-                        }
-                        int iBase = n * srcIdx.Length;
-                        for (int ti = 0; ti < srcIdx.Length; ti++)
-                            tris[iBase + ti] = vBase + srcIdx[ti];
+                        slots[i] = materials[kind];
+                        walkable |= kind == 0 || kind == 2 || kind == 6;
+                        castsShadows |= kind != 3 && kind != 4;
+                        receivesShadows |= kind != 3;
                     }
 
-                    var mesh = new Mesh { name = $"FoliageSector_{sectorIdx}" };
-                    if (vTotal > 65535) mesh.indexFormat = IndexFormat.UInt32;
-                    mesh.vertices = verts;
-                    mesh.normals = norms;
-                    mesh.colors = cols;
-                    mesh.uv2 = uv1s;
-                    mesh.triangles = tris;
-                    mesh.RecalculateBounds();
+                    renderer.sharedMaterials = slots;
+                    renderer.shadowCastingMode = castsShadows
+                        ? ShadowCastingMode.On
+                        : ShadowCastingMode.Off;
 
-                    string meshPath = $"{GeneratedPath}/FoliageSector_{sectorIdx}.asset";
-                    AssetDatabase.CreateAsset(mesh, meshPath);
+                    renderer.receiveShadows = receivesShadows;
 
-                    var go = new GameObject($"FoliageSector_{sectorIdx}");
-                    go.transform.SetParent(foliageRoot, false);
-                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                    var mr = go.AddComponent<MeshRenderer>();
-                    mr.sharedMaterial = foliageMat;
-                    mr.shadowCastingMode = ShadowCastingMode.On;
-                    mr.receiveShadows = true;
-                    sectorIdx++;
+                    if (walkable &&
+                        renderer.TryGetComponent(out MeshFilter filter) &&
+                        filter.sharedMesh != null &&
+                        filter.sharedMesh.vertexCount >= 3)
+                    {
+                        if (!renderer.TryGetComponent(out MeshCollider collider))
+                            collider = renderer.gameObject.AddComponent<MeshCollider>();
+
+                        collider.convex = false;
+                        collider.sharedMesh = filter.sharedMesh;
+
+                        RecordPrefabChanges(collider);
+                    }
+
+                    RecordPrefabChanges(renderer);
+                }
+
+                RecordPrefabChanges(instance);
+                districtCount++;
+            }
+
+            if (districtCount == 0)
+                throw new InvalidDataException("No original districts were found.");
+        }
+
+        private static int ResolveKind(string materialName, string rendererName)
+        {
+            int kind = ParseKind(materialName);
+
+            if (kind >= 0)
+                return kind;
+
+            kind = ParseKind(rendererName);
+
+            if (kind >= 0)
+                return kind;
+
+            throw new InvalidDataException(
+                "Unrecognized sanctuary material '" + materialName +
+                "' on renderer '" + rendererName + "'.");
+        }
+
+        private static int ParseKind(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return -1;
+
+            string s = name.ToLowerInvariant();
+
+            if (s.Contains("bronze")) return 1;
+            if (s.Contains("wood")) return 2;
+            if (s.Contains("light")) return 3;
+            if (s.Contains("glass")) return 4;
+            if (s.Contains("green")) return 5;
+            if (s.Contains("tiles")) return 6;
+            if (s.Contains("rock")) return 7;
+            if (s.Contains("stone")) return 0;
+
+            int separator = s.LastIndexOf('_');
+
+            if (separator >= 0 && separator == s.Length - 2 &&
+                s[separator + 1] >= '0' && s[separator + 1] <= '7')
+            {
+                return s[separator + 1] - '0';
+            }
+
+            return -1;
+        }
+
+        private static void BuildIslandColliders(
+            Transform root, WorldMetaJson meta)
+        {
+            Transform floors = Node(root, "IslandGroundColliders");
+            Transform barriers = Node(root, "SanctuaryBarriers");
+
+            Mesh disc = CreateRoundMesh(
+                "IslandSafetyDisc", 48, 0.5f, 0.5f, 1f);
+
+            for (int i = 0; i < meta.islands.Length; i++)
+            {
+                IslandJson island = meta.islands[i];
+
+                if (island == null || island.radius <= 0f ||
+                    Mathf.Sqrt(island.x * island.x + island.z * island.z)
+                    >= HubRadius)
+                {
+                    continue;
+                }
+
+                Transform ground = Node(
+                    floors, "GroundDisc_" + i,
+                    new Vector3(island.x, island.y - 0.16f, island.z * zFlip));
+
+                ground.localScale = new Vector3(
+                    island.radius * 2f, 0.20f, island.radius * 2f);
+
+                MeshCollider collider =
+                    ground.gameObject.AddComponent<MeshCollider>();
+
+                collider.sharedMesh = disc;
+                collider.convex = true;
+            }
+
+            for (int i = 0; i < meta.colliders.Length; i++)
+            {
+                ColliderJson wall = meta.colliders[i];
+
+                if (wall == null || !wall.isBlock ||
+                    wall.center == null || wall.center.Length < 3 ||
+                    wall.size == null || wall.size.Length < 3)
+                {
+                    continue;
+                }
+
+                Vector3 size = new Vector3(
+                    Mathf.Max(0.01f, wall.size[0]),
+                    Mathf.Max(0.01f, wall.size[1]),
+                    Mathf.Max(0.01f, wall.size[2]));
+
+                Transform barrier = Node(
+                    barriers, "Wall_" + i,
+                    new Vector3(
+                        wall.center[0],
+                        wall.center[1] + size.y * 0.5f,
+                        wall.center[2] * zFlip));
+
+                barrier.localRotation = Quaternion.Euler(
+                    0f, -wall.rotY * Mathf.Rad2Deg, 0f);
+
+                barrier.gameObject.AddComponent<BoxCollider>().size = size;
+            }
+        }
+
+        private static TerrainRefs BuildTerrain(
+            Transform root, Shader shader, SurfaceTextures textures)
+        {
+            TerrainData data =
+                AssetDatabase.LoadAssetAtPath<TerrainData>(TerrainPath);
+
+            if (data == null)
+            {
+                data = new TerrainData { name = "CoastalTerrainData" };
+                AssetDatabase.CreateAsset(data, TerrainPath);
+            }
+
+            if (data.heightmapResolution != HeightResolution)
+                data.heightmapResolution = HeightResolution;
+
+            data.size = TerrainSize;
+
+            if (data.alphamapResolution != PaintResolution)
+                data.alphamapResolution = PaintResolution;
+
+            data.baseMapResolution = 1024;
+
+            float[,] heights = new float[HeightResolution, HeightResolution];
+
+            for (int z = 0; z < HeightResolution; z++)
+            {
+                float wz = z - TerrainExtent;
+
+                for (int x = 0; x < HeightResolution; x++)
+                {
+                    float wx = x - TerrainExtent;
+                    float y = SculptHeight(wx, wz);
+
+                    heights[z, x] = Mathf.Clamp01(
+                        (y - TerrainBase) / TerrainHeight);
                 }
             }
-            AssetDatabase.SaveAssets();
+
+            data.SetHeights(0, 0, heights);
+
+            data.terrainLayers = new[]
+            {
+                TerrainLayerAsset(
+                    "CoastalWetSand", textures.SandAlbedo,
+                    textures.SandNormal, 14f, 0.30f, 0.60f),
+
+                TerrainLayerAsset(
+                    "CoastalMossGrass", textures.GrassAlbedo,
+                    textures.GrassNormal, 16f, 0.04f, 0.78f),
+
+                TerrainLayerAsset(
+                    "CoastalCliffs", textures.CoastAlbedo,
+                    textures.CoastNormal, 24f, 0.06f, 0.92f),
+
+                TerrainLayerAsset(
+                    "CoastalAlpineStone", textures.CoastAlbedo,
+                    textures.DetailStone, 20f, 0.04f, 0.48f)
+            };
+
+            PaintTerrain(data);
+
+            Material terrainMaterial =
+                MaterialAsset("CoastalTerrainLit", shader);
+
+            terrainMaterial.enableInstancing = true;
+
+            if (terrainMaterial.HasProperty("_EnableHeightBlend"))
+                terrainMaterial.SetFloat("_EnableHeightBlend", 0f);
+
+            if (terrainMaterial.HasProperty("_EnableInstancedPerPixelNormal"))
+                terrainMaterial.SetFloat("_EnableInstancedPerPixelNormal", 1f);
+
+            terrainMaterial.EnableKeyword("_TERRAIN_INSTANCED_PERPIXEL_NORMAL");
+
+            EditorUtility.SetDirty(terrainMaterial);
+            EditorUtility.SetDirty(data);
+
+            GameObject terrainObject = Terrain.CreateTerrainGameObject(data);
+            terrainObject.name = "CoastalArchipelagoTerrain";
+            terrainObject.transform.SetParent(root, false);
+            terrainObject.transform.localPosition = TerrainOrigin;
+
+            Terrain terrain = terrainObject.GetComponent<Terrain>();
+            terrain.materialTemplate = terrainMaterial;
+            terrain.drawInstanced = true;
+            terrain.heightmapPixelError = 4f;
+            terrain.basemapDistance = 380f;
+            terrain.shadowCastingMode = ShadowCastingMode.On;
+            terrain.allowAutoConnect = false;
+            terrain.drawHeightmap = true;
+            terrain.Flush();
+
+            TerrainCollider terrainCollider =
+                terrainObject.GetComponent<TerrainCollider>();
+
+            if (terrainCollider == null)
+                terrainCollider = terrainObject.AddComponent<TerrainCollider>();
+
+            terrainCollider.terrainData = data;
+
+            return new TerrainRefs
+            {
+                Terrain = terrain,
+                East = FindOverlook(terrain, new Vector2(92f, 13f), 15f),
+                West = FindOverlook(terrain, new Vector2(-96f, 18f), 18f),
+                North = FindOverlook(terrain, new Vector2(5f, 145f), 46f)
+            };
+        }
+
+        private static float SculptHeight(float x, float z)
+        {
+            float r = Mathf.Sqrt(x * x + z * z);
+
+            float leftArena = Mathf.Sqrt(
+                (x + 24f) * (x + 24f) + (z + 68f) * (z + 68f));
+
+            float rightArena = Mathf.Sqrt(
+                (x - 24f) * (x - 24f) + (z + 68f) * (z + 68f));
+
+            float arenaDistance = Mathf.Min(leftArena, rightArena);
+
+            if (r <= 39f || arenaDistance <= 26f || r >= 238f)
+                return -4.5f;
+
+            float warpX = Fbm(x * 0.0102f + 31.7f, z * 0.0102f + 77.4f, 4);
+            float warpZ = Fbm(x * 0.0102f + 91.2f, z * 0.0102f + 18.5f, 4);
+
+            float u = x + warpX * 19f;
+            float v = z + warpZ * 19f;
+
+            float warpedRadius = Mathf.Sqrt(u * u + v * v);
+
+            float broad = Fbm(u * 0.011f + 107.1f, v * 0.011f + 51.6f, 5);
+            float rolling = Fbm(u * 0.027f + 42.3f, v * 0.027f + 86.2f, 4);
+            float fine = Fbm(u * 0.073f + 14.8f, v * 0.073f + 43.9f, 3);
+            float ridge = Ridged(u * 0.015f + 62.4f, v * 0.015f + 39.6f);
+
+            float northDirection = Smooth(-0.06f, 0.80f, v / Mathf.Max(1f, warpedRadius));
+            float eastDirection = Smooth(-25f, 25f, u);
+
+            float shoreline =
+                56f + 13f * broad + 6.5f * rolling +
+                5f * Mathf.Sin(Mathf.Atan2(v, u) * 5f + 0.7f);
+
+            float coast = Smooth(shoreline - 8f, shoreline + 28f, warpedRadius);
+
+            float northArc =
+                147f + 15f * Mathf.Sin(u * 0.025f) + 12f * broad;
+
+            float northMass = Bell(
+                v - northArc + u * u * 0.00145f, 49f);
+
+            float eastMass = Bell(
+                u - 125f - 13f * Mathf.Sin(v * 0.035f), 56f);
+
+            float westMass = Bell(
+                u + 132f - 14f * Mathf.Sin(v * 0.031f), 51f);
+
+            float valley = Bell(
+                v - 8f - 19f * Mathf.Sin(u * 0.036f), 17f);
+
+            float alpine = Mathf.Clamp(
+                33f + 25f * ridge + 12f * broad + 5f * rolling,
+                32f, 68f);
+
+            float sakura = Mathf.Clamp(
+                19f + 12f * broad + 8f * ridge + 3f * rolling,
+                12f, 34f);
+
+            float highland = Mathf.Clamp(
+                24f + 21f * ridge + 11f * broad + 4f * rolling,
+                18f, 48f);
+
+            highland *= 1f - 0.56f * valley;
+
+            float eastHeight = sakura * (0.30f + 0.70f * eastMass);
+            float westHeight = highland * (0.28f + 0.72f * westMass);
+
+            float sideHeight = Mathf.Lerp(westHeight, eastHeight, eastDirection);
+
+            float mountain = Mathf.Lerp(
+                sideHeight,
+                Mathf.Max(sideHeight, alpine * (0.24f + 0.76f * northMass)),
+                northDirection);
+
+            float southernOpening =
+                Smooth(20f, 105f, -v) *
+                (1f - Smooth(35f, 122f, Mathf.Abs(u)));
+
+            float headlandNoise = Fbm(
+                u * 0.022f + 171.3f, v * 0.022f + 33.8f, 4);
+
+            float headlands = Smooth(-0.32f, 0.22f,
+                headlandNoise + 0.30f * ridge);
+
+            float southernLand = Mathf.Lerp(
+                1f, 0.08f + 0.92f * headlands, southernOpening);
+
+            float outer = 1f - Smooth(
+                182f + 13f * broad, 224f + 8f * rolling, warpedRadius);
+
+            float coves =
+                1f - 0.72f *
+                Smooth(0.08f, 0.52f, -rolling - broad * 0.42f) *
+                (1f - Smooth(75f, 126f, warpedRadius));
+
+            float land = coast * outer * southernLand * coves;
+
+            float surface = -4.5f + land *
+                (mountain + 4.5f + rolling * 2.2f + fine * 1.15f);
+
+            float shoreBand = Mathf.Exp(
+                -Mathf.Abs(surface - 0.3f) * 0.50f);
+
+            surface += shoreBand * fine * 0.37f;
+
+            float eastTerrace = Bell(u - 92f, 25f) * Bell(v - 13f, 36f);
+            float westTerrace = Bell(u + 96f, 27f) * Bell(v - 18f, 34f);
+
+            surface = Mathf.Lerp(
+                surface, 13.6f + broad * 4f + rolling * 1.2f,
+                eastTerrace * 0.75f);
+
+            surface = Mathf.Lerp(
+                surface, 16.5f + broad * 4.5f + rolling * 1.35f,
+                westTerrace * 0.76f);
+
+            float protection =
+                Smooth(39f, 55f, r) *
+                Smooth(26f, 43f, arenaDistance) *
+                (1f - Smooth(218f, 238f, r));
+
+            return Mathf.Clamp(
+                Mathf.Lerp(-4.5f, surface, protection), -4.5f, 68f);
+        }
+
+        private static float Fbm(float x, float z, int octaves)
+        {
+            float value = 0f;
+            float weight = 0f;
+            float amplitude = 1f;
+
+            for (int i = 0; i < octaves; i++)
+            {
+                value += (Mathf.PerlinNoise(x, z) * 2f - 1f) * amplitude;
+                weight += amplitude;
+
+                float nextX = (x * 0.80f - z * 0.60f) * 2.03f + 17.1f;
+                z = (x * 0.60f + z * 0.80f) * 2.03f + 31.7f;
+                x = nextX;
+                amplitude *= 0.51f;
+            }
+
+            return value / weight;
+        }
+
+        private static float Ridged(float x, float z)
+        {
+            float value = 0f;
+            float amplitude = 1f;
+            float total = 0f;
+            float feedback = 1f;
+
+            for (int i = 0; i < 5; i++)
+            {
+                float noise = Mathf.PerlinNoise(x, z) * 2f - 1f;
+                float signal = 1f - Mathf.Abs(noise);
+                signal *= signal;
+                signal *= feedback;
+
+                feedback = Mathf.Clamp01(signal * 1.85f);
+                value += signal * amplitude;
+                total += amplitude;
+
+                float nextX = (x * 0.84f - z * 0.5426f) * 2.12f + 19.7f;
+                z = (x * 0.5426f + z * 0.84f) * 2.12f + 47.3f;
+                x = nextX;
+                amplitude *= 0.49f;
+            }
+
+            return Mathf.Clamp01(value / total);
+        }
+
+        private static float Bell(float distance, float width)
+        {
+            float t = distance / width;
+            return Mathf.Exp(-t * t);
+        }
+
+        private static float Smooth(float minimum, float maximum, float value)
+        {
+            float t = Mathf.InverseLerp(minimum, maximum, value);
+            return t * t * (3f - 2f * t);
+        }
+
+        private static TerrainLayer TerrainLayerAsset(
+            string name, Texture2D albedo, Texture2D normal,
+            float tileSize, float smoothness, float strength)
+        {
+            string path = MaterialsPath + "/" + name + ".terrainlayer";
+
+            TerrainLayer layer =
+                AssetDatabase.LoadAssetAtPath<TerrainLayer>(path);
+
+            if (layer == null)
+            {
+                layer = new TerrainLayer { name = name };
+                AssetDatabase.CreateAsset(layer, path);
+            }
+
+            layer.diffuseTexture = albedo;
+            layer.normalMapTexture = normal;
+            layer.maskMapTexture = null;
+            layer.tileSize = new Vector2(tileSize, tileSize);
+            layer.tileOffset = Vector2.zero;
+            layer.normalScale = strength;
+            layer.metallic = 0f;
+            layer.smoothness = smoothness;
+            layer.diffuseRemapMin = Vector4.zero;
+            layer.diffuseRemapMax = Vector4.one;
+
+            EditorUtility.SetDirty(layer);
+            return layer;
+        }
+
+        private static void PaintTerrain(TerrainData data)
+        {
+            int resolution = data.alphamapResolution;
+            float[,,] weights = new float[resolution, resolution, 4];
+
+            for (int z = 0; z < resolution; z++)
+            {
+                float v = (z + 0.5f) / resolution;
+
+                for (int x = 0; x < resolution; x++)
+                {
+                    float u = (x + 0.5f) / resolution;
+                    float y = data.GetInterpolatedHeight(u, v) + TerrainBase;
+                    float slope = data.GetSteepness(u, v);
+
+                    float noise = Mathf.PerlinNoise(
+                        u * 31.7f + 13.5f, v * 31.7f + 77.1f) - 0.5f;
+
+                    float shore = 1f - Smooth(
+                        0.65f, 2.95f, y + noise * 0.65f);
+
+                    float cliff = Smooth(
+                        24f, 28f, slope + noise * 2.2f);
+
+                    float alpine = Smooth(
+                        34f, 43f, y + noise * 3.2f);
+
+                    float low = 1f - alpine;
+                    float sand = shore * low * (1f - cliff * 0.84f);
+                    float grass = (1f - shore) * (1f - cliff) * low;
+                    float rock = cliff * low * (1f - shore * 0.16f);
+
+                    float sum = Mathf.Max(0.00001f, sand + grass + rock + alpine);
+
+                    weights[z, x, 0] = sand / sum;
+                    weights[z, x, 1] = grass / sum;
+                    weights[z, x, 2] = rock / sum;
+                    weights[z, x, 3] = alpine / sum;
+                }
+            }
+
+            data.SetAlphamaps(0, 0, weights);
+        }
+
+        private static Vector3 Ground(Terrain terrain, float x, float z)
+        {
+            Vector3 origin = terrain.transform.position;
+            TerrainData data = terrain.terrainData;
+
+            float u = Mathf.Clamp01((x - origin.x) / data.size.x);
+            float v = Mathf.Clamp01((z - origin.z) / data.size.z);
+
+            return new Vector3(
+                x, origin.y + data.GetInterpolatedHeight(u, v), z);
+        }
+
+        private static float Slope(Terrain terrain, float x, float z)
+        {
+            Vector3 origin = terrain.transform.position;
+            TerrainData data = terrain.terrainData;
+
+            return data.GetSteepness(
+                Mathf.Clamp01((x - origin.x) / data.size.x),
+                Mathf.Clamp01((z - origin.z) / data.size.z));
+        }
+
+        private static Vector3 FindOverlook(
+            Terrain terrain, Vector2 target, float targetHeight)
+        {
+            Vector3 best = Ground(terrain, target.x, target.y);
+            float bestScore = float.PositiveInfinity;
+
+            for (int dz = -32; dz <= 32; dz++)
+            {
+                for (int dx = -32; dx <= 32; dx++)
+                {
+                    float x = target.x + dx;
+                    float z = target.y + dz;
+                    Vector3 point = Ground(terrain, x, z);
+
+                    if (point.y < 3f)
+                        continue;
+
+                    float slope = Slope(terrain, x, z);
+
+                    float score =
+                        slope * 2.2f +
+                        Mathf.Abs(point.y - targetHeight) * 0.85f +
+                        Mathf.Sqrt(dx * dx + dz * dz) * 0.35f;
+
+                    if (score >= bestScore)
+                        continue;
+
+                    bestScore = score;
+                    best = point;
+                }
+            }
+
+            return best;
+        }
+
+        private static void BuildFoliage(
+            Transform root, MeshFilter source, Material material,
+            TerrainRefs landscape)
+        {
+            string path = WorldPath + "/sanctuary_foliage_instances.json";
+
+            if (!File.Exists(path))
+                throw new FileNotFoundException("Missing original foliage.", path);
+
+            string raw = File.ReadAllText(path);
+
+            FoliageWrapper wrapper =
+                JsonUtility.FromJson<FoliageWrapper>("{\"items\":" + raw + "}");
+
+            if (wrapper == null || wrapper.items == null)
+                throw new InvalidDataException("Invalid foliage instance data.");
+
+            var hub = new SortedDictionary<string, List<FoliagePlacement>>(
+                StringComparer.Ordinal);
+
+            foreach (FoliageJson item in wrapper.items)
+            {
+                if (item == null || item.p == null || item.p.Length < 3 ||
+                    item.r == null || item.r.Length < 4 ||
+                    item.s == null || item.s.Length < 3 ||
+                    item.c == null || item.c.Length < 3)
+                {
+                    continue;
+                }
+
+                float x = item.p[0];
+                float z = item.p[2] * zFlip;
+
+                if (Mathf.Sqrt(x * x + z * z) >= HubRadius)
+                    continue;
+
+                Vector3 position = new Vector3(x, item.p[1], z);
+
+                Quaternion rotation = new Quaternion(
+                    -item.r[0], -item.r[1], item.r[2], item.r[3]).normalized;
+
+                Vector3 scale = new Vector3(item.s[0], item.s[1], item.s[2]);
+
+                if (Mathf.Abs(scale.x * scale.y * scale.z) < 0.0000001f)
+                    continue;
+
+                Color tint = new Color(
+                    item.c[0], item.c[1], item.c[2], 1f);
+
+                AddPlacement(hub, position, rotation, scale, tint);
+            }
+
+            if (hub.Count == 0)
+                throw new InvalidDataException("No original hub foliage survived.");
+
+            Transform foliage = Node(root, "SanctuaryFoliage");
+            Transform original = Node(foliage, "OriginalHubFoliage");
+
+            Matrix4x4 unitMatrix = source.transform.localToWorldMatrix;
+
+            BuildSectors(
+                original, "HubFoliage", source.sharedMesh,
+                unitMatrix, material, hub);
+
+            var crowns = new SortedDictionary<string, List<FoliagePlacement>>(
+                StringComparer.Ordinal);
+
+            var trunks = new SortedDictionary<string, List<FoliagePlacement>>(
+                StringComparer.Ordinal);
+
+            ScatterGroves(landscape, crowns, trunks);
+
+            Transform groveRoot = Node(foliage, "CoastalGroves");
+
+            BuildSectors(
+                groveRoot, "CoastalCrowns", source.sharedMesh,
+                unitMatrix, material, crowns);
+
+            Mesh barkMesh = CreateRoundMesh(
+                "TaperedCoastalBark", 9, 0.5f, 0.235f, 1f);
+
+            Material bark = MaterialAsset(
+                "CoastalDarkBark",
+                RequireShader("Universal Render Pipeline/Lit"));
+
+            bark.SetColor("_BaseColor", new Color(0.18f, 0.105f, 0.063f));
+            bark.SetFloat("_Smoothness", 0.18f);
+            bark.SetFloat("_Metallic", 0f);
+            bark.enableInstancing = true;
+            EditorUtility.SetDirty(bark);
+
+            BuildSectors(
+                groveRoot, "CoastalTrunks", barkMesh,
+                Matrix4x4.identity, bark, trunks);
+        }
+
+        private static void ScatterGroves(
+            TerrainRefs landscape,
+            SortedDictionary<string, List<FoliagePlacement>> crowns,
+            SortedDictionary<string, List<FoliagePlacement>> trunks)
+        {
+            var random = new System.Random(683117);
+            var occupied = new List<Vector2>(256);
+
+            float RandomRange(float minimum, float maximum)
+            {
+                return Mathf.Lerp(
+                    minimum, maximum, (float)random.NextDouble());
+            }
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                int clusters = 0;
+
+                for (int attempt = 0; attempt < 180 && clusters < 14; attempt++)
+                {
+                    float cx = side * RandomRange(64f, 157f);
+                    float cz = RandomRange(-65f, 94f);
+
+                    Vector3 center = Ground(landscape.Terrain, cx, cz);
+
+                    if (center.y < 3f || center.y > 22f ||
+                        Slope(landscape.Terrain, cx, cz) >= 22f)
+                    {
+                        continue;
+                    }
+
+                    int trees = random.Next(4, 10);
+                    int placed = 0;
+
+                    for (int i = 0; i < trees * 3 && placed < trees; i++)
+                    {
+                        float angle = RandomRange(0f, Mathf.PI * 2f);
+                        float radius = Mathf.Sqrt(RandomRange(0f, 1f)) * 11f;
+
+                        float x = cx + Mathf.Cos(angle) * radius;
+                        float z = cz + Mathf.Sin(angle) * radius;
+
+                        Vector3 ground = Ground(landscape.Terrain, x, z);
+
+                        if (ground.y < 3f || ground.y > 22f ||
+                            Slope(landscape.Terrain, x, z) >= 22f)
+                        {
+                            continue;
+                        }
+
+                        Vector2 point = new Vector2(x, z);
+
+                        if ((point - new Vector2(
+                                landscape.East.x, landscape.East.z)).sqrMagnitude < 100f ||
+                            (point - new Vector2(
+                                landscape.West.x, landscape.West.z)).sqrMagnitude < 100f)
+                        {
+                            continue;
+                        }
+
+                        bool blocked = false;
+
+                        foreach (Vector2 other in occupied)
+                        {
+                            if ((point - other).sqrMagnitude < 9.6f)
+                            {
+                                blocked = true;
+                                break;
+                            }
+                        }
+
+                        if (blocked)
+                            continue;
+
+                        occupied.Add(point);
+
+                        float height = RandomRange(2.6f, 5.5f);
+                        float diameter = RandomRange(0.24f, 0.48f);
+
+                        Quaternion lean = Quaternion.Euler(
+                            RandomRange(-5f, 5f),
+                            RandomRange(0f, 360f),
+                            RandomRange(-6f, 6f));
+
+                        Vector3 basePoint = ground - Vector3.up * 0.25f;
+                        Vector3 axis = lean * Vector3.up;
+
+                        AddPlacement(
+                            trunks,
+                            basePoint + axis * (height * 0.5f),
+                            lean,
+                            new Vector3(diameter, height, diameter),
+                            Color.white);
+
+                        Vector3 crownCenter = basePoint + axis * height;
+
+                        bool sakura = side > 0 && random.NextDouble() < 0.58;
+
+                        Color tint = sakura
+                            ? Color.Lerp(
+                                new Color(0.64f, 0.25f, 0.32f),
+                                new Color(0.96f, 0.58f, 0.59f),
+                                RandomRange(0f, 1f))
+                            : Color.Lerp(
+                                new Color(0.075f, 0.145f, 0.065f),
+                                new Color(0.28f, 0.38f, 0.12f),
+                                RandomRange(0f, 1f));
+
+                        int lobes = random.Next(3, 6);
+                        float crownRadius = RandomRange(1.15f, 2.05f);
+
+                        for (int lobe = 0; lobe < lobes; lobe++)
+                        {
+                            float a = lobe * 2f * Mathf.PI / lobes +
+                                      RandomRange(-0.38f, 0.38f);
+
+                            float offset = lobe == 0
+                                ? 0f
+                                : crownRadius * RandomRange(0.42f, 0.88f);
+
+                            Vector3 position = crownCenter + new Vector3(
+                                Mathf.Cos(a) * offset,
+                                lobe == 0
+                                    ? crownRadius * 0.39f
+                                    : RandomRange(-0.48f, 0.25f),
+                                Mathf.Sin(a) * offset);
+
+                            Vector3 scale = new Vector3(
+                                crownRadius * RandomRange(0.74f, 1.13f),
+                                crownRadius * RandomRange(0.58f, 0.91f),
+                                crownRadius * RandomRange(0.77f, 1.16f));
+
+                            Color variation = tint * RandomRange(0.87f, 1.10f);
+                            variation.a = 1f;
+
+                            AddPlacement(
+                                crowns, position,
+                                Quaternion.Euler(
+                                    RandomRange(-12f, 12f),
+                                    RandomRange(0f, 360f),
+                                    RandomRange(-12f, 12f)),
+                                scale, variation);
+                        }
+
+                        placed++;
+                    }
+
+                    if (placed > 0)
+                        clusters++;
+                }
+            }
+        }
+
+        private static void AddPlacement(
+            SortedDictionary<string, List<FoliagePlacement>> sectors,
+            Vector3 position, Quaternion rotation, Vector3 scale, Color tint)
+        {
+            int x = Mathf.FloorToInt(position.x / 28f);
+            int z = Mathf.FloorToInt(position.z / 28f);
+            string key = x + "_" + z;
+
+            if (!sectors.TryGetValue(key, out List<FoliagePlacement> list))
+            {
+                list = new List<FoliagePlacement>();
+                sectors.Add(key, list);
+            }
+
+            list.Add(new FoliagePlacement(position, rotation, scale, tint));
+        }
+
+        private static void BuildSectors(
+            Transform parent, string prefix, Mesh source,
+            Matrix4x4 sourceMatrix, Material material,
+            SortedDictionary<string, List<FoliagePlacement>> sectors)
+        {
+            if (sectors.Count == 0)
+                return;
+
+            Vector3[] positions = source.vertices;
+            Vector3[] normals = source.normals;
+            Color[] colors = source.colors;
+            Vector2[] uv = source.uv;
+            int[] indices = source.triangles;
+
+            if (positions.Length == 0 || indices.Length == 0)
+                throw new InvalidDataException("Empty source mesh: " + source.name);
+
+            bool hasNormals = normals.Length == positions.Length;
+            bool hasColors = colors.Length == positions.Length;
+            bool hasUV = uv.Length == positions.Length;
+
+            int batchSize = Mathf.Max(
+                1, Mathf.Min(320, 65534 / positions.Length));
+
+            foreach (KeyValuePair<string, List<FoliagePlacement>> sector in sectors)
+            {
+                List<FoliagePlacement> items = sector.Value;
+
+                for (int offset = 0; offset < items.Count; offset += batchSize)
+                {
+                    int count = Mathf.Min(batchSize, items.Count - offset);
+                    int vertexCount = count * positions.Length;
+
+                    var vertices = new Vector3[vertexCount];
+                    var outputNormals = new Vector3[vertexCount];
+                    var outputColors = new Color32[vertexCount];
+                    var outputUV = new Vector2[vertexCount];
+                    var outputUV2 = new Vector2[vertexCount];
+                    var triangles = new int[count * indices.Length];
+
+                    for (int i = 0; i < count; i++)
+                    {
+                        FoliagePlacement placement = items[offset + i];
+                        Matrix4x4 matrix = placement.Matrix * sourceMatrix;
+                        Matrix4x4 normalMatrix = matrix.inverse.transpose;
+
+                        int vertexOffset = i * positions.Length;
+                        int triangleOffset = i * indices.Length;
+
+                        for (int j = 0; j < positions.Length; j++)
+                        {
+                            int target = vertexOffset + j;
+
+                            vertices[target] =
+                                matrix.MultiplyPoint3x4(positions[j]);
+
+                            outputNormals[target] = hasNormals
+                                ? normalMatrix.MultiplyVector(normals[j]).normalized
+                                : Vector3.up;
+
+                            Color baseColor = hasColors ? colors[j] : Color.white;
+                            outputColors[target] = baseColor * placement.Tint;
+
+                            outputUV[target] = hasUV ? uv[j] : Vector2.zero;
+                            outputUV2[target] = new Vector2(-1f, -1f);
+                        }
+
+                        bool reverse = matrix.determinant < 0f;
+
+                        for (int j = 0; j < indices.Length; j += 3)
+                        {
+                            triangles[triangleOffset + j] =
+                                vertexOffset + indices[j];
+
+                            triangles[triangleOffset + j + 1] =
+                                vertexOffset + indices[j + (reverse ? 2 : 1)];
+
+                            triangles[triangleOffset + j + 2] =
+                                vertexOffset + indices[j + (reverse ? 1 : 2)];
+                        }
+                    }
+
+                    string name = prefix + "_" + sector.Key + "_" +
+                                  (offset / batchSize);
+
+                    Mesh mesh = MeshAsset(name);
+                    mesh.indexFormat = vertexCount > 65535
+                        ? IndexFormat.UInt32
+                        : IndexFormat.UInt16;
+
+                    mesh.vertices = vertices;
+                    mesh.normals = outputNormals;
+                    mesh.colors32 = outputColors;
+                    mesh.uv = outputUV;
+                    mesh.uv2 = outputUV2;
+                    mesh.triangles = triangles;
+
+                    if (!hasNormals)
+                        mesh.RecalculateNormals();
+
+                    mesh.RecalculateBounds();
+
+                    Bounds bounds = mesh.bounds;
+                    bounds.Expand(1.2f);
+                    mesh.bounds = bounds;
+
+                    EditorUtility.SetDirty(mesh);
+
+                    MeshRenderer renderer =
+                        RenderMesh(parent, name, mesh, material);
+
+                    renderer.shadowCastingMode = ShadowCastingMode.On;
+                    renderer.receiveShadows = true;
+                }
+            }
+        }
+
+        private static void BuildOptionalOverlooks(
+            Transform root, TerrainRefs landscape)
+        {
+            string toriiPath = ColabPath + "/coastal_torii_a100.glb";
+            string pinePath = ColabPath + "/coastal_pine_a100.glb";
+
+            if (!File.Exists(toriiPath) && !File.Exists(pinePath))
+                return;
+
+            Transform parent = Node(root, "CoastalOverlookAssets");
+
+            if (File.Exists(toriiPath))
+            {
+                PlaceOptionalModel(
+                    parent, landscape.Terrain, toriiPath,
+                    "EastOverlookTorii",
+                    landscape.East + new Vector3(3.5f, 0f, 1.5f),
+                    5.8f);
+            }
+
+            if (File.Exists(pinePath))
+            {
+                PlaceOptionalModel(
+                    parent, landscape.Terrain, pinePath,
+                    "WestOverlookPine",
+                    landscape.West + new Vector3(-3.5f, 0f, 1.5f),
+                    6.5f);
+            }
+        }
+
+        private static void PlaceOptionalModel(
+            Transform parent, Terrain terrain, string path,
+            string name, Vector3 target, float desiredHeight)
+        {
+            GameObject asset = RequireAsset<GameObject>(path);
+            GameObject instance = InstantiateModel(asset, parent);
+
+            instance.name = name;
+
+            Vector3 ground = Ground(terrain, target.x, target.z);
+            instance.transform.position = ground;
+            FaceHub(instance.transform);
+
+            Renderer[] renderers =
+                instance.GetComponentsInChildren<Renderer>(true);
+
+            if (renderers.Length == 0)
+            {
+                Object.DestroyImmediate(instance);
+                Debug.LogWarning("No renderable geometry in " + path);
+                return;
+            }
+
+            Bounds bounds = RendererBounds(renderers);
+
+            if (bounds.size.y > 0.0001f)
+                instance.transform.localScale *= desiredHeight / bounds.size.y;
+
+            bounds = RendererBounds(renderers);
+
+            instance.transform.position += new Vector3(
+                ground.x - bounds.center.x,
+                ground.y - bounds.min.y - 0.045f,
+                ground.z - bounds.center.z);
+
+            RecordPrefabChanges(instance.transform);
+            RecordPrefabChanges(instance);
+        }
+
+        private static Bounds RendererBounds(Renderer[] renderers)
+        {
+            Bounds bounds = renderers[0].bounds;
+
+            for (int i = 1; i < renderers.Length; i++)
+                bounds.Encapsulate(renderers[i].bounds);
+
+            return bounds;
+        }
+
+        private static WaterRefs BuildWater(
+            Transform root, Material oceanMaterial, Shader shader,
+            SurfaceTextures textures, float waterline)
+        {
+            Transform waterRoot = Node(root, "SanctuaryWater");
+
+            GameObject ocean = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            ocean.name = "Open Ocean";
+            ocean.transform.SetParent(waterRoot, false);
+            ocean.transform.localPosition = new Vector3(0f, waterline, 0f);
+            ocean.transform.localScale = new Vector3(260f, 1f, 260f);
+
+            Object.DestroyImmediate(ocean.GetComponent<Collider>());
+
+            Renderer oceanRenderer = ocean.GetComponent<Renderer>();
+            oceanRenderer.sharedMaterial = oceanMaterial;
+            oceanRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            oceanRenderer.receiveShadows = false;
+
+            Material poolMaterial = MaterialAsset("PlazaMirrorPool", shader);
+            poolMaterial.SetFloat("_Mode", 0f);
+            poolMaterial.SetTexture("_CoastNormal", textures.CoastNormal);
+            poolMaterial.SetFloat("_Distortion", 0.012f);
+            poolMaterial.SetFloat("_WaveSpeed", 0.42f);
+            poolMaterial.SetColor(
+                "_ShallowColor", new Color(0.065f, 0.285f, 0.31f));
+            poolMaterial.SetColor(
+                "_DeepColor", new Color(0.014f, 0.072f, 0.128f));
+
+            EditorUtility.SetDirty(poolMaterial);
+
+            Mesh disc = CreateMirrorDisc();
+
+            MeshRenderer poolRenderer = RenderMesh(
+                waterRoot, "Plaza Mirror Pool", disc, poolMaterial);
+
+            poolRenderer.transform.localPosition = new Vector3(0f, 0.03f, 0f);
+            poolRenderer.transform.localScale = new Vector3(15.6f, 1f, 15.6f);
+            poolRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            poolRenderer.receiveShadows = false;
+
+            PlanarMirrorReflection reflection =
+                poolRenderer.gameObject.AddComponent<PlanarMirrorReflection>();
+
+            reflection.TargetRenderer = poolRenderer;
+            reflection.TextureResolution = 512;
+            reflection.ClipPlaneOffset = 0.04f;
+
+            Material cascadeMaterial = MaterialAsset(
+                "TwinRiftWaterfalls", shader);
+
+            cascadeMaterial.SetFloat("_Mode", 1f);
+            cascadeMaterial.SetTexture("_CoastNormal", textures.CoastNormal);
+            cascadeMaterial.SetFloat("_WaveSpeed", 1.08f);
+            cascadeMaterial.SetFloat("_Distortion", 0.026f);
+            cascadeMaterial.SetColor(
+                "_ShallowColor", new Color(0.16f, 0.52f, 0.57f));
+            cascadeMaterial.SetColor(
+                "_DeepColor", new Color(0.025f, 0.16f, 0.24f));
+
+            EditorUtility.SetDirty(cascadeMaterial);
+
+            Mesh waterfall = CreateWaterfallMesh();
+
+            var falls = new Renderer[2];
+            var anchors = new Transform[2];
+
+            for (int i = 0; i < 2; i++)
+            {
+                int side = i == 0 ? -1 : 1;
+
+                MeshRenderer renderer = RenderMesh(
+                    waterRoot,
+                    side < 0 ? "RiftWaterfallWest" : "RiftWaterfallEast",
+                    waterfall, cascadeMaterial);
+
+                renderer.transform.localPosition =
+                    new Vector3(side * 7.2f, 1.4f, 19.9f);
+
+                renderer.transform.localRotation =
+                    Quaternion.Euler(0f, side * -11f, 0f);
+
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+
+                falls[i] = renderer;
+
+                anchors[i] = Node(
+                    renderer.transform, "WaterfallMist",
+                    new Vector3(0f, -1.36f, -0.72f));
+            }
+
+            return new WaterRefs
+            {
+                Materials = new[]
+                {
+                    oceanMaterial, poolMaterial, cascadeMaterial
+                },
+                Renderers = new[]
+                {
+                    oceanRenderer, poolRenderer, falls[0], falls[1]
+                },
+                WaterfallAnchors = anchors
+            };
+        }
+
+        private static Mesh CreateMirrorDisc()
+        {
+            const int segments = 128;
+
+            var vertices = new Vector3[segments + 1];
+            var normals = new Vector3[segments + 1];
+            var uv = new Vector2[segments + 1];
+            var triangles = new int[segments * 3];
+
+            vertices[0] = Vector3.zero;
+            normals[0] = Vector3.up;
+            uv[0] = new Vector2(0.5f, 0.5f);
+
+            for (int i = 0; i < segments; i++)
+            {
+                float angle = i * Mathf.PI * 2f / segments;
+                float x = Mathf.Cos(angle) * 0.5f;
+                float z = Mathf.Sin(angle) * 0.5f;
+
+                vertices[i + 1] = new Vector3(x, 0f, z);
+                normals[i + 1] = Vector3.up;
+                uv[i + 1] = new Vector2(x + 0.5f, z + 0.5f);
+
+                triangles[i * 3] = 0;
+                triangles[i * 3 + 1] = (i + 1) % segments + 1;
+                triangles[i * 3 + 2] = i + 1;
+            }
+
+            Mesh mesh = MeshAsset("PlazaMirrorSurface");
+            mesh.vertices = vertices;
+            mesh.normals = normals;
+            mesh.uv = uv;
+            mesh.triangles = triangles;
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+
+            EditorUtility.SetDirty(mesh);
+            return mesh;
+        }
+
+        private static Mesh CreateWaterfallMesh()
+        {
+            const int columns = 32;
+            const int rows = 24;
+            const float width = 3.65f;
+            const float height = 3.15f;
+
+            int stride = columns + 1;
+            int count = stride * (rows + 1);
+
+            var vertices = new Vector3[count];
+            var uv = new Vector2[count];
+            var triangles = new int[columns * rows * 6];
+
+            int index = 0;
+
+            for (int y = 0; y <= rows; y++)
+            {
+                float v = y / (float)rows;
+                float descent = 1f - v;
+
+                for (int x = 0; x <= columns; x++)
+                {
+                    float u = x / (float)columns;
+                    float lateral = u * 2f - 1f;
+                    float bow = (1f - lateral * lateral) * 0.37f;
+
+                    float px = lateral * width * 0.5f *
+                               (1f + 0.15f * descent * descent);
+
+                    float py = v * height - 1.42f +
+                               0.045f * Mathf.Cos(lateral * Mathf.PI) * v;
+
+                    float pz = -bow -
+                               0.44f * Mathf.Sqrt(descent) -
+                               0.18f * descent * descent;
+
+                    int vertex = y * stride + x;
+
+                    vertices[vertex] = new Vector3(px, py, pz);
+                    uv[vertex] = new Vector2(u, v);
+
+                    if (x == columns || y == rows)
+                        continue;
+
+                    int a = vertex;
+                    int b = vertex + 1;
+                    int c = vertex + stride;
+                    int d = c + 1;
+
+                    triangles[index++] = a;
+                    triangles[index++] = c;
+                    triangles[index++] = b;
+
+                    triangles[index++] = b;
+                    triangles[index++] = c;
+                    triangles[index++] = d;
+                }
+            }
+
+            Mesh mesh = MeshAsset("CurvedRiftCascade");
+            mesh.vertices = vertices;
+            mesh.uv = uv;
+            mesh.triangles = triangles;
+            mesh.RecalculateNormals();
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+
+            EditorUtility.SetDirty(mesh);
+            return mesh;
+        }
+
+        private static Mesh CreateRoundMesh(
+            string name, int segments,
+            float bottomRadius, float topRadius, float height)
+        {
+            var vertices = new List<Vector3>(segments * 4 + 6);
+            var normals = new List<Vector3>(segments * 4 + 6);
+            var uv = new List<Vector2>(segments * 4 + 6);
+            var triangles = new List<int>(segments * 12);
+
+            float half = height * 0.5f;
+            float slope = (bottomRadius - topRadius) / height;
+
+            for (int i = 0; i <= segments; i++)
+            {
+                float u = i / (float)segments;
+                float a = u * Mathf.PI * 2f;
+                float x = Mathf.Cos(a);
+                float z = Mathf.Sin(a);
+
+                Vector3 normal = new Vector3(x, slope, z).normalized;
+
+                vertices.Add(new Vector3(x * bottomRadius, -half, z * bottomRadius));
+                vertices.Add(new Vector3(x * topRadius, half, z * topRadius));
+
+                normals.Add(normal);
+                normals.Add(normal);
+                uv.Add(new Vector2(u, 0f));
+                uv.Add(new Vector2(u, 1f));
+
+                if (i == segments)
+                    continue;
+
+                int b = i * 2;
+
+                triangles.Add(b);
+                triangles.Add(b + 1);
+                triangles.Add(b + 2);
+
+                triangles.Add(b + 2);
+                triangles.Add(b + 1);
+                triangles.Add(b + 3);
+            }
+
+            for (int cap = 0; cap < 2; cap++)
+            {
+                bool top = cap == 1;
+                float y = top ? half : -half;
+                float radius = top ? topRadius : bottomRadius;
+                Vector3 normal = top ? Vector3.up : Vector3.down;
+
+                int center = vertices.Count;
+
+                vertices.Add(new Vector3(0f, y, 0f));
+                normals.Add(normal);
+                uv.Add(new Vector2(0.5f, 0.5f));
+
+                for (int i = 0; i < segments; i++)
+                {
+                    float a = i * Mathf.PI * 2f / segments;
+                    float x = Mathf.Cos(a);
+                    float z = Mathf.Sin(a);
+
+                    vertices.Add(new Vector3(x * radius, y, z * radius));
+                    normals.Add(normal);
+                    uv.Add(new Vector2(x * 0.5f + 0.5f, z * 0.5f + 0.5f));
+                }
+
+                for (int i = 0; i < segments; i++)
+                {
+                    int a = center + 1 + i;
+                    int b = center + 1 + (i + 1) % segments;
+
+                    triangles.Add(center);
+                    triangles.Add(top ? b : a);
+                    triangles.Add(top ? a : b);
+                }
+            }
+
+            Mesh mesh = MeshAsset(name);
+            mesh.SetVertices(vertices);
+            mesh.SetNormals(normals);
+            mesh.SetUVs(0, uv);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+
+            EditorUtility.SetDirty(mesh);
+            return mesh;
         }
 
         private static Light BuildSun(Transform root)
         {
-            var go = new GameObject("Afterlight Sun");
-            go.transform.SetParent(root, false);
-            go.transform.position = new Vector3(43f, 25f, 25f);
-            go.transform.rotation = Quaternion.Euler(26f, -124f, 0f);
-            var sun = go.AddComponent<Light>();
+            Transform transform = Node(
+                root, "Afterlight Sun", new Vector3(43f, 25f, 25f));
+
+            transform.localRotation = Quaternion.Euler(22f, -128f, 0f);
+
+            Light sun = transform.gameObject.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.color = new Color(1f, 0.80f, 0.60f);
-            sun.intensity = 1.65f;
+            sun.color = Hex("#FFC48C");
+            sun.intensity = 1.75f;
             sun.shadows = LightShadows.Soft;
             sun.shadowStrength = 0.80f;
-            sun.shadowBias = 0.03f;
+            sun.shadowBias = 0.025f;
             sun.shadowNormalBias = 0.25f;
+            sun.lightmapBakeType = LightmapBakeType.Realtime;
+
+            UniversalAdditionalLightData additional =
+                sun.GetUniversalAdditionalLightData();
+
+            additional.usePipelineSettings = false;
 
             RenderSettings.sun = sun;
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.45f, 0.58f, 0.78f);
-            RenderSettings.ambientEquatorColor = new Color(0.55f, 0.49f, 0.52f);
-            RenderSettings.ambientGroundColor = new Color(0.22f, 0.20f, 0.28f);
+            RenderSettings.ambientSkyColor = new Color(0.34f, 0.48f, 0.72f);
+            RenderSettings.ambientEquatorColor = new Color(0.48f, 0.40f, 0.48f);
+            RenderSettings.ambientGroundColor = new Color(0.14f, 0.14f, 0.22f);
+
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.58f, 0.52f, 0.62f);
-            RenderSettings.fogDensity = 0.0042f;
+            RenderSettings.fogColor = Hex("#68637D");
+            RenderSettings.fogDensity = 0.0028f;
+
             return sun;
         }
 
-        private static Light[] BuildLandmarkLights(Transform root, WorldMetaJson meta, float zFlip)
+        private static Light[] BuildLandmarkLights(
+            Transform root, WorldMetaJson meta)
         {
-            var lightsRoot = new GameObject("LandmarkLights").transform;
-            lightsRoot.SetParent(root, false);
-            var list = new List<Light>();
+            Transform parent = Node(root, "LandmarkLights");
 
-            void Add(string name, Vector3 pos, Color color, float intensity, float range)
+            Light Point(
+                string name, Vector3 position,
+                Color color, float intensity, float range)
             {
-                var go = new GameObject(name);
-                go.transform.SetParent(lightsRoot, false);
-                go.transform.position = pos;
-                var l = go.AddComponent<Light>();
-                l.type = LightType.Point;
-                l.color = color;
-                l.intensity = intensity;
-                l.range = range;
-                l.shadows = LightShadows.None;
-                list.Add(l);
+                Light light = Node(parent, name, position)
+                    .gameObject.AddComponent<Light>();
+
+                light.type = LightType.Point;
+                light.color = color;
+                light.intensity = Mathf.Clamp(intensity, 0f, 12f);
+                light.range = range;
+                light.shadows = LightShadows.None;
+                light.lightmapBakeType = LightmapBakeType.Realtime;
+                light.renderMode = LightRenderMode.Auto;
+
+                return light;
             }
 
-            // Key signature pools from atmosphere.ts matching web 1:1.
-            Add("RiftCyan", new Vector3(0f, 8f, -22f * zFlip), new Color(0.10f, 0.86f, 1.0f), 14f, 16f);
-            Add("ForgeFire", new Vector3(-16.7f, 2.3f, 11.5f * zFlip), new Color(1.0f, 0.50f, 0.22f), 12f, 14f);
-            Add("PergolaWarm", new Vector3(12.8f, 3.0f, 12.2f * zFlip), new Color(1.0f, 0.68f, 0.40f), 10f, 14f);
-            Add("CafeWarm", new Vector3(19.5f, 2.8f, 1.2f * zFlip), new Color(1.0f, 0.62f, 0.30f), 12f, 14f);
-            Add("WinterGarden", new Vector3(-19.5f, 3.2f, 0.7f * zFlip), new Color(0.45f, 0.88f, 1.0f), 8f, 14f);
-
-            // Expansion district signature lights (limit total for crisp URP forward performance).
-            if (meta.lamps != null)
+            return new[]
             {
-                int added = 0;
-                for (int i = meta.lamps.Length - 1; i >= 0 && added < 16; i--)
-                {
-                    var lp = meta.lamps[i];
-                    if (lp.intensity < 4.5f) continue;
-                    float cappedIntensity = Mathf.Min(lp.intensity * 0.72f, 5.8f);
-                    Add($"ExpLight_{added}", new Vector3(lp.x, lp.y + (lp.intensity >= 12f ? 1.5f : 0f), lp.z * zFlip),
-                        new Color(lp.r, lp.g, lp.b), cappedIntensity, Mathf.Min(lp.range, 22f));
-                    added++;
-                }
-            }
-            return list.ToArray();
+                Point("RiftCyan",
+                    new Vector3(0f, 8f, 22f),
+                    new Color(0.10f, 0.86f, 1f), 11.6f, 16f),
+
+                Point("ForgeFire",
+                    meta.landmarks.forge.ToUnity() + Vector3.up * 2.3f,
+                    new Color(1f, 0.47f, 0.19f), 11.5f, 14f),
+
+                Point("PergolaWarm",
+                    meta.landmarks.pergola.ToUnity() + Vector3.up * 3f,
+                    new Color(1f, 0.68f, 0.40f), 9.4f, 14f),
+
+                Point("CafeWarm",
+                    new Vector3(19.5f, 2.8f, -1.2f),
+                    new Color(1f, 0.62f, 0.30f), 10.6f, 14f),
+
+                Point("WinterGarden",
+                    new Vector3(-19.5f, 3.2f, -0.7f),
+                    new Color(0.45f, 0.88f, 1f), 7.8f, 14f),
+
+                Point("OffshoreBossLight",
+                    meta.landmarks.astralCrown.ToUnity() + Vector3.up * 6.5f,
+                    new Color(0.19f, 0.73f, 1f), 11.8f, 21f)
+            };
         }
 
         private static Volume BuildVolume(Transform root)
         {
             const string path = MaterialsPath + "/SanctuaryAtmosphere.asset";
-            VolumeProfile profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(path);
+
+            VolumeProfile profile =
+                AssetDatabase.LoadAssetAtPath<VolumeProfile>(path);
+
             if (profile == null)
             {
                 profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                profile.name = "SanctuaryAtmosphere";
                 AssetDatabase.CreateAsset(profile, path);
             }
 
-            if (!profile.TryGet<Tonemapping>(out var tone)) tone = profile.Add<Tonemapping>(true);
+            profile.components.RemoveAll(component => component == null);
+
+            Tonemapping tone = VolumeComponentAsset<Tonemapping>(profile);
             tone.mode.Override(TonemappingMode.ACES);
 
-            if (!profile.TryGet<Bloom>(out var bloom)) bloom = profile.Add<Bloom>(true);
-            bloom.threshold.Override(1.18f);
-            bloom.intensity.Override(0.32f);
-            bloom.scatter.Override(0.62f);
+            Bloom bloom = VolumeComponentAsset<Bloom>(profile);
+            bloom.threshold.Override(1.15f);
+            bloom.intensity.Override(0.35f);
+            bloom.scatter.Override(0.64f);
 
-            if (!profile.TryGet<ColorAdjustments>(out var color)) color = profile.Add<ColorAdjustments>(true);
-            color.postExposure.Override(0.08f);
-            color.contrast.Override(8f);
-            color.saturation.Override(12f);
+            Vignette vignette = VolumeComponentAsset<Vignette>(profile);
+            vignette.intensity.Override(0.19f);
+            vignette.smoothness.Override(0.42f);
 
-            if (!profile.TryGet<Vignette>(out var vig)) vig = profile.Add<Vignette>(true);
-            vig.intensity.Override(0.18f);
-            vig.smoothness.Override(0.42f);
+            ColorAdjustments color =
+                VolumeComponentAsset<ColorAdjustments>(profile);
 
+            color.postExposure.Override(0.06f);
+            color.contrast.Override(12f);
+            color.saturation.Override(10f);
+
+            EditorUtility.SetDirty(tone);
+            EditorUtility.SetDirty(bloom);
+            EditorUtility.SetDirty(vignette);
+            EditorUtility.SetDirty(color);
             EditorUtility.SetDirty(profile);
-            AssetDatabase.SaveAssets();
 
-            var go = new GameObject("Global Volume");
-            go.transform.SetParent(root, false);
-            var vol = go.AddComponent<Volume>();
-            vol.isGlobal = true;
-            vol.sharedProfile = profile;
-            return vol;
+            Volume volume = Node(root, "Global Volume")
+                .gameObject.AddComponent<Volume>();
+
+            volume.isGlobal = true;
+            volume.priority = 10f;
+            volume.weight = 1f;
+            volume.sharedProfile = profile;
+
+            return volume;
         }
 
-        private static Transform BuildShowcasePedestal(Transform root, Shader charShader)
+        private static T VolumeComponentAsset<T>(VolumeProfile profile)
+            where T : VolumeComponent
         {
-            var go = new GameObject("ShowcasePedestal");
-            go.transform.SetParent(root, false);
-            go.transform.position = new Vector3(0f, 140f, -260f);
-            var disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            disc.name = "ObsidianDisc";
-            disc.transform.SetParent(go.transform, false);
-            disc.transform.localPosition = new Vector3(0f, -0.25f, 0f);
-            disc.transform.localScale = new Vector3(4.2f, 0.25f, 4.2f);
-            Material mat = AssetDatabase.LoadAssetAtPath<Material>(MaterialsPath + "/Obsidian.mat");
-            if (mat != null) disc.GetComponent<Renderer>().sharedMaterial = mat;
-            return go.transform;
+            if (!profile.TryGet<T>(out T component))
+                component = profile.Add<T>(false);
+
+            component.active = true;
+
+            if (!AssetDatabase.Contains(component))
+            {
+                component.name = typeof(T).Name;
+                component.hideFlags = HideFlags.HideInHierarchy;
+                AssetDatabase.AddObjectToAsset(component, profile);
+            }
+
+            return component;
         }
 
-        private static Transform MakeMarker(Transform parent, string name, Vector3 pos)
+        private static Transform BuildShowcase(
+            Transform root, Shader charShader)
         {
-            var go = new GameObject(name);
-            go.transform.SetParent(parent, false);
-            go.transform.position = pos;
-            return go.transform;
+            Transform showcase = Node(
+                root, "ShowcasePedestal", new Vector3(0f, 180f, -320f));
+
+            Material obsidian = AssetDatabase.LoadAssetAtPath<Material>(
+                MaterialsPath + "/Obsidian.mat");
+
+            if (obsidian == null)
+            {
+                Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+
+                if (shader == null)
+                    shader = charShader;
+
+                if (shader == null)
+                    throw new InvalidOperationException("No showcase shader.");
+
+                obsidian = MaterialAsset("Obsidian", shader);
+
+                if (obsidian.HasProperty("_BaseColor"))
+                    obsidian.SetColor(
+                        "_BaseColor", new Color(0.035f, 0.047f, 0.068f));
+
+                if (obsidian.HasProperty("_Metallic"))
+                    obsidian.SetFloat("_Metallic", 0.38f);
+
+                if (obsidian.HasProperty("_Smoothness"))
+                    obsidian.SetFloat("_Smoothness", 0.71f);
+
+                EditorUtility.SetDirty(obsidian);
+            }
+
+            Mesh platform = CreateRoundMesh(
+                "ShowcaseObsidianPlatform", 96, 2.14f, 2.04f, 0.24f);
+
+            MeshRenderer renderer = RenderMesh(
+                showcase, "ObsidianPlatform", platform, obsidian);
+
+            renderer.transform.localPosition = new Vector3(0f, -0.12f, 0f);
+            renderer.shadowCastingMode = ShadowCastingMode.On;
+
+            return showcase;
         }
 
-        private static WorldMetaJson LoadWorldMeta()
+        private static MeshRenderer RenderMesh(
+            Transform parent, string name, Mesh mesh, Material material)
         {
-            string metaPath = WorldFolder + "/sanctuary_world_meta.json";
-            if (!File.Exists(metaPath))
-                throw new FileNotFoundException("Missing exported world metadata.", metaPath);
-            return JsonUtility.FromJson<WorldMetaJson>(File.ReadAllText(metaPath));
+            GameObject go = Node(parent, name).gameObject;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+
+            MeshRenderer renderer = go.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+
+            return renderer;
+        }
+
+        private static Mesh MeshAsset(string name)
+        {
+            string path = GeneratedPath + "/" + name + ".asset";
+            Mesh mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+
+            if (mesh == null)
+            {
+                mesh = new Mesh { name = name };
+                AssetDatabase.CreateAsset(mesh, path);
+            }
+            else
+            {
+                mesh.Clear(false);
+                mesh.name = name;
+            }
+
+            return mesh;
+        }
+
+        private static Material MaterialAsset(string name, Shader shader)
+        {
+            string path = MaterialsPath + "/" + name + ".mat";
+            Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
+
+            if (material == null)
+            {
+                material = new Material(shader) { name = name };
+                AssetDatabase.CreateAsset(material, path);
+            }
+            else if (material.shader != shader)
+            {
+                material.shader = shader;
+                material.renderQueue = -1;
+            }
+
+            material.name = name;
+            EditorUtility.SetDirty(material);
+
+            return material;
+        }
+
+        private static GameObject InstantiateModel(
+            GameObject asset, Transform parent)
+        {
+            GameObject instance;
+
+            if (PrefabUtility.IsPartOfPrefabAsset(asset))
+            {
+                instance = PrefabUtility.InstantiatePrefab(
+                    asset, parent) as GameObject;
+            }
+            else
+            {
+                instance = Object.Instantiate(asset, parent, false);
+            }
+
+            if (instance == null)
+                throw new InvalidOperationException(
+                    "Unable to instantiate " + AssetDatabase.GetAssetPath(asset));
+
+            instance.SetActive(true);
+            return instance;
+        }
+
+        private static void RecordPrefabChanges(Object target)
+        {
+            if (PrefabUtility.IsPartOfPrefabInstance(target))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(target);
+        }
+
+        private static Transform Node(
+            Transform parent, string name, Vector3 position = default)
+        {
+            Transform transform = new GameObject(name).transform;
+            transform.SetParent(parent, false);
+            transform.localPosition = position;
+            transform.localRotation = Quaternion.identity;
+            transform.localScale = Vector3.one;
+
+            return transform;
+        }
+
+        private static void FaceHub(Transform transform)
+        {
+            FaceTarget(transform, Vector3.zero);
+        }
+
+        private static void FaceTarget(Transform transform, Vector3 target)
+        {
+            Vector3 direction = target - transform.position;
+            direction.y = 0f;
+
+            if (direction.sqrMagnitude > 0.00001f)
+                transform.rotation = Quaternion.LookRotation(
+                    direction.normalized, Vector3.up);
+        }
+
+        private static Color Hex(string value)
+        {
+            if (!ColorUtility.TryParseHtmlString(value, out Color color))
+                throw new ArgumentException("Invalid color: " + value);
+
+            return color;
+        }
+
+        private static Shader RequireShader(string name)
+        {
+            Shader shader = Shader.Find(name);
+
+            if (shader == null)
+                throw new InvalidOperationException("Missing shader: " + name);
+
+            if (!shader.isSupported)
+                throw new InvalidOperationException("Unsupported shader: " + name);
+
+            return shader;
+        }
+
+        private static T RequireAsset<T>(string path) where T : Object
+        {
+            T asset = AssetDatabase.LoadAssetAtPath<T>(path);
+
+            if (asset == null && File.Exists(path))
+            {
+                AssetDatabase.ImportAsset(
+                    path, ImportAssetOptions.ForceSynchronousImport);
+
+                asset = AssetDatabase.LoadAssetAtPath<T>(path);
+            }
+
+            if (asset == null)
+                throw new FileNotFoundException(
+                    "Missing or incompatible " + typeof(T).Name + " asset.", path);
+
+            return asset;
         }
 
         private static void EnsureFolder(string path)
         {
-            if (AssetDatabase.IsValidFolder(path)) return;
-            int sep = path.LastIndexOf('/');
-            if (sep <= 0) return;
-            EnsureFolder(path.Substring(0, sep));
-            AssetDatabase.CreateFolder(path.Substring(0, sep), path.Substring(sep + 1));
+            if (AssetDatabase.IsValidFolder(path))
+                return;
+
+            int separator = path.LastIndexOf('/');
+
+            if (separator <= 0)
+                throw new ArgumentException("Invalid asset folder: " + path);
+
+            string parent = path.Substring(0, separator);
+            string name = path.Substring(separator + 1);
+
+            EnsureFolder(parent);
+
+            string guid = AssetDatabase.CreateFolder(parent, name);
+
+            if (string.IsNullOrEmpty(guid) ||
+                !AssetDatabase.IsValidFolder(path))
+            {
+                throw new IOException("Cannot create asset folder: " + path);
+            }
         }
     }
 }

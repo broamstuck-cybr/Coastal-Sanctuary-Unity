@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace CoastalSanctuary.Runtime
 {
-    // Activates only when launched with "-playtestCapture <dir>" to verify Play Mode pose + live Genshin UI.
+    // Activates only when launched with "-playtestCapture <dir>" to verify live Play Mode, animations, Boss 2204, and all redesigned UI panels.
     public class SanctuaryPlaytestCapture : MonoBehaviour
     {
         private string outputDir;
@@ -34,43 +34,70 @@ namespace CoastalSanctuary.Runtime
             for (int i = 0; i < 20; i++) yield return null;
 
             var combat = FindFirstObjectByType<GenshinCombatController>();
+            var ui = FindFirstObjectByType<GenshinUIManager>();
+            var boss = FindFirstObjectByType<CampaignBossDirector>();
+            var cam = Camera.main;
+            var rig = cam != null ? cam.GetComponent<GenshinCameraRig>() : null;
+
             if (combat != null)
             {
-                combat.SetMode(GameScreenMode.Title);
-                for (int i = 0; i < 18; i++) yield return null;
-                yield return new WaitForEndOfFrame();
-                CaptureFile("09-playmode-title-ui.png");
-
                 combat.SetMode(GameScreenMode.Play);
             }
 
             for (int i = 0; i < 25; i++) yield return null;
             yield return new WaitForEndOfFrame();
-            CaptureFile("06-playmode-roxie-hud.png");
+            CaptureFile("04-playmode-roxie-idle-hud.png");
 
-            // Frame Roxie close-up in live Play Mode pose (non-T-pose!).
-            var cam = Camera.main;
-            var rig = cam != null ? cam.GetComponent<GenshinCameraRig>() : null;
+            // 1. LoS1 6.1.6 5-Mode War Table modal
+            if (ui != null)
+            {
+                ui.OpenModalForPreview("modes");
+                for (int i = 0; i < 10; i++) yield return null;
+                yield return new WaitForEndOfFrame();
+                CaptureFile("06-playmode-los1-modes-ui.png");
+
+                // 2. Hero + 6-Slot Equipment / Rune UI
+                ui.OpenModalForPreview("heroes");
+                for (int i = 0; i < 10; i++) yield return null;
+                yield return new WaitForEndOfFrame();
+                CaptureFile("08-playmode-equipment-runes-ui.png");
+
+                ui.OpenModalForPreview("none");
+                for (int i = 0; i < 8; i++) yield return null;
+            }
+
+            // 3. Front close-up of Roxie in animated Idle stance (zero T-pose!)
             if (combat != null && cam != null)
             {
                 if (rig != null) rig.enabled = false;
                 Vector3 basePos = combat.transform.position;
-                Debug.Log($"[PLAYTEST_POS] hero={basePos} fwd={combat.transform.forward} melee={combat.MeleeHeroIndex}");
-                if (basePos.y < -2f) basePos = new Vector3(0f, 0.05f, -9.24f);
                 Vector3 fwd = combat.transform.forward;
                 Vector3 right = combat.transform.right;
-                Vector3 focus = basePos + Vector3.up * 1.10f;
-                // Position camera slightly forward-left of the hero in open plaza air, never clipped inside a pillar/wall.
-                cam.transform.position = basePos + fwd * 2.65f + right * 0.45f + Vector3.up * 1.32f;
+                Vector3 focus = basePos + Vector3.up * 1.18f;
+                cam.transform.position = basePos + fwd * 2.35f + right * 0.35f + Vector3.up * 1.38f;
                 cam.transform.LookAt(focus);
-                cam.fieldOfView = 36f;
-
+                cam.fieldOfView = 34f;
                 for (int i = 0; i < 8; i++) yield return null;
                 yield return new WaitForEndOfFrame();
-                CaptureFile("07-playmode-roxie-portrait.png");
+                CaptureFile("05-playmode-roxie-closeup.png");
             }
 
-            Debug.Log("[PLAYTEST_CAPTURE] Saved Play Mode screenshots to " + outputDir);
+            // 4. Live Boss 2204 combat shot!
+            if (boss != null && cam != null && combat != null)
+            {
+                boss.StartMode(GameModeType.WorldBoss, 0, 0, StageDifficulty.Normal, 1);
+                for (int i = 0; i < 20; i++) yield return null;
+                boss.ApplyPlayerAttack(combat.transform.position + combat.transform.forward * 2f, 8f, 120f, false, true);
+                Vector3 basePos = combat.transform.position;
+                cam.transform.position = basePos + new Vector3(-5.5f, 3.8f, -6.5f);
+                cam.transform.LookAt(basePos + new Vector3(0f, 1.8f, 5.5f));
+                cam.fieldOfView = 48f;
+                for (int i = 0; i < 12; i++) yield return null;
+                yield return new WaitForEndOfFrame();
+                CaptureFile("07-playmode-boss2204-combat.png");
+            }
+
+            Debug.Log("[PLAYTEST_CAPTURE] Saved all v3 Play Mode screenshots to " + outputDir);
             Application.Quit(0);
         }
 

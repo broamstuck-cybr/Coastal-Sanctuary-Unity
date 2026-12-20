@@ -9,31 +9,239 @@ namespace CoastalSanctuary.Runtime
 {
     public enum HeroRole { Melee = 0, Ranged = 1 }
 
+    public enum GameModeType
+    {
+        Campaign = 0,
+        WorldBoss = 1,
+        DemonTower = 2,
+        Arena = 3,
+        DailyTrial = 4
+    }
+
+    public enum StageDifficulty
+    {
+        Normal = 0,
+        Hard = 1,
+        Hell = 2
+    }
+
+    public enum EquipmentSlot
+    {
+        Weapon = 0,
+        Armor = 1,
+        Helm = 2,
+        Boots = 3,
+        Ring = 4,
+        Amulet = 5
+    }
+
+    public enum ItemRarity
+    {
+        Common = 0,
+        Rare = 1,
+        Epic = 2,
+        Legendary = 3
+    }
+
+    public enum RuneStat
+    {
+        ATK = 0,
+        CRIT = 1,
+        HP = 2,
+        DEF = 3,
+        CDR = 4,
+        Lifesteal = 5
+    }
+
+    [Serializable]
+    public sealed class EquipmentData
+    {
+        public EquipmentSlot slot;
+        public ItemRarity rarity = ItemRarity.Common;
+        public int enhanceLevel;
+
+        public EquipmentData() { }
+
+        public EquipmentData(EquipmentSlot slot)
+        {
+            this.slot = slot;
+        }
+
+        public float GetStatBonus()
+        {
+            int rank = Mathf.Clamp(enhanceLevel, 0, 15);
+            int quality = Mathf.Clamp((int)rarity, 0, 3);
+
+            float rarityMultiplier = quality switch
+            {
+                1 => 1.35f,
+                2 => 1.80f,
+                3 => 2.40f,
+                _ => 1f
+            };
+
+            float multiplier = rarityMultiplier *
+                (1f + rank * 0.12f + (rank / 5) * 0.15f);
+
+            return slot switch
+            {
+                EquipmentSlot.Weapon => 18f * multiplier,
+                EquipmentSlot.Armor => 160f * multiplier,
+                EquipmentSlot.Helm => 12f * multiplier,
+                EquipmentSlot.Boots => 8f * multiplier,
+                EquipmentSlot.Ring => 2f * multiplier,
+                EquipmentSlot.Amulet => 90f * multiplier,
+                _ => 0f
+            };
+        }
+    }
+
+    [Serializable]
+    public sealed class RuneData
+    {
+        public RuneStat stat;
+        public int level = 1;
+
+        public RuneData() { }
+
+        public RuneData(RuneStat stat)
+        {
+            this.stat = stat;
+        }
+
+        public float GetStatBonus()
+        {
+            int rank = Mathf.Clamp(level, 1, 10);
+
+            return stat switch
+            {
+                RuneStat.ATK => 5f * rank,
+                RuneStat.CRIT => 1.2f * rank,
+                RuneStat.HP => 45f * rank,
+                RuneStat.DEF => 3f * rank,
+                RuneStat.CDR => 1.5f * rank,
+                RuneStat.Lifesteal => 0.8f * rank,
+                _ => 0f
+            };
+        }
+    }
+
+    [Serializable]
+    public sealed class HeroProgressData
+    {
+        public int level = 1;
+        public int stars = 1;
+        public int[] skillLevels = { 1, 1, 1, 1 };
+    }
+
     [Serializable]
     public class SaveData
     {
+        public int schemaVersion = 2;
+        public int saveVersion = 2;
+
         public int coins = 180;
         public int shards = 6;
         public int xp;
+        public int accountLevel = 1;
+
         public int clears;
         public int completed;
+        public int campaignWins;
+        public int bestBossDamage;
+        public int landmarksVisited;
+
         public int[] upgrades = new int[2];
         public int[] constellations = new int[6];
+
         public List<string> ownedRelics = new();
         public List<string> claimedQuests = new();
         public List<int> foundLandmarks = new();
+
         public int wishes;
         public int pityCount;
+
         public int selectedMeleeIndex = 2;
-        public int selectedRangedIndex = 0;
+        public int selectedRangedIndex = 3;
         public int activeSlot;
+
+        public int selectedHeroIndex = 2;
+        public int partySlot0 = 2;
+        public int partySlot1 = 3;
+
         public bool vietnamese = true;
         public bool freeLookCamera = true;
         public int qualityPreset = 2;
         public float volume = 0.8f;
         public bool reducedMotion;
+        public int weatherIndex;
+        public float timeOfDay = 12f;
+
+        public GameModeType selectedMode = GameModeType.Campaign;
+        public int selectedChapter = 1;
+        public int selectedStage = 1;
+        public StageDifficulty selectedDifficulty = StageDifficulty.Normal;
+
+        public int[] stageStars = new int[27];
         public bool campaignRewardClaimed;
-        public int saveVersion = 1;
+        public bool campaignRunActive;
+        public int campaignRunChapter = 1;
+        public int campaignRunStage = 1;
+        public StageDifficulty campaignRunDifficulty = StageDifficulty.Normal;
+
+        public int dailyBossAttempts;
+        public int bestWorldBossDamage;
+        public int bossDefeatedCount;
+        public int worldBossTier = 1;
+        public bool worldBossRunActive;
+
+        public int towerFloor = 1;
+        public int towerBestFloor;
+        public bool towerCompleted;
+
+        public int arenaRating = 1000;
+        public string arenaTier = "Đồng";
+        public int arenaWins;
+        public int arenaLosses;
+
+        public int runeDust;
+        public int soulStones;
+        public int dailyTrialClears;
+        public int lastDailyResetUtc;
+
+        public EquipmentData[] equipment = CreateEquipment();
+        public RuneData[] runes = CreateRunes();
+        public HeroProgressData[] heroes = CreateHeroProgress();
+
+        private static EquipmentData[] CreateEquipment()
+        {
+            var result = new EquipmentData[6];
+
+            for (int i = 0; i < result.Length; i++)
+                result[i] = new EquipmentData((EquipmentSlot)i);
+
+            return result;
+        }
+
+        private static RuneData[] CreateRunes()
+        {
+            var result = new RuneData[6];
+
+            for (int i = 0; i < result.Length; i++)
+                result[i] = new RuneData((RuneStat)i);
+
+            return result;
+        }
+
+        private static HeroProgressData[] CreateHeroProgress()
+        {
+            var result = new HeroProgressData[6];
+
+            for (int i = 0; i < result.Length; i++)
+                result[i] = new HeroProgressData();
+
+            return result;
+        }
     }
 
     [Serializable]
@@ -60,6 +268,7 @@ namespace CoastalSanctuary.Runtime
     {
         public int hp, atk, def, critRate, critDmg, energy, constCount;
         public string relicLabel;
+        public float lifesteal, cdr;
     }
 
     [Serializable]
@@ -68,8 +277,10 @@ namespace CoastalSanctuary.Runtime
         public string id, titleEn, titleVi, descEn, descVi;
         public int goal, coins, shards, xp;
 
-        public CommissionDef(string id, string titleEn, string titleVi,
-            string descEn, string descVi, int goal, int coins, int shards, int xp)
+        public CommissionDef(
+            string id, string titleEn, string titleVi,
+            string descEn, string descVi,
+            int goal, int coins, int shards, int xp)
         {
             this.id = id;
             this.titleEn = titleEn;
@@ -91,8 +302,10 @@ namespace CoastalSanctuary.Runtime
         public bool isRelic;
         public int atkBonus, hpBonus;
 
-        public ShopItemDef(string id, string nameEn, string nameVi,
-            string descEn, string descVi, int costCoins, int costShards,
+        public ShopItemDef(
+            string id, string nameEn, string nameVi,
+            string descEn, string descVi,
+            int costCoins, int costShards,
             bool isRelic, int atkBonus = 0, int hpBonus = 0)
         {
             this.id = id;
@@ -120,6 +333,8 @@ namespace CoastalSanctuary.Runtime
     [DefaultExecutionOrder(-1000)]
     public class SanctuaryGameState : MonoBehaviour
     {
+        public const int CurrentSchemaVersion = 2;
+
         public const int HeroCount = 6;
         public const int LandmarkCount = 8;
         public const int CafeLandmarkIndex = 2;
@@ -127,51 +342,250 @@ namespace CoastalSanctuary.Runtime
         public const int MaxConstellation = 6;
         public const int MaxARLevel = 60;
 
+        public const int ChapterCount = 3;
+        public const int StagesPerChapter = 3;
+        public const int DifficultyCount = 3;
+        public const int StageCount = ChapterCount * StagesPerChapter;
+        public const int StageRatingCount = StageCount * DifficultyCount;
+        public const int MaxStageStars = 3;
+
+        public const int WorldBossId = 2204;
+        public const int MaxDailyBossAttempts = 3;
+        public const int MaxWorldBossTier = 10;
+        public const int MaxTowerFloor = 50;
+        public const int MaxDailyTrialClears = 3;
+
+        public const int EquipmentSlotCount = 6;
+        public const int MaxEquipmentLevel = 15;
+        public const int RuneSocketCount = 6;
+        public const int MaxRuneLevel = 10;
+        public const int MaxHeroLevel = 60;
+        public const int MaxHeroStars = 5;
+        public const int HeroSkillCount = 4;
+        public const int MaxSkillLevel = 10;
+
         public static SanctuaryGameState Instance { get; private set; }
+
         public event Action OnStateChanged;
 
         public SaveData Data { get; private set; } = new();
         public SaveData data => Data;
+
         public HeroMeta[] Heroes { get; } = CreateHeroes();
         public CommissionDef[] Commissions { get; } = CreateCommissions();
         public ShopItemDef[] ShopItems { get; } = CreateShopItems();
 
         public string SavePath => Path.Combine(
+            Application.persistentDataPath, "coastal_los1_save.json");
+
+        private string LegacySavePath => Path.Combine(
             Application.persistentDataPath, "coastal_sanctuary_save.json");
 
-        private static readonly int[] WeaponCoinCosts = { 60, 110, 180, 280, 420 };
-        private static readonly int[] WeaponShardCosts = { 1, 2, 3, 4, 6 };
-        private static readonly int[] ConstellationCosts = { 2, 3, 4, 5, 6, 8 };
+        public bool CampaignActive =>
+            Data.campaignRunActive && !Data.campaignRewardClaimed;
+
+        public bool IsCampaignActive => CampaignActive;
+        public bool InCampaign => CampaignActive;
+
+        public GameModeType CurrentMode => Data.selectedMode;
+        public int CurrentChapter => Data.selectedChapter;
+        public int CurrentStage => Data.selectedStage;
+        public StageDifficulty CurrentDifficulty => Data.selectedDifficulty;
+
+        public int RemainingBossAttempts
+        {
+            get
+            {
+                RefreshDailyProgress();
+                return Mathf.Max(0, MaxDailyBossAttempts - Data.dailyBossAttempts);
+            }
+        }
+
+        public int RemainingDailyTrials
+        {
+            get
+            {
+                RefreshDailyProgress();
+                return Mathf.Max(0, MaxDailyTrialClears - Data.dailyTrialClears);
+            }
+        }
+
+        public bool IsSaveDirty => dirty;
+        public bool IsSaveReadOnly => saveReadOnly;
+
+        private static readonly string[] ChapterNamesVi =
+        {
+            "Vịnh Thủy Triều",
+            "Quần Đảo Sương Lam",
+            "Thánh Địa Tinh Tú"
+        };
+
+        private static readonly string[] ChapterNamesEn =
+        {
+            "Tidal Bay",
+            "Frostmist Isles",
+            "Astral Sanctuary"
+        };
+
+        private static readonly string[] StageNamesVi =
+        {
+            "Hồ Gương",
+            "Bến Đèn",
+            "Rạn San Hô",
+            "Đảo Sương Lam",
+            "Rừng Trăng",
+            "Đỉnh Lôi Vũ",
+            "Cổng Khe Nứt",
+            "Điện Tinh Tú",
+            "Thiên Nghi"
+        };
+
+        private static readonly string[] StageNamesEn =
+        {
+            "Mirror Lake",
+            "Lantern Harbor",
+            "Coral Reef",
+            "Frostmist Island",
+            "Moon Grove",
+            "Thunderpeak",
+            "Rift Gate",
+            "Astral Palace",
+            "Celestial Axis"
+        };
+
+        private static readonly string[] ArenaTierNamesVi =
+        {
+            "Đồng",
+            "Bạc",
+            "Vàng",
+            "Bạch Kim",
+            "Kim Cương",
+            "Huyền Thoại"
+        };
+
+        private static readonly string[] ArenaTierNamesEn =
+        {
+            "Bronze",
+            "Silver",
+            "Gold",
+            "Platinum",
+            "Diamond",
+            "Legend"
+        };
+
+        private static readonly int[] ArenaTierThresholds =
+        {
+            0, 1200, 1500, 1800, 2200, 2600
+        };
+
+        private static readonly int[] WeaponCoinCosts =
+        {
+            60, 110, 180, 280, 420
+        };
+
+        private static readonly int[] WeaponShardCosts =
+        {
+            1, 2, 3, 4, 6
+        };
+
+        private static readonly int[] ConstellationCosts =
+        {
+            2, 3, 4, 5, 6, 8
+        };
+
+        private static readonly int[] EquipmentCoinCosts =
+        {
+            50, 80, 120, 170, 230,
+            310, 410, 540, 700, 900,
+            1150, 1450, 1800, 2250, 2800
+        };
+
+        private static readonly int[] RuneDustCosts =
+        {
+            10, 20, 35, 55, 80, 115, 160, 220, 300
+        };
+
+        private static readonly int[] SkillCoinCosts =
+        {
+            60, 100, 160, 240, 350, 500, 700, 950, 1250
+        };
+
+        private static readonly int[] AscensionCosts =
+        {
+            10, 25, 50, 100
+        };
+
+        private static readonly UTF8Encoding SaveEncoding =
+            new UTF8Encoding(false, true);
+
+        private const long MaxSaveBytes = 4L * 1024L * 1024L;
 
         private bool initialized;
         private bool dirty;
         private bool preserveBackup;
+        private bool saveReadOnly;
+        private bool saving;
+
+        private int previousMelee = 2;
+        private int previousRanged = 3;
+        private int previousActiveSlot;
+        private int previousSelectedHero = 2;
+
+        private float nextDailyCheck;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void ResetInstance() => Instance = null;
+        private static void ResetInstance()
+        {
+            Instance = null;
+        }
 
         private void Awake()
         {
             if (Instance != null && Instance != this)
             {
-                Destroy(gameObject);
+                Destroy(this);
                 return;
             }
 
             Instance = this;
+
             if (transform.parent != null)
-                transform.SetParent(null);
+                transform.SetParent(null, true);
 
             DontDestroyOnLoad(gameObject);
+
             Load();
             initialized = true;
-            AudioListener.volume = Data.volume;
+            nextDailyCheck = Time.realtimeSinceStartup + 30f;
+        }
+
+        private void Update()
+        {
+            if (!initialized || Instance != this)
+                return;
+
+            if (Time.realtimeSinceStartup < nextDailyCheck)
+                return;
+
+            nextDailyCheck = Time.realtimeSinceStartup + 30f;
+            RefreshDailyProgress();
         }
 
         private void OnApplicationPause(bool paused)
         {
-            if (paused && initialized && Instance == this)
+            if (!initialized || Instance != this)
+                return;
+
+            if (paused)
                 Save();
+            else
+                RefreshDailyProgress();
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused && initialized && Instance == this)
+                RefreshDailyProgress();
         }
 
         private void OnApplicationQuit()
@@ -182,8 +596,12 @@ namespace CoastalSanctuary.Runtime
 
         private void OnDestroy()
         {
-            if (Instance != this) return;
-            if (initialized && dirty) Save();
+            if (Instance != this)
+                return;
+
+            if (initialized && dirty)
+                Save();
+
             Instance = null;
         }
 
@@ -191,13 +609,20 @@ namespace CoastalSanctuary.Runtime
         {
             new HeroMeta
             {
-                index = 0, id = "traveler", name = "Traveler",
-                rarity = 4, role = HeroRole.Melee,
-                elementEn = "Hydro", elementVi = "Thủy Triều",
+                index = 0,
+                id = "traveler",
+                name = "Traveler",
+                rarity = 4,
+                role = HeroRole.Melee,
+                elementEn = "Hydro",
+                elementVi = "Thủy Triều",
                 elementColor = new Color32(66, 176, 239, 255),
-                weaponEn = "Runeblade", weaponVi = "Kiếm Phù Văn",
-                titleEn = "Wanderer of the Tides", titleVi = "Lữ Khách Thủy Triều",
-                passiveNameEn = "Returning Tide", passiveNameVi = "Triều Dâng",
+                weaponEn = "Runeblade",
+                weaponVi = "Kiếm Phù Văn",
+                titleEn = "Wanderer of the Tides",
+                titleVi = "Lữ Khách Thủy Triều",
+                passiveNameEn = "Returning Tide",
+                passiveNameVi = "Triều Dâng",
                 passiveDescEn = "Increases maximum HP by 12%.",
                 passiveDescVi = "Tăng 12% HP tối đa.",
                 quoteEn = "Every shore holds another beginning.",
@@ -229,13 +654,20 @@ namespace CoastalSanctuary.Runtime
             },
             new HeroMeta
             {
-                index = 1, id = "yuna", name = "Yuna",
-                rarity = 4, role = HeroRole.Melee,
-                elementEn = "Pyro", elementVi = "Hỏa Đăng",
+                index = 1,
+                id = "yuna",
+                name = "Yuna",
+                rarity = 4,
+                role = HeroRole.Melee,
+                elementEn = "Pyro",
+                elementVi = "Hỏa Đăng",
                 elementColor = new Color32(249, 103, 64, 255),
-                weaponEn = "Runeblade", weaponVi = "Kiếm Phù Văn",
-                titleEn = "Keeper of the Flame", titleVi = "Người Giữ Lửa",
-                passiveNameEn = "Ember Heart", passiveNameVi = "Trái Tim Rực Lửa",
+                weaponEn = "Runeblade",
+                weaponVi = "Kiếm Phù Văn",
+                titleEn = "Keeper of the Flame",
+                titleVi = "Người Giữ Lửa",
+                passiveNameEn = "Ember Heart",
+                passiveNameVi = "Trái Tim Rực Lửa",
                 passiveDescEn = "Increases attack by 10%.",
                 passiveDescVi = "Tăng 10% tấn công.",
                 quoteEn = "A little spark can guide an entire fleet home.",
@@ -267,13 +699,20 @@ namespace CoastalSanctuary.Runtime
             },
             new HeroMeta
             {
-                index = 2, id = "roxie", name = "Roxie",
-                rarity = 5, role = HeroRole.Melee,
-                elementEn = "Astral", elementVi = "Tinh Tú",
+                index = 2,
+                id = "roxie",
+                name = "Roxie",
+                rarity = 5,
+                role = HeroRole.Melee,
+                elementEn = "Astral",
+                elementVi = "Tinh Tú",
                 elementColor = new Color32(185, 145, 255, 255),
-                weaponEn = "Celestial Spear", weaponVi = "Thương Thiên Nghi",
-                titleEn = "Sovereign of Starlight", titleVi = "Chủ Nhân Ánh Sao",
-                passiveNameEn = "Astral Resonance", passiveNameVi = "Cộng Hưởng Tinh Tú",
+                weaponEn = "Celestial Spear",
+                weaponVi = "Thương Thiên Nghi",
+                titleEn = "Sovereign of Starlight",
+                titleVi = "Chủ Nhân Ánh Sao",
+                passiveNameEn = "Astral Resonance",
+                passiveNameVi = "Cộng Hưởng Tinh Tú",
                 passiveDescEn = "Increases critical rate by 8 percentage points.",
                 passiveDescVi = "Tăng 8 điểm phần trăm tỷ lệ bạo kích.",
                 quoteEn = "The stars remember every path we choose.",
@@ -305,13 +744,20 @@ namespace CoastalSanctuary.Runtime
             },
             new HeroMeta
             {
-                index = 3, id = "mira", name = "Mira",
-                rarity = 4, role = HeroRole.Ranged,
-                elementEn = "Cryo", elementVi = "Băng Lam",
+                index = 3,
+                id = "mira",
+                name = "Mira",
+                rarity = 4,
+                role = HeroRole.Ranged,
+                elementEn = "Cryo",
+                elementVi = "Băng Lam",
                 elementColor = new Color32(126, 221, 245, 255),
-                weaponEn = "Starfall Bow", weaponVi = "Cung Thiên Tinh",
-                titleEn = "Archer of the Frost", titleVi = "Cung Thủ Sương Lam",
-                passiveNameEn = "Clear Winter", passiveNameVi = "Đông Trong Trẻo",
+                weaponEn = "Starfall Bow",
+                weaponVi = "Cung Thiên Tinh",
+                titleEn = "Archer of the Frost",
+                titleVi = "Cung Thủ Sương Lam",
+                passiveNameEn = "Clear Winter",
+                passiveNameVi = "Đông Trong Trẻo",
                 passiveDescEn = "Increases critical damage by 20 percentage points.",
                 passiveDescVi = "Tăng 20 điểm phần trăm sát thương bạo kích.",
                 quoteEn = "Listen closely. Even the snow has a song.",
@@ -343,13 +789,20 @@ namespace CoastalSanctuary.Runtime
             },
             new HeroMeta
             {
-                index = 4, id = "orla", name = "Orla",
-                rarity = 4, role = HeroRole.Ranged,
-                elementEn = "Electro", elementVi = "Tinh Lôi",
+                index = 4,
+                id = "orla",
+                name = "Orla",
+                rarity = 4,
+                role = HeroRole.Ranged,
+                elementEn = "Electro",
+                elementVi = "Tinh Lôi",
                 elementColor = new Color32(176, 116, 242, 255),
-                weaponEn = "Starfall Bow", weaponVi = "Cung Thiên Tinh",
-                titleEn = "Storm Chaser", titleVi = "Người Đuổi Bão",
-                passiveNameEn = "Charged String", passiveNameVi = "Dây Cung Tích Điện",
+                weaponEn = "Starfall Bow",
+                weaponVi = "Cung Thiên Tinh",
+                titleEn = "Storm Chaser",
+                titleVi = "Người Đuổi Bão",
+                passiveNameEn = "Charged String",
+                passiveNameVi = "Dây Cung Tích Điện",
                 passiveDescEn = "Increases energy recharge by 25 percentage points.",
                 passiveDescVi = "Tăng 25 điểm phần trăm hiệu quả nạp năng lượng.",
                 quoteEn = "Thunder is just the sky cheering us on!",
@@ -381,13 +834,20 @@ namespace CoastalSanctuary.Runtime
             },
             new HeroMeta
             {
-                index = 5, id = "lyra", name = "Lyra",
-                rarity = 5, role = HeroRole.Ranged,
-                elementEn = "Dendro", elementVi = "Nguyệt Ngọc",
+                index = 5,
+                id = "lyra",
+                name = "Lyra",
+                rarity = 5,
+                role = HeroRole.Ranged,
+                elementEn = "Dendro",
+                elementVi = "Nguyệt Ngọc",
                 elementColor = new Color32(129, 211, 122, 255),
-                weaponEn = "Starfall Bow", weaponVi = "Cung Thiên Tinh",
-                titleEn = "Guardian of the Moon Grove", titleVi = "Hộ Vệ Rừng Trăng",
-                passiveNameEn = "Jade Bloom", passiveNameVi = "Ngọc Nở Hoa",
+                weaponEn = "Starfall Bow",
+                weaponVi = "Cung Thiên Tinh",
+                titleEn = "Guardian of the Moon Grove",
+                titleVi = "Hộ Vệ Rừng Trăng",
+                passiveNameEn = "Jade Bloom",
+                passiveNameVi = "Ngọc Nở Hoa",
                 passiveDescEn = "Increases maximum HP and attack by 8%.",
                 passiveDescVi = "Tăng 8% HP tối đa và tấn công.",
                 quoteEn = "Let the moonlight show you where life begins.",
@@ -423,122 +883,952 @@ namespace CoastalSanctuary.Runtime
         {
             new CommissionDef("explore3", "Island Footsteps", "Dấu Chân Trên Đảo",
                 "Discover 3 landmarks.", "Khám phá 3 địa danh.", 3, 90, 1, 100),
+
             new CommissionDef("visitCafe", "A Quiet Cup", "Tách Trà Bên Biển",
                 "Visit the seaside café.", "Ghé quán cà phê ven biển.", 1, 60, 1, 60),
+
             new CommissionDef("forgeRank", "First Temper", "Lần Rèn Đầu",
                 "Upgrade a weapon to +1.", "Nâng một vũ khí lên +1.", 1, 80, 1, 80),
+
             new CommissionDef("ownRelic", "Ancient Treasure", "Kho Báu Cổ",
                 "Obtain a relic.", "Sở hữu một di vật.", 1, 100, 2, 100),
+
             new CommissionDef("tryWish", "A Wish Upon a Star", "Điều Ước Dưới Sao",
                 "Make a wish.", "Thực hiện một lần cầu nguyện.", 1, 60, 1, 75),
+
             new CommissionDef("riftClear", "Beyond the Rift", "Bên Kia Khe Nứt",
-                "Clear the campaign once.", "Hoàn thành chiến dịch lần đầu.", 1, 180, 3, 200),
+                "Clear the campaign once.", "Hoàn thành chiến dịch lần đầu.",
+                1, 180, 3, 200),
+
             new CommissionDef("exploreAll", "Coastal Cartographer", "Nhà Vẽ Bản Đồ",
-                "Discover every landmark.", "Khám phá mọi địa danh.", LandmarkCount, 240, 4, 300),
+                "Discover every landmark.", "Khám phá mọi địa danh.",
+                LandmarkCount, 240, 4, 300),
+
             new CommissionDef("starCollection", "Gathering Stars", "Thu Thập Ánh Sao",
                 "Make 10 wishes.", "Cầu nguyện 10 lần.", 10, 150, 3, 180),
+
             new CommissionDef("masterForge", "Master Blacksmith", "Bậc Thầy Rèn",
-                "Upgrade a weapon to +5.", "Nâng một vũ khí lên +5.", 5, 300, 5, 350)
+                "Upgrade a weapon to +5.", "Nâng một vũ khí lên +5.",
+                5, 300, 5, 350)
         };
 
         private static ShopItemDef[] CreateShopItems() => new[]
         {
             new ShopItemDef("tidePearl", "Tide Pearl", "Ngọc Thủy Triều",
-                "+120 HP for all heroes.", "+120 HP cho mọi nhân vật.", 140, 0, true, 0, 120),
+                "+120 HP for all heroes.", "+120 HP cho mọi nhân vật.",
+                140, 0, true, 0, 120),
+
             new ShopItemDef("emberSeal", "Ember Seal", "Ấn Hỏa Đăng",
-                "+12 ATK for all heroes.", "+12 tấn công cho mọi nhân vật.", 180, 1, true, 12),
+                "+12 ATK for all heroes.", "+12 tấn công cho mọi nhân vật.",
+                180, 1, true, 12),
+
             new ShopItemDef("astralCrown", "Astral Crown", "Vương Miện Tinh Tú",
-                "+24 ATK and +180 HP.", "+24 tấn công và +180 HP.", 420, 5, true, 24, 180),
+                "+24 ATK and +180 HP.", "+24 tấn công và +180 HP.",
+                420, 5, true, 24, 180),
+
             new ShopItemDef("frostFeather", "Frost Feather", "Lông Vũ Băng",
-                "+9 ATK and +90 HP.", "+9 tấn công và +90 HP.", 190, 1, true, 9, 90),
+                "+9 ATK and +90 HP.", "+9 tấn công và +90 HP.",
+                190, 1, true, 9, 90),
+
             new ShopItemDef("stormCore", "Storm Core", "Lõi Tinh Lôi",
-                "+18 ATK for all heroes.", "+18 tấn công cho mọi nhân vật.", 260, 2, true, 18),
+                "+18 ATK for all heroes.", "+18 tấn công cho mọi nhân vật.",
+                260, 2, true, 18),
+
             new ShopItemDef("moonJade", "Moon Jade", "Nguyệt Ngọc",
-                "+15 ATK and +250 HP.", "+15 tấn công và +250 HP.", 360, 4, true, 15, 250),
+                "+15 ATK and +250 HP.", "+15 tấn công và +250 HP.",
+                360, 4, true, 15, 250),
+
             new ShopItemDef("starShard", "Star Shard", "Mảnh Sao",
                 "Obtain 1 star shard.", "Nhận 1 mảnh sao.", 75, 0, false),
+
             new ShopItemDef("adventureJournal", "Adventure Journal", "Nhật Ký Phiêu Lưu",
-                "Gain 100 adventure XP.", "Nhận 100 kinh nghiệm phiêu lưu.", 120, 0, false)
+                "Gain 100 adventure XP.", "Nhận 100 kinh nghiệm phiêu lưu.",
+                120, 0, false)
         };
 
-        public int GetARLevel()
+        private static bool ValidHero(int index) =>
+            (uint)index < HeroCount;
+
+        private static bool ValidStage(int chapter, int stage) =>
+            chapter >= 1 && chapter <= ChapterCount &&
+            stage >= 1 && stage <= StagesPerChapter;
+
+        private static bool ValidDifficulty(StageDifficulty difficulty) =>
+            (uint)difficulty < DifficultyCount;
+
+        private static int StageIndex(int chapter, int stage) =>
+            (chapter - 1) * StagesPerChapter + stage - 1;
+
+        private static int RatingIndex(
+            int chapter, int stage, StageDifficulty difficulty) =>
+            (int)difficulty * StageCount + StageIndex(chapter, stage);
+
+        private static int AddSafe(int value, int amount) =>
+            (int)Math.Min(int.MaxValue, Math.Max(0L, (long)value + amount));
+
+        private static int CalculateAccountLevel(int totalXp)
         {
             int level = 1;
-            int remaining = Data.xp;
+            int remaining = Mathf.Max(0, totalXp);
+
             while (level < MaxARLevel)
             {
                 int required = 100 + (level - 1) * 50;
-                if (remaining < required) break;
+
+                if (remaining < required)
+                    break;
+
                 remaining -= required;
                 level++;
             }
+
             return level;
         }
 
-        public int GetActiveHeroIndex() =>
-            Data.activeSlot == 1 ? Data.selectedRangedIndex : Data.selectedMeleeIndex;
+        public int GetARLevel() => CalculateAccountLevel(Data.xp);
+
+        public int GetActiveHeroIndex()
+        {
+            return Data.activeSlot == 1
+                ? Data.selectedRangedIndex
+                : Data.selectedMeleeIndex;
+        }
 
         public HeroMeta GetActiveHero() => Heroes[GetActiveHeroIndex()];
 
         public bool SelectHero(int heroIndex)
         {
-            if ((uint)heroIndex >= HeroCount) return false;
+            if (!ValidHero(heroIndex))
+                return false;
+
             HeroRole role = Heroes[heroIndex].role;
-            if (role == HeroRole.Melee) Data.selectedMeleeIndex = heroIndex;
-            else Data.selectedRangedIndex = heroIndex;
+
+            if (role == HeroRole.Melee)
+                Data.selectedMeleeIndex = heroIndex;
+            else
+                Data.selectedRangedIndex = heroIndex;
+
             Data.activeSlot = (int)role;
+            SyncPartyFields(Data);
+            CapturePartyState();
             Commit();
             return true;
         }
 
         public bool SetActiveSlot(int slot)
         {
-            if ((uint)slot >= 2) return false;
-            if (Data.activeSlot == slot) return true;
+            if ((uint)slot >= 2)
+                return false;
+
+            if (Data.activeSlot == slot)
+                return true;
+
             Data.activeSlot = slot;
+            SyncPartyFields(Data);
+            CapturePartyState();
             Commit();
             return true;
         }
 
-        public HeroStats GetHeroStats(int heroIndex)
+        public bool SetParty(int meleeHeroIndex, int rangedHeroIndex)
         {
-            if ((uint)heroIndex >= HeroCount)
+            if (!ValidHero(meleeHeroIndex) || !ValidHero(rangedHeroIndex))
+                return false;
+
+            if (Heroes[meleeHeroIndex].role != HeroRole.Melee ||
+                Heroes[rangedHeroIndex].role != HeroRole.Ranged)
+                return false;
+
+            Data.selectedMeleeIndex = meleeHeroIndex;
+            Data.selectedRangedIndex = rangedHeroIndex;
+
+            SyncPartyFields(Data);
+            CapturePartyState();
+            Commit();
+            return true;
+        }
+
+        private static void SyncPartyFields(SaveData state)
+        {
+            state.partySlot0 = state.selectedMeleeIndex;
+            state.partySlot1 = state.selectedRangedIndex;
+
+            state.selectedHeroIndex = state.activeSlot == 1
+                ? state.selectedRangedIndex
+                : state.selectedMeleeIndex;
+        }
+
+        private void CapturePartyState()
+        {
+            previousMelee = Data.selectedMeleeIndex;
+            previousRanged = Data.selectedRangedIndex;
+            previousActiveSlot = Data.activeSlot;
+            previousSelectedHero = Data.selectedHeroIndex;
+        }
+
+        private void ReconcilePartyFields()
+        {
+            if (Data.partySlot0 != previousMelee &&
+                Data.selectedMeleeIndex == previousMelee &&
+                (uint)Data.partySlot0 < 3)
+            {
+                Data.selectedMeleeIndex = Data.partySlot0;
+            }
+
+            if (Data.partySlot1 != previousRanged &&
+                Data.selectedRangedIndex == previousRanged &&
+                Data.partySlot1 >= 3 && Data.partySlot1 < HeroCount)
+            {
+                Data.selectedRangedIndex = Data.partySlot1;
+            }
+
+            if (Data.selectedHeroIndex != previousSelectedHero &&
+                Data.activeSlot == previousActiveSlot &&
+                ValidHero(Data.selectedHeroIndex))
+            {
+                if (Data.selectedHeroIndex < 3)
+                {
+                    Data.selectedMeleeIndex = Data.selectedHeroIndex;
+                    Data.activeSlot = 0;
+                }
+                else
+                {
+                    Data.selectedRangedIndex = Data.selectedHeroIndex;
+                    Data.activeSlot = 1;
+                }
+            }
+        }
+
+        public string GetChapterName(int chapter)
+        {
+            if (chapter < 1 || chapter > ChapterCount)
+                return string.Empty;
+
+            return Data.vietnamese
+                ? ChapterNamesVi[chapter - 1]
+                : ChapterNamesEn[chapter - 1];
+        }
+
+        public string GetStageName(int chapter, int stage)
+        {
+            if (!ValidStage(chapter, stage))
+                return string.Empty;
+
+            int index = StageIndex(chapter, stage);
+            return Data.vietnamese ? StageNamesVi[index] : StageNamesEn[index];
+        }
+
+        public string GetCurrentStageName() =>
+            GetStageName(Data.selectedChapter, Data.selectedStage);
+
+        public string GetModeName(GameModeType mode)
+        {
+            return mode switch
+            {
+                GameModeType.Campaign =>
+                    Data.vietnamese ? "Chiến Dịch" : "Campaign",
+                GameModeType.WorldBoss =>
+                    Data.vietnamese ? "Boss Thế Giới" : "World Boss",
+                GameModeType.DemonTower =>
+                    Data.vietnamese ? "Tháp Ma" : "Demon Tower",
+                GameModeType.Arena =>
+                    Data.vietnamese ? "Đấu Trường 2v2" : "Arena 2v2",
+                GameModeType.DailyTrial =>
+                    Data.vietnamese ? "Thử Thách Ngày" : "Daily Trial",
+                _ => string.Empty
+            };
+        }
+
+        public string GetDifficultyName(StageDifficulty difficulty)
+        {
+            return difficulty switch
+            {
+                StageDifficulty.Normal => Data.vietnamese ? "Thường" : "Normal",
+                StageDifficulty.Hard => Data.vietnamese ? "Khó" : "Hard",
+                StageDifficulty.Hell => Data.vietnamese ? "Địa Ngục" : "Hell",
+                _ => string.Empty
+            };
+        }
+
+        public bool SelectMode(GameModeType mode)
+        {
+            if ((uint)mode > (uint)GameModeType.DailyTrial)
+                return false;
+
+            if (Data.selectedMode == mode)
+                return true;
+
+            Data.selectedMode = mode;
+
+            if (mode != GameModeType.Campaign)
+                Data.campaignRunActive = false;
+
+            if (mode != GameModeType.WorldBoss)
+                Data.worldBossRunActive = false;
+
+            Commit();
+            return true;
+        }
+
+        public bool SelectStage(
+            int chapter, int stage,
+            StageDifficulty difficulty = StageDifficulty.Normal)
+        {
+            if (!ValidStage(chapter, stage) || !ValidDifficulty(difficulty))
+                return false;
+
+            if (!IsStageUnlocked(chapter, stage, difficulty))
+                return false;
+
+            Data.selectedMode = GameModeType.Campaign;
+            Data.selectedChapter = chapter;
+            Data.selectedStage = stage;
+            Data.selectedDifficulty = difficulty;
+            Data.campaignRunActive = false;
+            Data.worldBossRunActive = false;
+
+            Commit();
+            return true;
+        }
+
+        public int GetStageStars(
+            int chapter, int stage, StageDifficulty difficulty)
+        {
+            if (!ValidStage(chapter, stage) || !ValidDifficulty(difficulty))
+                return 0;
+
+            int index = RatingIndex(chapter, stage, difficulty);
+            return Data.stageStars[index];
+        }
+
+        public int GetChapterStars(int chapter, StageDifficulty difficulty)
+        {
+            if (chapter < 1 || chapter > ChapterCount ||
+                !ValidDifficulty(difficulty))
+                return 0;
+
+            int stars = 0;
+
+            for (int stage = 1; stage <= StagesPerChapter; stage++)
+                stars += GetStageStars(chapter, stage, difficulty);
+
+            return stars;
+        }
+
+        public int GetTotalCampaignStars()
+        {
+            int total = 0;
+
+            for (int i = 0; i < Data.stageStars.Length; i++)
+                total += Data.stageStars[i];
+
+            return total;
+        }
+
+        public bool IsStageUnlocked(
+            int chapter, int stage, StageDifficulty difficulty)
+        {
+            if (!ValidStage(chapter, stage) || !ValidDifficulty(difficulty))
+                return false;
+
+            int index = StageIndex(chapter, stage);
+
+            if (GetStageStars(chapter, stage, difficulty) > 0)
+                return true;
+
+            if (difficulty != StageDifficulty.Normal)
+            {
+                StageDifficulty previousDifficulty =
+                    (StageDifficulty)((int)difficulty - 1);
+
+                if (GetStageStars(chapter, stage, previousDifficulty) == 0)
+                    return false;
+            }
+
+            if (index == 0)
+                return true;
+
+            int previousIndex = index - 1;
+
+            return GetStageStars(
+                previousIndex / StagesPerChapter + 1,
+                previousIndex % StagesPerChapter + 1,
+                difficulty) > 0;
+        }
+
+        public void BeginCampaignRun()
+        {
+            if (!IsStageUnlocked(
+                Data.selectedChapter,
+                Data.selectedStage,
+                Data.selectedDifficulty))
+                return;
+
+            Data.selectedMode = GameModeType.Campaign;
+            Data.campaignRunChapter = Data.selectedChapter;
+            Data.campaignRunStage = Data.selectedStage;
+            Data.campaignRunDifficulty = Data.selectedDifficulty;
+
+            Data.campaignRunActive = true;
+            Data.campaignRewardClaimed = false;
+            Data.worldBossRunActive = false;
+
+            Commit();
+        }
+
+        public void RecordCampaignVictory(
+            int coins = 150, int shards = 4, int xp = 250)
+        {
+            RecordCampaignVictoryWithStars(1, coins, shards, xp);
+        }
+
+        public bool RecordCampaignVictoryWithStars(
+            int stars, int coins = 150, int shards = 4, int xp = 250)
+        {
+            if (Data.campaignRewardClaimed ||
+                Data.selectedMode != GameModeType.Campaign ||
+                stars < 1 || stars > MaxStageStars ||
+                coins < 0 || shards < 0 || xp < 0)
+                return false;
+
+            int chapter = Data.campaignRunActive
+                ? Data.campaignRunChapter
+                : Data.selectedChapter;
+
+            int stage = Data.campaignRunActive
+                ? Data.campaignRunStage
+                : Data.selectedStage;
+
+            StageDifficulty difficulty = Data.campaignRunActive
+                ? Data.campaignRunDifficulty
+                : Data.selectedDifficulty;
+
+            if (!IsStageUnlocked(chapter, stage, difficulty))
+                return false;
+
+            int index = RatingIndex(chapter, stage, difficulty);
+
+            Data.stageStars[index] = Mathf.Max(Data.stageStars[index], stars);
+            Data.campaignRewardClaimed = true;
+            Data.campaignRunActive = false;
+            Data.clears = AddSafe(Data.clears, 1);
+            Data.campaignWins = Data.clears;
+
+            Grant(coins, shards, xp);
+            Commit();
+            return true;
+        }
+
+        public void EndCampaignRun()
+        {
+            if (!Data.campaignRunActive)
+                return;
+
+            Data.campaignRunActive = false;
+            Data.campaignRewardClaimed = true;
+            Commit();
+        }
+
+        public bool BeginWorldBossRun()
+        {
+            RefreshDailyProgress();
+
+            if (Data.worldBossRunActive ||
+                Data.dailyBossAttempts >= MaxDailyBossAttempts)
+                return false;
+
+            Data.selectedMode = GameModeType.WorldBoss;
+            Data.campaignRunActive = false;
+            Data.dailyBossAttempts++;
+            Data.worldBossRunActive = true;
+
+            Commit();
+            return true;
+        }
+
+        public bool RecordWorldBossResult(int damage, bool defeated)
+        {
+            if (damage < 0 || !Data.worldBossRunActive)
+                return false;
+
+            int tier = Data.worldBossTier;
+
+            Data.worldBossRunActive = false;
+            Data.bestWorldBossDamage = Mathf.Max(
+                Data.bestWorldBossDamage, damage);
+
+            Data.bestBossDamage = Mathf.Max(Data.bestBossDamage, damage);
+
+            int participationCoins = Mathf.Min(250, damage / 1000);
+            int participationDust = Mathf.Min(30, damage / 5000);
+
+            if (defeated)
+            {
+                Data.bossDefeatedCount = AddSafe(Data.bossDefeatedCount, 1);
+                Data.worldBossTier = Mathf.Min(MaxWorldBossTier, tier + 1);
+
+                Data.soulStones = AddSafe(Data.soulStones, 2 + tier);
+                Data.runeDust = AddSafe(Data.runeDust, 15 + tier * 5);
+
+                Grant(200 + tier * 50, 2 + tier / 3, 150 + tier * 25);
+            }
+
+            Data.runeDust = AddSafe(Data.runeDust, participationDust);
+            Grant(participationCoins, 0, damage > 0 ? 50 : 0);
+
+            Commit();
+            return true;
+        }
+
+        public bool AdvanceTowerFloor()
+        {
+            if (Data.towerCompleted ||
+                Data.towerFloor < 1 || Data.towerFloor > MaxTowerFloor)
+                return false;
+
+            int clearedFloor = Data.towerFloor;
+            bool firstClear = clearedFloor > Data.towerBestFloor;
+
+            Data.selectedMode = GameModeType.DemonTower;
+            Data.campaignRunActive = false;
+            Data.worldBossRunActive = false;
+            Data.towerBestFloor = Mathf.Max(Data.towerBestFloor, clearedFloor);
+
+            if (clearedFloor == MaxTowerFloor)
+                Data.towerCompleted = true;
+            else
+                Data.towerFloor++;
+
+            if (firstClear)
+            {
+                bool milestone = clearedFloor % 5 == 0;
+
+                Grant(
+                    60 + clearedFloor * 12,
+                    milestone ? 3 : 0,
+                    80 + clearedFloor * 5);
+
+                Data.runeDust = AddSafe(
+                    Data.runeDust, 5 + clearedFloor / 2);
+
+                if (milestone)
+                {
+                    Data.soulStones = AddSafe(
+                        Data.soulStones, 3 + clearedFloor / 5);
+                }
+            }
+
+            Commit();
+            return true;
+        }
+
+        private static int CalculateArenaTierIndex(int rating)
+        {
+            for (int i = ArenaTierThresholds.Length - 1; i > 0; i--)
+            {
+                if (rating >= ArenaTierThresholds[i])
+                    return i;
+            }
+
+            return 0;
+        }
+
+        public string GetArenaTierName()
+        {
+            int index = CalculateArenaTierIndex(Data.arenaRating);
+
+            return Data.vietnamese
+                ? ArenaTierNamesVi[index]
+                : ArenaTierNamesEn[index];
+        }
+
+        public void RecordArenaResult(bool won)
+        {
+            Data.selectedMode = GameModeType.Arena;
+            Data.campaignRunActive = false;
+            Data.worldBossRunActive = false;
+
+            int tier = CalculateArenaTierIndex(Data.arenaRating);
+
+            if (won)
+            {
+                Data.arenaWins = AddSafe(Data.arenaWins, 1);
+                Data.arenaRating = AddSafe(Data.arenaRating, 25);
+
+                Grant(80 + tier * 20, 0, 75);
+                Data.soulStones = AddSafe(Data.soulStones, 1 + tier / 2);
+            }
+            else
+            {
+                Data.arenaLosses = AddSafe(Data.arenaLosses, 1);
+                Data.arenaRating = Mathf.Max(0, Data.arenaRating - 15);
+            }
+
+            Data.arenaTier =
+                ArenaTierNamesVi[CalculateArenaTierIndex(Data.arenaRating)];
+
+            Commit();
+        }
+
+        public bool RecordDailyTrialClear()
+        {
+            RefreshDailyProgress();
+
+            if (Data.dailyTrialClears >= MaxDailyTrialClears)
+                return false;
+
+            Data.selectedMode = GameModeType.DailyTrial;
+            Data.campaignRunActive = false;
+            Data.worldBossRunActive = false;
+            Data.dailyTrialClears++;
+
+            int rewardStep = Data.dailyTrialClears;
+
+            Data.runeDust = AddSafe(Data.runeDust, 30 + rewardStep * 10);
+            Data.soulStones = AddSafe(Data.soulStones, 3 + rewardStep);
+
+            Grant(
+                100 + rewardStep * 25,
+                rewardStep == MaxDailyTrialClears ? 2 : 0,
+                120);
+
+            Commit();
+            return true;
+        }
+
+        private static int GetUtcDay()
+        {
+            DateTime now = DateTime.UtcNow;
+            return now.Year * 10000 + now.Month * 100 + now.Day;
+        }
+
+        private static bool ApplyDailyReset(SaveData state)
+        {
+            int today = GetUtcDay();
+
+            if (state.lastDailyResetUtc <= 0)
+            {
+                state.lastDailyResetUtc = today;
+                return true;
+            }
+
+            if (today <= state.lastDailyResetUtc)
+                return false;
+
+            state.lastDailyResetUtc = today;
+            state.dailyBossAttempts = 0;
+            state.dailyTrialClears = 0;
+            state.worldBossRunActive = false;
+            return true;
+        }
+
+        public void RefreshDailyProgress()
+        {
+            if (ApplyDailyReset(Data))
+                Commit();
+        }
+
+        public EquipmentData GetEquipment(EquipmentSlot slot)
+        {
+            return (uint)slot < EquipmentSlotCount
+                ? Data.equipment[(int)slot]
+                : null;
+        }
+
+        public int GetEquipmentUpgradeCost(EquipmentSlot slot)
+        {
+            EquipmentData item = GetEquipment(slot);
+
+            if (item == null || (uint)item.enhanceLevel >= MaxEquipmentLevel)
+                return 0;
+
+            int rarity = Mathf.Clamp((int)item.rarity, 0, 3);
+            return EquipmentCoinCosts[item.enhanceLevel] *
+                (100 + rarity * 20) / 100;
+        }
+
+        public float GetEquipmentBonus(EquipmentSlot slot)
+        {
+            EquipmentData item = GetEquipment(slot);
+            return item?.GetStatBonus() ?? 0f;
+        }
+
+        public bool UpgradeEquipment(EquipmentSlot slot)
+        {
+            int cost = GetEquipmentUpgradeCost(slot);
+
+            if (cost <= 0 || !Spend(cost, 0))
+                return false;
+
+            Data.equipment[(int)slot].enhanceLevel++;
+            Commit();
+            return true;
+        }
+
+        public bool EquipHigherRarity(EquipmentSlot slot, ItemRarity rarity)
+        {
+            EquipmentData item = GetEquipment(slot);
+
+            if (item == null ||
+                (uint)rarity > (uint)ItemRarity.Legendary ||
+                (int)rarity <= (int)item.rarity)
+                return false;
+
+            item.rarity = rarity;
+            Commit();
+            return true;
+        }
+
+        public RuneData GetRune(RuneStat stat)
+        {
+            return (uint)stat < RuneSocketCount
+                ? Data.runes[(int)stat]
+                : null;
+        }
+
+        public int GetRuneUpgradeCost(RuneStat stat)
+        {
+            RuneData rune = GetRune(stat);
+
+            if (rune == null || rune.level < 1 || rune.level >= MaxRuneLevel)
+                return 0;
+
+            return RuneDustCosts[rune.level - 1];
+        }
+
+        public float GetRuneBonus(RuneStat stat)
+        {
+            RuneData rune = GetRune(stat);
+            return rune?.GetStatBonus() ?? 0f;
+        }
+
+        public bool UpgradeRune(RuneStat stat)
+        {
+            int cost = GetRuneUpgradeCost(stat);
+
+            if (cost <= 0 || Data.runeDust < cost)
+                return false;
+
+            Data.runeDust -= cost;
+            Data.runes[(int)stat].level++;
+
+            Commit();
+            return true;
+        }
+
+        public HeroProgressData GetHeroProgress(int heroIndex)
+        {
+            return ValidHero(heroIndex) ? Data.heroes[heroIndex] : null;
+        }
+
+        public int GetHeroLevelUpgradeCost(int heroIndex)
+        {
+            HeroProgressData hero = GetHeroProgress(heroIndex);
+
+            if (hero == null || hero.level < 1 || hero.level >= MaxHeroLevel)
+                return 0;
+
+            return 40 + hero.level * 25 + hero.level * hero.level * 2;
+        }
+
+        public bool UpgradeHeroLevel(int heroIndex)
+        {
+            int cost = GetHeroLevelUpgradeCost(heroIndex);
+
+            if (cost <= 0 || !Spend(cost, 0))
+                return false;
+
+            Data.heroes[heroIndex].level++;
+            Commit();
+            return true;
+        }
+
+        public int GetHeroSkillUpgradeCost(int heroIndex, int skillIdx)
+        {
+            if (!ValidHero(heroIndex) || (uint)skillIdx >= HeroSkillCount)
+                return 0;
+
+            int level = Data.heroes[heroIndex].skillLevels[skillIdx];
+
+            if (level < 1 || level >= MaxSkillLevel)
+                return 0;
+
+            int cost = SkillCoinCosts[level - 1];
+            return skillIdx == 3 ? cost * 3 / 2 : cost;
+        }
+
+        public bool UpgradeHeroSkill(int heroIndex, int skillIdx)
+        {
+            int cost = GetHeroSkillUpgradeCost(heroIndex, skillIdx);
+
+            if (cost <= 0 || !Spend(cost, 0))
+                return false;
+
+            Data.heroes[heroIndex].skillLevels[skillIdx]++;
+            Commit();
+            return true;
+        }
+
+        public float GetHeroSkillMultiplier(int heroIndex, int skillIdx)
+        {
+            if (!ValidHero(heroIndex) || (uint)skillIdx >= HeroSkillCount)
+                return 0f;
+
+            int level = Data.heroes[heroIndex].skillLevels[skillIdx];
+            return 1f + (level - 1) * (skillIdx == 3 ? 0.12f : 0.08f);
+        }
+
+        public int GetHeroAscensionCost(int heroIndex)
+        {
+            HeroProgressData hero = GetHeroProgress(heroIndex);
+
+            if (hero == null || hero.stars < 1 || hero.stars >= MaxHeroStars)
+                return 0;
+
+            return AscensionCosts[hero.stars - 1];
+        }
+
+        public bool AscendHeroStar(int heroIndex)
+        {
+            int cost = GetHeroAscensionCost(heroIndex);
+
+            if (cost <= 0 || Data.soulStones < cost)
+                return false;
+
+            Data.soulStones -= cost;
+            Data.heroes[heroIndex].stars++;
+
+            Commit();
+            return true;
+        }
+
+        public (
+            int hp,
+            int atk,
+            int def,
+            float critRate,
+            float lifesteal,
+            float cdr)
+            GetHeroCombatStats(int heroIndex)
+        {
+            if (!ValidHero(heroIndex))
                 throw new ArgumentOutOfRangeException(nameof(heroIndex));
 
             HeroMeta hero = Heroes[heroIndex];
+            HeroProgressData progress = Data.heroes[heroIndex];
+
             int rank = Data.upgrades[(int)hero.role];
-            int stars = Data.constellations[heroIndex];
-            int level = GetARLevel() - 1;
-            float growth = 1f + level * 0.035f + stars * 0.05f;
-            int relicAtk = 0, relicHp = 0;
-            var labels = new List<string>();
+            int constellation = Data.constellations[heroIndex];
+
+            float growth =
+                1f +
+                (GetARLevel() - 1) * 0.035f +
+                (progress.level - 1) * 0.045f +
+                constellation * 0.05f;
+
+            float ascension = 1f + (progress.stars - 1) * 0.15f;
+
+            int relicAtk = 0;
+            int relicHp = 0;
+
+            for (int i = 0; i < ShopItems.Length; i++)
+            {
+                ShopItemDef item = ShopItems[i];
+
+                if (!item.isRelic || !Data.ownedRelics.Contains(item.id))
+                    continue;
+
+                relicAtk += item.atkBonus;
+                relicHp += item.hpBonus;
+            }
+
+            float hp =
+                hero.baseHp * growth * ascension +
+                relicHp +
+                GetEquipmentBonus(EquipmentSlot.Armor) +
+                GetEquipmentBonus(EquipmentSlot.Amulet) +
+                GetRuneBonus(RuneStat.HP);
+
+            float atk =
+                hero.baseAtk * (growth + rank * 0.15f) * ascension +
+                relicAtk +
+                GetEquipmentBonus(EquipmentSlot.Weapon) +
+                GetRuneBonus(RuneStat.ATK);
+
+            float def =
+                hero.baseDef * growth * ascension +
+                GetEquipmentBonus(EquipmentSlot.Helm) +
+                GetEquipmentBonus(EquipmentSlot.Boots) +
+                GetRuneBonus(RuneStat.DEF);
+
+            float critRate =
+                hero.baseCrit +
+                constellation * 2f +
+                (progress.stars - 1) +
+                GetEquipmentBonus(EquipmentSlot.Ring) +
+                GetRuneBonus(RuneStat.CRIT);
+
+            float lifesteal = GetRuneBonus(RuneStat.Lifesteal);
+            float cdr = GetRuneBonus(RuneStat.CDR);
+
+            switch (heroIndex)
+            {
+                case 0:
+                    hp *= 1.12f;
+                    break;
+
+                case 1:
+                    atk *= 1.10f;
+                    break;
+
+                case 2:
+                    critRate += 8f;
+                    break;
+
+                case 5:
+                    hp *= 1.08f;
+                    atk *= 1.08f;
+                    break;
+            }
+
+            return (
+                Mathf.Max(1, Mathf.RoundToInt(hp)),
+                Mathf.Max(1, Mathf.RoundToInt(atk)),
+                Mathf.Max(0, Mathf.RoundToInt(def)),
+                Mathf.Clamp(critRate, 0f, 100f),
+                Mathf.Clamp(lifesteal, 0f, 50f),
+                Mathf.Clamp(cdr, 0f, 60f)
+            );
+        }
+
+        public HeroStats GetHeroStats(int heroIndex)
+        {
+            var combat = GetHeroCombatStats(heroIndex);
+            HeroMeta hero = Heroes[heroIndex];
+            int constellation = Data.constellations[heroIndex];
+
+            var labels = new List<string>(6);
 
             foreach (ShopItemDef item in ShopItems)
             {
-                if (!item.isRelic || !Data.ownedRelics.Contains(item.id)) continue;
-                relicAtk += item.atkBonus;
-                relicHp += item.hpBonus;
-                labels.Add(Data.vietnamese ? item.nameVi : item.nameEn);
+                if (item.isRelic && Data.ownedRelics.Contains(item.id))
+                    labels.Add(Data.vietnamese ? item.nameVi : item.nameEn);
             }
-
-            float hp = hero.baseHp * growth + relicHp;
-            float atk = hero.baseAtk * (growth + rank * 0.15f) + relicAtk;
-            if (heroIndex == 0) hp *= 1.12f;
-            if (heroIndex == 1) atk *= 1.10f;
-            if (heroIndex == 5) { hp *= 1.08f; atk *= 1.08f; }
 
             return new HeroStats
             {
-                hp = Mathf.RoundToInt(hp),
-                atk = Mathf.RoundToInt(atk),
-                def = Mathf.RoundToInt(hero.baseDef * growth),
-                critRate = Mathf.Clamp(Mathf.RoundToInt(hero.baseCrit) + stars * 2
-                    + (heroIndex == 2 ? 8 : 0), 0, 100),
-                critDmg = Mathf.RoundToInt(hero.baseCritDmg) + stars * 5
-                    + (heroIndex == 3 ? 20 : 0),
-                energy = 100 + stars * 5 + (heroIndex == 4 ? 25 : 0),
-                constCount = stars,
-                relicLabel = labels.Count > 0 ? string.Join(", ", labels)
+                hp = combat.hp,
+                atk = combat.atk,
+                def = combat.def,
+                critRate = Mathf.RoundToInt(combat.critRate),
+                critDmg = Mathf.RoundToInt(hero.baseCritDmg) +
+                    constellation * 5 + (heroIndex == 3 ? 20 : 0),
+                energy = 100 + constellation * 5 + (heroIndex == 4 ? 25 : 0),
+                constCount = constellation,
+                lifesteal = combat.lifesteal,
+                cdr = combat.cdr,
+                relicLabel = labels.Count > 0
+                    ? string.Join(", ", labels)
                     : Data.vietnamese ? "Chưa có di vật" : "No relics"
             };
         }
@@ -546,31 +1836,40 @@ namespace CoastalSanctuary.Runtime
         public int GetCommissionProgress(string id)
         {
             CommissionDef quest = Array.Find(Commissions, q => q.id == id);
-            if (quest == null) return 0;
+
+            if (quest == null)
+                return 0;
 
             int progress = id switch
             {
                 "explore3" or "exploreAll" => Data.foundLandmarks.Count,
-                "visitCafe" => Data.foundLandmarks.Contains(CafeLandmarkIndex) ? 1 : 0,
-                "forgeRank" or "masterForge" => Mathf.Max(Data.upgrades[0], Data.upgrades[1]),
+                "visitCafe" => Data.foundLandmarks.Contains(CafeLandmarkIndex)
+                    ? 1 : 0,
+                "forgeRank" or "masterForge" =>
+                    Mathf.Max(Data.upgrades[0], Data.upgrades[1]),
                 "ownRelic" => Data.ownedRelics.Count,
                 "tryWish" or "starCollection" => Data.wishes,
                 "riftClear" => Data.clears,
                 _ => 0
             };
+
             return Mathf.Clamp(progress, 0, quest.goal);
         }
 
-        public bool IsCommissionClaimed(string id) => Data.claimedQuests.Contains(id);
+        public bool IsCommissionClaimed(string id) =>
+            Data.claimedQuests.Contains(id);
 
         public bool ClaimCommission(string id)
         {
             CommissionDef quest = Array.Find(Commissions, q => q.id == id);
+
             if (quest == null || IsCommissionClaimed(id) ||
-                GetCommissionProgress(id) < quest.goal) return false;
+                GetCommissionProgress(id) < quest.goal)
+                return false;
 
             Data.claimedQuests.Add(id);
             Data.completed = Data.claimedQuests.Count;
+
             Grant(quest.coins, quest.shards, quest.xp);
             Commit();
             return true;
@@ -579,43 +1878,69 @@ namespace CoastalSanctuary.Runtime
         public bool BuyItem(string id)
         {
             ShopItemDef item = Array.Find(ShopItems, i => i.id == id);
-            if (item == null || (item.isRelic && Data.ownedRelics.Contains(id)))
-                return false;
-            if (id == "starShard" && Data.shards == int.MaxValue) return false;
-            if (id == "adventureJournal" && GetARLevel() >= MaxARLevel) return false;
-            if (!Spend(item.costCoins, item.costShards)) return false;
 
-            if (item.isRelic) Data.ownedRelics.Add(id);
-            else if (id == "starShard") Grant(0, 1, 0);
-            else Grant(0, 0, 100);
+            if (item == null ||
+                (item.isRelic && Data.ownedRelics.Contains(id)))
+                return false;
+
+            if (id == "starShard" && Data.shards == int.MaxValue)
+                return false;
+
+            if (id == "adventureJournal" && GetARLevel() >= MaxARLevel)
+                return false;
+
+            if (!Spend(item.costCoins, item.costShards))
+                return false;
+
+            if (item.isRelic)
+                Data.ownedRelics.Add(id);
+            else if (id == "starShard")
+                Grant(0, 1, 0);
+            else
+                Grant(0, 0, 100);
+
             Commit();
             return true;
         }
 
         public WishResult[] PerformWish(int count)
         {
-            if (count != 1 && count != 10) return Array.Empty<WishResult>();
+            if (count != 1 && count != 10)
+                return Array.Empty<WishResult>();
+
             int shards = count == 10 ? 8 : Data.shards > 0 ? 1 : 0;
             int coins = count == 1 && shards == 0 ? 60 : 0;
-            if (!Spend(coins, shards)) return Array.Empty<WishResult>();
+
+            if (!Spend(coins, shards))
+                return Array.Empty<WishResult>();
 
             var results = new WishResult[count];
+
             for (int i = 0; i < count; i++)
             {
                 float roll = Random.value;
-                int rarity = Data.pityCount >= 9 || roll < 0.06f ? 5 : roll < 0.30f ? 4 : 3;
+
+                int rarity = Data.pityCount >= 9 || roll < 0.06f
+                    ? 5
+                    : roll < 0.30f ? 4 : 3;
+
                 Data.pityCount = rarity == 5 ? 0 : Data.pityCount + 1;
                 Data.wishes = AddSafe(Data.wishes, 1);
 
                 var result = new WishResult { rarity = rarity };
+
                 if (rarity == 5)
                 {
                     ShopItemDef relic = null;
                     int available = 0;
+
                     foreach (ShopItemDef item in ShopItems)
                     {
-                        if (!item.isRelic || Data.ownedRelics.Contains(item.id)) continue;
-                        if (Random.Range(0, ++available) == 0) relic = item;
+                        if (!item.isRelic || Data.ownedRelics.Contains(item.id))
+                            continue;
+
+                        if (Random.Range(0, ++available) == 0)
+                            relic = item;
                     }
 
                     if (relic != null)
@@ -655,12 +1980,20 @@ namespace CoastalSanctuary.Runtime
             return results;
         }
 
-        public bool GetWeaponUpgradeCost(int slot, out int coins, out int shards)
+        public bool GetWeaponUpgradeCost(
+            int slot, out int coins, out int shards)
         {
-            coins = shards = 0;
-            if ((uint)slot >= 2) return false;
+            coins = 0;
+            shards = 0;
+
+            if ((uint)slot >= 2)
+                return false;
+
             int rank = Data.upgrades[slot];
-            if ((uint)rank >= MaxWeaponRank) return false;
+
+            if ((uint)rank >= MaxWeaponRank)
+                return false;
+
             coins = WeaponCoinCosts[rank];
             shards = WeaponShardCosts[rank];
             return true;
@@ -669,7 +2002,9 @@ namespace CoastalSanctuary.Runtime
         public bool UpgradeWeapon(int slot)
         {
             if (!GetWeaponUpgradeCost(slot, out int coins, out int shards) ||
-                !Spend(coins, shards)) return false;
+                !Spend(coins, shards))
+                return false;
+
             Data.upgrades[slot]++;
             Commit();
             return true;
@@ -677,57 +2012,54 @@ namespace CoastalSanctuary.Runtime
 
         public int GetConstellationCost(int heroIndex)
         {
-            if ((uint)heroIndex >= HeroCount) return 0;
+            if (!ValidHero(heroIndex))
+                return 0;
+
             int rank = Data.constellations[heroIndex];
-            return (uint)rank < MaxConstellation ? ConstellationCosts[rank] : 0;
+
+            return (uint)rank < MaxConstellation
+                ? ConstellationCosts[rank]
+                : 0;
         }
 
         public bool UnlockConstellation(int heroIndex)
         {
             int cost = GetConstellationCost(heroIndex);
-            if (cost == 0 || !Spend(0, cost)) return false;
+
+            if (cost <= 0 || !Spend(0, cost))
+                return false;
+
             Data.constellations[heroIndex]++;
             Commit();
             return true;
         }
 
-        public void BeginCampaignRun()
-        {
-            if (!Data.campaignRewardClaimed) return;
-            Data.campaignRewardClaimed = false;
-            Commit();
-        }
-
-        public void RecordCampaignVictory(int coins = 150, int shards = 4, int xp = 250)
-        {
-            if (Data.campaignRewardClaimed || coins < 0 || shards < 0 || xp < 0) return;
-            Data.campaignRewardClaimed = true;
-            Data.clears = AddSafe(Data.clears, 1);
-            Grant(coins, shards, xp);
-            Commit();
-        }
-
         public void RecordLandmarkVisited(int index)
         {
-            if ((uint)index >= LandmarkCount || Data.foundLandmarks.Contains(index)) return;
+            if ((uint)index >= LandmarkCount ||
+                Data.foundLandmarks.Contains(index))
+                return;
+
             Data.foundLandmarks.Add(index);
+            Data.landmarksVisited = Data.foundLandmarks.Count;
+
             Commit();
         }
-
-        private static int AddSafe(int value, int amount) =>
-            (int)Math.Min(int.MaxValue, (long)value + amount);
 
         private void Grant(int coins, int shards, int xp)
         {
             Data.coins = AddSafe(Data.coins, coins);
             Data.shards = AddSafe(Data.shards, shards);
             Data.xp = AddSafe(Data.xp, xp);
+            Data.accountLevel = CalculateAccountLevel(Data.xp);
         }
 
         private bool Spend(int coins, int shards)
         {
-            if (coins < 0 || shards < 0 || Data.coins < coins || Data.shards < shards)
+            if (coins < 0 || shards < 0 ||
+                Data.coins < coins || Data.shards < shards)
                 return false;
+
             Data.coins -= coins;
             Data.shards -= shards;
             return true;
@@ -735,7 +2067,10 @@ namespace CoastalSanctuary.Runtime
 
         public void NotifyStateChanged()
         {
+            ReconcilePartyFields();
             Normalize(Data);
+            CapturePartyState();
+
             AudioListener.volume = Data.volume;
             Commit();
         }
@@ -749,124 +2084,520 @@ namespace CoastalSanctuary.Runtime
 
         private void Normalize(SaveData state)
         {
+            state.schemaVersion = CurrentSchemaVersion;
+            state.saveVersion = CurrentSchemaVersion;
+
             state.coins = Mathf.Max(0, state.coins);
             state.shards = Mathf.Max(0, state.shards);
             state.xp = Mathf.Max(0, state.xp);
-            state.clears = Mathf.Max(0, state.clears);
+            state.accountLevel = CalculateAccountLevel(state.xp);
+
+            state.clears = Mathf.Max(0, Mathf.Max(state.clears, state.campaignWins));
+            state.campaignWins = state.clears;
+
+            state.bestBossDamage = Mathf.Max(0, state.bestBossDamage);
+            state.bestWorldBossDamage = Mathf.Max(0, state.bestWorldBossDamage);
+
+            state.bestBossDamage = Mathf.Max(
+                state.bestBossDamage, state.bestWorldBossDamage);
+
             state.wishes = Mathf.Max(0, state.wishes);
             state.pityCount = Mathf.Clamp(state.pityCount, 0, 9);
             state.activeSlot = Mathf.Clamp(state.activeSlot, 0, 1);
-            if ((uint)state.selectedMeleeIndex >= 3) state.selectedMeleeIndex = 2;
-            if (state.selectedRangedIndex < 3 || state.selectedRangedIndex >= HeroCount)
+
+            if ((uint)state.selectedMeleeIndex >= 3)
+                state.selectedMeleeIndex = 2;
+
+            if (state.selectedRangedIndex < 3 ||
+                state.selectedRangedIndex >= HeroCount)
                 state.selectedRangedIndex = 3;
+
+            SyncPartyFields(state);
+
             state.qualityPreset = Mathf.Clamp(state.qualityPreset, 0, 3);
-            state.volume = float.IsFinite(state.volume) ? Mathf.Clamp01(state.volume) : 0.8f;
+
+            state.volume = float.IsFinite(state.volume)
+                ? Mathf.Clamp01(state.volume)
+                : 0.8f;
+
+            state.weatherIndex = Mathf.Max(0, state.weatherIndex);
+
+            state.timeOfDay = float.IsFinite(state.timeOfDay)
+                ? Mathf.Clamp(state.timeOfDay, 0f, 24f)
+                : 12f;
+
+            if ((uint)state.selectedMode > (uint)GameModeType.DailyTrial)
+                state.selectedMode = GameModeType.Campaign;
+
+            state.selectedChapter = Mathf.Clamp(
+                state.selectedChapter, 1, ChapterCount);
+
+            state.selectedStage = Mathf.Clamp(
+                state.selectedStage, 1, StagesPerChapter);
+
+            if (!ValidDifficulty(state.selectedDifficulty))
+                state.selectedDifficulty = StageDifficulty.Normal;
+
+            if (!ValidStage(state.campaignRunChapter, state.campaignRunStage) ||
+                !ValidDifficulty(state.campaignRunDifficulty))
+            {
+                state.campaignRunActive = false;
+                state.campaignRunChapter = state.selectedChapter;
+                state.campaignRunStage = state.selectedStage;
+                state.campaignRunDifficulty = state.selectedDifficulty;
+            }
+
+            if (state.campaignRewardClaimed ||
+                state.selectedMode != GameModeType.Campaign)
+                state.campaignRunActive = false;
+
+            Array.Resize(ref state.stageStars, StageRatingCount);
+
+            for (int i = 0; i < StageRatingCount; i++)
+            {
+                state.stageStars[i] = Mathf.Clamp(
+                    state.stageStars[i], 0, MaxStageStars);
+            }
+
+            state.dailyBossAttempts = Mathf.Clamp(
+                state.dailyBossAttempts, 0, MaxDailyBossAttempts);
+
+            state.bossDefeatedCount = Mathf.Max(0, state.bossDefeatedCount);
+            state.worldBossTier = Mathf.Clamp(
+                state.worldBossTier, 1, MaxWorldBossTier);
+
+            if (state.selectedMode != GameModeType.WorldBoss ||
+                state.dailyBossAttempts == 0)
+                state.worldBossRunActive = false;
+
+            state.towerFloor = Mathf.Clamp(state.towerFloor, 1, MaxTowerFloor);
+            state.towerBestFloor = Mathf.Clamp(
+                state.towerBestFloor, 0, MaxTowerFloor);
+
+            if (state.towerCompleted || state.towerBestFloor == MaxTowerFloor)
+            {
+                state.towerFloor = MaxTowerFloor;
+                state.towerBestFloor = MaxTowerFloor;
+                state.towerCompleted = true;
+            }
+            else
+            {
+                state.towerBestFloor = Mathf.Max(
+                    state.towerBestFloor, state.towerFloor - 1);
+
+                state.towerFloor = Mathf.Min(
+                    MaxTowerFloor, state.towerBestFloor + 1);
+            }
+
+            state.arenaRating = Mathf.Max(0, state.arenaRating);
+            state.arenaWins = Mathf.Max(0, state.arenaWins);
+            state.arenaLosses = Mathf.Max(0, state.arenaLosses);
+
+            state.arenaTier =
+                ArenaTierNamesVi[CalculateArenaTierIndex(state.arenaRating)];
+
+            state.runeDust = Mathf.Max(0, state.runeDust);
+            state.soulStones = Mathf.Max(0, state.soulStones);
+
+            state.dailyTrialClears = Mathf.Clamp(
+                state.dailyTrialClears, 0, MaxDailyTrialClears);
+
+            if (!IsValidUtcDay(state.lastDailyResetUtc))
+                state.lastDailyResetUtc = 0;
 
             Array.Resize(ref state.upgrades, 2);
             Array.Resize(ref state.constellations, HeroCount);
+
             for (int i = 0; i < state.upgrades.Length; i++)
                 state.upgrades[i] = Mathf.Clamp(state.upgrades[i], 0, MaxWeaponRank);
-            for (int i = 0; i < HeroCount; i++)
-                state.constellations[i] = Mathf.Clamp(state.constellations[i], 0, MaxConstellation);
 
+            for (int i = 0; i < HeroCount; i++)
+            {
+                state.constellations[i] = Mathf.Clamp(
+                    state.constellations[i], 0, MaxConstellation);
+            }
+
+            NormalizeEquipment(state);
+            NormalizeRunes(state);
+            NormalizeHeroes(state);
+            NormalizeCollections(state);
+        }
+
+        private static bool IsValidUtcDay(int value)
+        {
+            int year = value / 10000;
+            int month = value / 100 % 100;
+            int day = value % 100;
+
+            return year >= 1 && year <= 9999 &&
+                month >= 1 && month <= 12 &&
+                day >= 1 && day <= DateTime.DaysInMonth(year, month);
+        }
+
+        private static void NormalizeEquipment(SaveData state)
+        {
+            Array.Resize(ref state.equipment, EquipmentSlotCount);
+
+            for (int i = 0; i < EquipmentSlotCount; i++)
+            {
+                EquipmentData item = state.equipment[i] ??=
+                    new EquipmentData((EquipmentSlot)i);
+
+                item.slot = (EquipmentSlot)i;
+
+                item.rarity = (ItemRarity)Mathf.Clamp(
+                    (int)item.rarity, 0, (int)ItemRarity.Legendary);
+
+                item.enhanceLevel = Mathf.Clamp(
+                    item.enhanceLevel, 0, MaxEquipmentLevel);
+            }
+        }
+
+        private static void NormalizeRunes(SaveData state)
+        {
+            Array.Resize(ref state.runes, RuneSocketCount);
+
+            for (int i = 0; i < RuneSocketCount; i++)
+            {
+                RuneData rune = state.runes[i] ??=
+                    new RuneData((RuneStat)i);
+
+                rune.stat = (RuneStat)i;
+                rune.level = Mathf.Clamp(rune.level, 1, MaxRuneLevel);
+            }
+        }
+
+        private static void NormalizeHeroes(SaveData state)
+        {
+            Array.Resize(ref state.heroes, HeroCount);
+
+            for (int i = 0; i < HeroCount; i++)
+            {
+                HeroProgressData hero = state.heroes[i] ??=
+                    new HeroProgressData();
+
+                hero.level = Mathf.Clamp(hero.level, 1, MaxHeroLevel);
+                hero.stars = Mathf.Clamp(hero.stars, 1, MaxHeroStars);
+
+                Array.Resize(ref hero.skillLevels, HeroSkillCount);
+
+                for (int j = 0; j < HeroSkillCount; j++)
+                {
+                    hero.skillLevels[j] = Mathf.Clamp(
+                        hero.skillLevels[j], 1, MaxSkillLevel);
+                }
+            }
+        }
+
+        private void NormalizeCollections(SaveData state)
+        {
             state.ownedRelics ??= new List<string>();
             state.claimedQuests ??= new List<string>();
             state.foundLandmarks ??= new List<int>();
-            var relics = new HashSet<string>();
-            var quests = new HashSet<string>();
+
+            var relics = new HashSet<string>(StringComparer.Ordinal);
+            var quests = new HashSet<string>(StringComparer.Ordinal);
             var landmarks = new HashSet<int>();
-            state.ownedRelics.RemoveAll(id => !relics.Add(id) ||
+
+            state.ownedRelics.RemoveAll(id =>
+                string.IsNullOrEmpty(id) ||
+                !relics.Add(id) ||
                 !Array.Exists(ShopItems, i => i.isRelic && i.id == id));
-            state.claimedQuests.RemoveAll(id => !quests.Add(id) ||
+
+            state.claimedQuests.RemoveAll(id =>
+                string.IsNullOrEmpty(id) ||
+                !quests.Add(id) ||
                 !Array.Exists(Commissions, q => q.id == id));
-            state.foundLandmarks.RemoveAll(i => (uint)i >= LandmarkCount || !landmarks.Add(i));
+
+            state.foundLandmarks.RemoveAll(index =>
+                (uint)index >= LandmarkCount || !landmarks.Add(index));
+
             state.completed = state.claimedQuests.Count;
-            state.saveVersion = 1;
+            state.landmarksVisited = state.foundLandmarks.Count;
         }
 
-        private bool TryRead(string path, out SaveData state)
+        [Serializable]
+        private sealed class SaveHeader
+        {
+            public int schemaVersion;
+            public int saveVersion;
+            public int coins = int.MinValue;
+            public int shards = int.MinValue;
+        }
+
+        private enum ReadStatus
+        {
+            Missing,
+            Valid,
+            Invalid,
+            UnsupportedVersion,
+            Unavailable
+        }
+
+        private static void MigrateLegacy(SaveData state, string json)
+        {
+            if (!json.Contains("\"selectedMeleeIndex\"") &&
+                (uint)state.partySlot0 < 3)
+                state.selectedMeleeIndex = state.partySlot0;
+
+            if (!json.Contains("\"selectedRangedIndex\"") &&
+                state.partySlot1 >= 3 && state.partySlot1 < HeroCount)
+                state.selectedRangedIndex = state.partySlot1;
+
+            if (!json.Contains("\"activeSlot\"") &&
+                json.Contains("\"selectedHeroIndex\"") &&
+                ValidHero(state.selectedHeroIndex))
+            {
+                state.activeSlot = state.selectedHeroIndex < 3 ? 0 : 1;
+
+                if (state.activeSlot == 0)
+                    state.selectedMeleeIndex = state.selectedHeroIndex;
+                else
+                    state.selectedRangedIndex = state.selectedHeroIndex;
+            }
+
+            state.campaignWins = Mathf.Max(state.campaignWins, state.clears);
+            state.clears = state.campaignWins;
+
+            if (state.campaignWins > 0 &&
+                !json.Contains("\"stageStars\""))
+            {
+                state.stageStars = new int[StageRatingCount];
+                state.stageStars[0] = 1;
+            }
+
+            if (!json.Contains("\"bestWorldBossDamage\""))
+                state.bestWorldBossDamage = Mathf.Max(0, state.bestBossDamage);
+
+            state.schemaVersion = CurrentSchemaVersion;
+            state.saveVersion = CurrentSchemaVersion;
+        }
+
+        private ReadStatus TryRead(
+            string path, out SaveData state, out bool migrated)
         {
             state = null;
-            if (!File.Exists(path)) return false;
+            migrated = false;
 
             try
             {
-                string json = File.ReadAllText(path, Encoding.UTF8).Trim();
-                if (json.Length < 2 || json[0] != '{' || json[^1] != '}' ||
-                    !json.Contains("\"coins\"") || !json.Contains("\"shards\""))
-                    return false;
+                var info = new FileInfo(path);
+
+                if (!info.Exists)
+                    return ReadStatus.Missing;
+
+                if (info.Length < 2 || info.Length > MaxSaveBytes)
+                    return ReadStatus.Invalid;
+
+                string json = File.ReadAllText(path, SaveEncoding).Trim();
+
+                if (json.Length < 2 || json[0] != '{' || json[^1] != '}')
+                    return ReadStatus.Invalid;
+
+                var header = new SaveHeader();
+                JsonUtility.FromJsonOverwrite(json, header);
+
+                if (header.schemaVersion > CurrentSchemaVersion ||
+                    header.saveVersion > CurrentSchemaVersion)
+                    return ReadStatus.UnsupportedVersion;
+
+                if (header.schemaVersion < 0 || header.saveVersion < 0 ||
+                    header.coins == int.MinValue || header.shards == int.MinValue)
+                    return ReadStatus.Invalid;
 
                 var loaded = new SaveData();
                 JsonUtility.FromJsonOverwrite(json, loaded);
+
+                migrated = header.schemaVersion < CurrentSchemaVersion;
+
+                if (migrated)
+                    MigrateLegacy(loaded, json);
+
                 Normalize(loaded);
                 state = loaded;
-                return true;
+
+                return ReadStatus.Valid;
             }
-            catch (Exception ex) when (ex is IOException ||
-                ex is UnauthorizedAccessException || ex is ArgumentException)
+            catch (Exception ex) when (
+                ex is FileNotFoundException ||
+                ex is DirectoryNotFoundException)
             {
-                Debug.LogWarning($"Could not read sanctuary save: {ex.Message}");
-                return false;
+                return ReadStatus.Missing;
+            }
+            catch (Exception ex) when (
+                ex is IOException ||
+                ex is UnauthorizedAccessException ||
+                ex is NotSupportedException)
+            {
+                Debug.LogWarning($"Could not access sanctuary save: {ex.Message}");
+                return ReadStatus.Unavailable;
+            }
+            catch (Exception ex) when (
+                ex is ArgumentException ||
+                ex is FormatException ||
+                ex is OverflowException)
+            {
+                Debug.LogWarning($"Invalid sanctuary save: {ex.Message}");
+                return ReadStatus.Invalid;
             }
         }
 
         public void Load()
         {
             string path = SavePath;
-            preserveBackup = false;
+            string legacy = LegacySavePath;
 
-            if (TryRead(path, out SaveData loaded))
+            string[] candidates =
             {
-                Data = loaded;
+                path,
+                path + ".tmp",
+                path + ".bak",
+                legacy,
+                legacy + ".tmp",
+                legacy + ".bak"
+            };
+
+            SaveData loaded = null;
+            bool requiresSave = false;
+            bool foundInvalid = false;
+            bool unavailable = false;
+            bool unsupported = false;
+
+            preserveBackup = false;
+            saveReadOnly = false;
+
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                ReadStatus status = TryRead(
+                    candidates[i], out SaveData candidate, out bool migrated);
+
+                if (status == ReadStatus.Valid)
+                {
+                    loaded = candidate;
+                    requiresSave = i != 0 || migrated;
+                    preserveBackup = i != 0;
+                    break;
+                }
+
+                if (status == ReadStatus.UnsupportedVersion)
+                {
+                    unsupported = true;
+                    break;
+                }
+
+                if (status == ReadStatus.Unavailable)
+                {
+                    unavailable = true;
+
+                    if (i == 0)
+                        break;
+                }
+
+                if (status == ReadStatus.Invalid)
+                    foundInvalid = true;
+            }
+
+            if (unsupported || (loaded == null && (unavailable || foundInvalid)))
+            {
+                saveReadOnly = true;
                 dirty = false;
+
+                if (!initialized)
+                {
+                    Data = new SaveData();
+                    Normalize(Data);
+                    ApplyDailyReset(Data);
+                }
+
+                Debug.LogError(unsupported
+                    ? "A newer sanctuary save was detected. Saving is disabled."
+                    : "Sanctuary progress could not be recovered. Existing files were preserved.");
             }
             else
             {
-                preserveBackup = true;
-                if (TryRead(path + ".tmp", out loaded) || TryRead(path + ".bak", out loaded))
-                    Data = loaded;
-                else
-                    Data = new SaveData();
+                Data = loaded ?? new SaveData();
 
                 Normalize(Data);
-                dirty = true;
-                Save();
+
+                bool reset = ApplyDailyReset(Data);
+                dirty = requiresSave || loaded == null || reset;
+
+                CapturePartyState();
+
+                if (dirty)
+                    Save();
             }
 
+            CapturePartyState();
             AudioListener.volume = Data.volume;
-            if (initialized) OnStateChanged?.Invoke();
+
+            if (initialized)
+                OnStateChanged?.Invoke();
         }
 
         public bool Save()
         {
-            string path = SavePath;
-            string temp = path + ".tmp";
-            string backup = path + ".bak";
+            if (saveReadOnly || saving)
+                return false;
+
+            saving = true;
+            dirty = true;
 
             try
             {
-                Directory.CreateDirectory(Application.persistentDataPath);
+                ReconcilePartyFields();
+                Normalize(Data);
+                ApplyDailyReset(Data);
+                CapturePartyState();
+
+                string directory = Application.persistentDataPath;
+
+                if (string.IsNullOrWhiteSpace(directory))
+                {
+                    Debug.LogError("Persistent storage is unavailable.");
+                    return false;
+                }
+
+                Directory.CreateDirectory(directory);
+
+                string path = SavePath;
+                string temp = path + ".tmp";
+                string backup = path + ".bak";
+                string staging = path + ".writing";
+
                 string json = JsonUtility.ToJson(Data, true);
-                byte[] bytes = Encoding.UTF8.GetBytes(json);
-                using (var stream = new FileStream(temp, FileMode.Create,
-                    FileAccess.Write, FileShare.None))
+                byte[] bytes = SaveEncoding.GetBytes(json);
+
+                if (bytes.LongLength > MaxSaveBytes)
+                {
+                    Debug.LogError("Sanctuary save exceeds the allowed size.");
+                    return false;
+                }
+
+                using (var stream = new FileStream(
+                    staging,
+                    FileMode.Create,
+                    FileAccess.Write,
+                    FileShare.None,
+                    4096,
+                    FileOptions.None))
                 {
                     stream.Write(bytes, 0, bytes.Length);
                     stream.Flush(true);
                 }
 
+                if (File.Exists(temp))
+                {
+                    File.Replace(staging, temp, null);
+                }
+                else
+                {
+                    File.Move(staging, temp);
+                }
+
                 if (File.Exists(path))
                 {
-                    try
-                    {
-                        File.Replace(temp, path, preserveBackup ? null : backup);
-                    }
-                    catch (PlatformNotSupportedException)
-                    {
-                        if (!preserveBackup) File.Copy(path, backup, true);
-                        File.Copy(temp, path, true);
-                        File.Delete(temp);
-                    }
+                    File.Replace(temp, path, preserveBackup ? null : backup);
                 }
                 else
                 {
@@ -877,12 +2608,19 @@ namespace CoastalSanctuary.Runtime
                 dirty = false;
                 return true;
             }
-            catch (Exception ex) when (ex is IOException ||
-                ex is UnauthorizedAccessException || ex is NotSupportedException)
+            catch (Exception ex) when (
+                ex is IOException ||
+                ex is UnauthorizedAccessException ||
+                ex is NotSupportedException ||
+                ex is ArgumentException ||
+                ex is System.Security.SecurityException)
             {
-                dirty = true;
                 Debug.LogError($"Could not save sanctuary progress: {ex.Message}");
                 return false;
+            }
+            finally
+            {
+                saving = false;
             }
         }
     }
