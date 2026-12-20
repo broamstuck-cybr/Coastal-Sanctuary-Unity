@@ -473,48 +473,53 @@ namespace CoastalSanctuary.Runtime
         void Hud()
         {
             float mid = width/2;
-            Art(page,disc,Ink,29,25,166,166);
-            Art(page,ring,Gold,26,22,172,172);
-            Art(page,ring,new Color(.45f,.78f,1,.32f),56,52,112,112);
-            for (int i=0;i<8;i++) dots[i] = Art(page,jewel,Ice,0,0,9,11).rectTransform;
-            needle = Art(page,jewel,Gold,107,72,10,43).rectTransform;
-            needle.pivot = new Vector2(.5f,.16f); needle.anchoredPosition = new Vector2(112,-108);
-            Label(page,"N",96,30,32,26,18,White);
-            Art(page,glass,Color.white,207,30,242,54);
-            clock = Label(page,TimeLabel(),215,31,226,52,20,White);
-            string[] wallet = { D.coins.ToString(),D.shards.ToString(),D.runeDust.ToString() };
-            for (int i=0;i<3;i++)
-            {
-                float x = 207+99*i;
-                Art(page,glass,Color.white,x,94,96,43);
-                Art(page,i==0?disc:i==1?jewel:star,i==0?Gold:Ice,x+11,106,18,19);
-                Label(page,wallet[i],x+31,95,56,40,17,White);
-            }
-            // Compact live Quest Tracker pill
+            // Airy borderless Web-style HUD matching final_hub.png (ZERO heavy gold-bordered boxes!)
+            Art(page,disc,new Color(0.04f,0.09f,0.12f,0.68f),26,22,102,102);
+            Art(page,ring,new Color(0.87f,0.75f,0.52f,0.72f),26,22,102,102);
+            Art(page,ring,new Color(0.45f,0.78f,1f,0.28f),40,36,74,74);
+            for (int i=0;i<8;i++) dots[i] = Art(page,jewel,Ice,0,0,7,9).rectTransform;
+            needle = Art(page,jewel,Gold,73,54,8,34).rectTransform;
+            needle.pivot = new Vector2(.5f,.16f); needle.anchoredPosition = new Vector2(77,-76);
+            Label(page,"N",62,10,30,22,13,White);
+
+            clock = Label(page,TimeLabel(),146,24,260,36,18,White,true);
+            clock.gameObject.AddComponent<Shadow>().effectColor = new Color(0,0,0,0.72f);
+
+            string walletLine = $"{D.coins}  ·  {D.shards}  ·  {D.runeDust}";
+            var wt = Label(page,walletLine,146,58,240,28,14,Gold,true);
+            wt.gameObject.AddComponent<Shadow>().effectColor = new Color(0,0,0,0.72f);
+
+            // Subtle floating 1-line quest tracker (no heavy box!)
             int chestsOpened = (D.ownedRelics.Contains("chest_0")?1:0) + (D.ownedRelics.Contains("chest_1")?1:0) + (D.ownedRelics.Contains("chest_2")?1:0);
             string questLine = chestsOpened < 3
-                ? L($"Mở Rương Thánh Địa  {chestsOpened}/3", $"Open Sanctuary Chests  {chestsOpened}/3")
+                ? L($"Mở Rương Thánh Địa  {chestsOpened}/3", $"Open Chests  {chestsOpened}/3")
                 : D.bestBossDamage <= 0
                     ? L("Khiêu chiến Boss 2204", "Challenge Boss 2204")
-                    : L("Rèn Kiếm Tinh Tú · Lò Rèn", "Forge Starblade · Forge");
-            var questBtn = ButtonAt(page,"",30,186,294,54,()=>Go(chestsOpened<3?M.Map:M.Shop));
-            Art(questBtn.transform,null,Gold,0,8,4,38);
-            Label(questBtn.transform,L("NHIỆM VỤ","QUEST"),16,4,260,18,11,Gold,true);
-            Label(questBtn.transform,questLine,16,22,268,26,15,White,true);
+                    : L("Rèn Kiếm Tinh Tú", "Forge Starblade");
+            var questBtn = ButtonAt(page,"",146,90,260,30,()=>Go(chestsOpened<3?M.Map:M.Shop));
+            questBtn.color = Color.clear;
+            foreach (Transform ch in questBtn.transform) if (ch.TryGetComponent<Image>(out var im)) im.color = Color.clear;
+            Art(questBtn.transform,jewel,Gold,0,9,10,12);
+            var qt = Label(questBtn.transform,questLine,18,0,242,30,14,White,true);
+            qt.gameObject.AddComponent<Shadow>().effectColor = new Color(0,0,0,0.75f);
 
+            // Top-right: 7 NAKED CLEAN WHITE MINIMALIST ICONS floating directly over the sky!
             string[] names = { L("Chế Độ LoS1","LoS1 Modes"),L("Nhân Vật & Trang Bị","Heroes & Gear"),
                 L("Ngọc Rune","Runes"),L("Cửa Hàng & Lò Rèn","Shop & Forge"),
                 L("Thời Tiết","Weather"),L("Bản Đồ","Map"),L("Cài Đặt","Settings") };
             M[] pages = { M.Campaign,M.Heroes,M.Heroes,M.Shop,M.TimeWeather,M.Map,M.Settings };
-            var tooltip = Art(page,glass,Color.white,width-490,100,460,46);
-            var tip = Label(tooltip.transform,"",8,0,444,46,20,White);
+            var tooltip = Art(page,null,new Color(0.03f,0.06f,0.11f,0.68f),width-340,74,310,34);
+            var tip = Label(tooltip.transform,"",8,0,294,34,15,White);
             tooltip.gameObject.SetActive(false);
             for (int i=0;i<7;i++)
             {
                 int id=i;
-                var btn = ButtonAt(page,"",width-524+i*72,28,62,62,()=>{tab=id==2?2:0;Go(pages[id]);});
+                var btn = ButtonAt(page,"",width-368+i*50,24,42,42,()=>{tab=id==2?2:0;Go(pages[id]);});
                 btn.name=names[i];
-                Glyph(btn.transform,id==3?5:id>3?id-1:id,31f,31f,0.95f);
+                btn.color = Color.clear;
+                foreach (Transform child in btn.transform)
+                    if (child.TryGetComponent<Image>(out var img)) img.color = Color.clear;
+                Glyph(btn.transform,id==3?5:id>3?id-1:id,21f,21f,0.62f,true);
                 var trigger=btn.gameObject.AddComponent<EventTrigger>();
                 void Tip(EventTriggerType type,string text)
                 {
@@ -524,62 +529,82 @@ namespace CoastalSanctuary.Runtime
                 }
                 Tip(EventTriggerType.PointerEnter,names[i]); Tip(EventTriggerType.PointerExit,"");
             }
+
+            // Right-side borderless party roster (matches final_hub.png: name + thin HP bar + round portrait + key!)
             for (int i=0;i<2;i++)
             {
                 int slot=i, h=i==0?D.selectedMeleeIndex:D.selectedRangedIndex;
-                var btn=ButtonAt(page,"",width-248,154+i*102,220,88,()=>Swap(slot));
-                rims[i]=Portrait(btn.transform,h,135,5,78);
-                Label(btn.transform,State.Heroes[h].name+"   "+(i+1),14,13,117,38,21,White);
-                bars[i]=Bar(btn.transform,17,57,108,7,Jade);
+                var btn=ButtonAt(page,"",width-244,height*0.44f+i*76,220,62,()=>Swap(slot));
+                btn.color = new Color(0.02f,0.05f,0.10f,0.22f);
+                foreach (Transform child in btn.transform)
+                    if (child.TryGetComponent<Image>(out var img) && img != btn) img.color = Color.clear;
+                rims[i]=Portrait(btn.transform,h,128,4,52);
+                var nm = Label(btn.transform,State.Heroes[h].name,10,8,112,26,18,White);
+                nm.alignment = TextAnchor.MiddleRight;
+                nm.gameObject.AddComponent<Shadow>().effectColor = new Color(0,0,0,0.75f);
+                bars[i]=Bar(btn.transform,30,40,90,4,Jade);
+                var keyBg = Art(btn.transform,disc,new Color(0.04f,0.07f,0.12f,0.78f),188,18,24,24);
+                Label(keyBg.transform,(i+1).ToString(),0,0,24,24,13,White);
             }
-            bossBackdrop=Art(page,glass,new Color(1f,1f,1f,.86f),mid-292,8,584,128).gameObject;
-            wave=Label(bossBackdrop.transform,"",57,6,470,40,21,White);
-            enemy=Label(bossBackdrop.transform,"",23,44,538,40,21,Gold);
-            var gauge=Box(bossBackdrop.transform,50,90,484,28);
-            bossHp=Bar(gauge,0,0,484,14,Red);
-            balance=Bar(gauge,0,21,484,5,Gold);
-            for(int i=1;i<10;i++) Art(gauge,null,Ink,i*48.4f,-1,3,16);
+
+            bossBackdrop=Art(page,glass,new Color(0.04f,0.07f,0.12f,0.74f),mid-272,14,544,104).gameObject;
+            wave=Label(bossBackdrop.transform,"",37,6,470,30,17,White);
+            enemy=Label(bossBackdrop.transform,"",23,34,500,32,18,Gold);
+            var gauge=Box(bossBackdrop.transform,32,72,480,22);
+            bossHp=Bar(gauge,0,0,480,10,Red);
+            balance=Bar(gauge,0,15,480,4,Gold);
+            for(int i=1;i<10;i++) Art(gauge,null,Ink,i*48f,-1,2,12);
             bossBackdrop.SetActive(false);
-            streak=Label(page,"",width-331,375,294,80,49,Gold);
-            Art(page,halo,Ink,mid-427,height-142,854,225);
-            life=Label(page,"",mid-240,height-106,480,40,21,White);
-            hp=Bar(page,mid-224,height-60,448,11,Jade);
-            energy=Bar(page,mid-171,height-39,342,5,Gold);
-            float[] xs={107,430,336,240,135,67}, ys={100,82,135,195,259,409};
-            for(int i=0;i<6;i++)
+
+            streak=Label(page,"",width-320,height*0.30f,280,68,42,Gold);
+            streak.gameObject.AddComponent<Shadow>().effectColor = new Color(0,0,0,0.7f);
+
+            // Bottom-center ultra-clean thin HP & stamina bars (no bloated container!)
+            life=Label(page,"",mid-220,height-64,440,26,14,White);
+            life.gameObject.AddComponent<Shadow>().effectColor = new Color(0,0,0,0.8f);
+            hp=Bar(page,mid-190,height-36,380,6,Jade);
+            energy=Bar(page,mid-150,height-24,300,3,Gold);
+
+            // Bottom-right sleek horizontal skill bar (matches final_hub.png!)
+            float[] offsetsX = { 392, 326, 260, 194, 128, 54 };
+            float[] sizes = { 52, 54, 54, 54, 54, 68 };
+            int[] iconMap = { 5, 0, 1, 2, 3, 4 };
+            int[] skillSlot = { 5, 0, 1, 2, 3, 4 };
+            for (int idx = 0; idx < 6; idx++)
             {
-                int id=i;
-                float size=i==4?120:i==0?108:80, r=size/2;
-                float x=width-xs[i]-r,y=height-ys[i]-r;
-                Art(page,halo,i==4?Gold:Ink,x-r/2,y-r/2,size*1.5f,size*1.5f);
-                var b=ButtonAt(page,"",x,y,size,size,()=>{if(id==5){Combat.TriggerDash();dashUntil=Time.time+.55f;}else Combat.TriggerSkill(id);});
-                b.sprite=disc;b.type=Image.Type.Simple;b.color=i==4?new Color(.06f,.29f,.53f):Ink;
-                Sprite sIcon = SkillIcons != null && i < SkillIcons.Length ? SkillIcons[i] : null;
+                int slotIdx = skillSlot[idx];
+                float size = sizes[idx], r = size / 2;
+                float x = width - offsetsX[idx] - r;
+                float y = height - 48 - r;
+                var b = ButtonAt(page,"",x,y,size,size,()=>{if(slotIdx==5){Combat.TriggerDash();dashUntil=Time.time+.55f;}else Combat.TriggerSkill(slotIdx);});
+                b.sprite = disc; b.type = Image.Type.Simple;
+                b.color = slotIdx==4 ? new Color(0.11f,0.34f,0.56f,0.88f) : new Color(0.05f,0.08f,0.13f,0.78f);
+                Sprite sIcon = SkillIcons != null && iconMap[idx] < SkillIcons.Length ? SkillIcons[iconMap[idx]] : null;
                 if (sIcon != null)
                 {
-                    Art(b.transform,sIcon,Color.white,2,2,size-4,size-4);
+                    var ic = Art(b.transform,sIcon,Color.white,2,2,size-4,size-4);
+                    ic.color = new Color(1f,1f,1f,0.96f);
                 }
-                else
-                {
-                    Art(b.transform,ring,i==4?Gold:Ice,0,0,size,size);
-                    Glyph(b.transform,new[]{0,3,1,2,4,6}[i],r,r-3,size/73);
-                }
-                var cover=sweep[i]=Art(b.transform,disc,new Color(0,0,0,.79f),2,2,size-4,size-4);
+                Art(b.transform,ring,slotIdx==4?Gold:new Color(0.88f,0.93f,1f,0.68f),0,0,size,size);
+                var cover=sweep[slotIdx]=Art(b.transform,disc,new Color(0,0,0,.74f),2,2,size-4,size-4);
                 cover.type=Image.Type.Filled;cover.fillMethod=Image.FillMethod.Radial360;cover.fillOrigin=2;
-                timers[i]=Label(b.transform,"",0,0,size,size,23,White);
-                Art(b.transform,glass,Color.white,r-29,size-20,58,34);
-                Label(b.transform,Keys[i],r-28,size-19,56,32,16,Gold);
+                timers[slotIdx]=Label(b.transform,"",0,0,size,size,19,White);
+                var kl = Label(page,Keys[slotIdx],x,y+size+1,size,18,11,new Color(0.96f,0.94f,0.88f,0.9f));
+                kl.gameObject.AddComponent<Shadow>().effectColor = new Color(0,0,0,0.8f);
             }
             for(int i=0;i<numbers.Length;i++) numbers[i]=Label(page,"",0,0,140,48,25,White);
             nextTick=0;
             Tick();
         }
 
-        void Glyph(Transform p,int id,float x,float y,float scale)
+        void Glyph(Transform p,int id,float x,float y,float scale,bool white=false)
         {
+            Color tint = white ? new Color(0.97f,0.96f,0.92f,0.95f) : Gold;
             void Part(Sprite s,float dx,float dy,float w,float h,float angle=0)
             {
-                var t=Art(p,s,Gold,0,0,w*scale,h*scale).rectTransform;
+                var im = Art(p,s,tint,0,0,w*scale,h*scale);
+                if (white) im.gameObject.AddComponent<Shadow>().effectColor = new Color(0,0,0,0.65f);
+                var t = im.rectTransform;
                 t.pivot=Vector2.one*.5f;
                 t.anchoredPosition=new Vector2(x+dx*scale,-y-dy*scale);
                 t.localRotation=Quaternion.Euler(0,0,angle);
@@ -614,7 +639,7 @@ namespace CoastalSanctuary.Runtime
                 dots[i].gameObject.SetActive(show);
                 if (!show) continue;
                 var delta=Weather.Landmarks[i].position-Combat.transform.position;
-                dots[i].anchoredPosition=new Vector2(108,-103)+Vector2.ClampMagnitude(new Vector2(delta.x,delta.z)*.7f,62);
+                dots[i].anchoredPosition=new Vector2(77,-73)+Vector2.ClampMagnitude(new Vector2(delta.x,delta.z)*.45f,40);
             }
             for(int i=0;i<numbers.Length;i++)
             {

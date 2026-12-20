@@ -3253,7 +3253,7 @@ namespace CoastalSanctuary.Runtime
             beamRoot.transform.SetParent(encounterRoot, true);
             beamRoot.transform.position = new Vector3(position.x, position.y + 0.05f, position.z);
 
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit");
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default");
             if (!unlit) return;
             var mat = new Material(unlit);
             Color col = legendary ? new Color(1f, 0.80f, 0.28f, 0.42f) : new Color(0.28f, 0.78f, 1f, 0.36f);

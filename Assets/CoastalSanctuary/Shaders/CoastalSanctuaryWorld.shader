@@ -12,6 +12,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
         _DetailWood ("Wood Detail Map", 2D) = "gray" {}
         _DetailAlloy ("Alloy Detail Map", 2D) = "gray" {}
         _DetailSalt ("Salt Crust Map", 2D) = "gray" {}
+        _LeafAtlas ("Leaf Spray Atlas", 2D) = "white" {}
         _HasGI ("Has Baked GI Atlas", Float) = 1
         _HasPBR ("Has Real PBR Maps", Float) = 1
         _ZFlip ("GLB Z Flip Sign", Float) = -1
@@ -75,6 +76,9 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
         TEXTURE2D(_DetailSalt);
         SAMPLER(sampler_DetailSalt);
+
+        TEXTURE2D(_LeafAtlas);
+        SAMPLER(sampler_LeafAtlas);
 
         static const float3 CS_INDIGO = float3(0.01096, 0.02217, 0.05951);
         static const float3 CS_AMBER = float3(1.00000, 0.29614, 0.04519);
@@ -665,15 +669,27 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float warm = saturate(macro * 0.76 + detail.variation * 0.24);
 
             float3 limestone = lerp(
-                float3(0.785, 0.754, 0.698),
-                float3(1.145, 1.074, 0.933),
+                float3(0.64, 0.66, 0.69),
+                float3(0.95, 0.91, 0.85),
                 warm
             );
+
+            // Ashlar carved stone block courses on vertical faces (ported from tidelights finishes.ts)
+            float2 wallUV = float2(projection.uv.x, wp.y);
+            float2 ashlarCell = wallUV / float2(1.18, 0.42);
+            ashlarCell.x += 0.5 * frac(floor(ashlarCell.y) * 0.5);
+            float2 ashlarOff = frac(ashlarCell) - 0.5;
+            float2 ashlarEdge = (0.5 - abs(ashlarOff)) * float2(1.18, 0.42);
+            float verticalFace = (1.0 - smoothstep(0.15, 0.45, abs(surface.normalWS.y))) * smoothstep(0.45, 1.15, wp.y);
+            float blockMortar = 1.0 - smoothstep(0.004, 0.022, min(ashlarEdge.x, ashlarEdge.y));
+            float blockSeed = CS_Hash21(floor(ashlarCell)) - 0.5;
+            float weatherStreak = CS_Noise(float2(wallUV.x * 3.2, wp.y * 0.28));
 
             float damp = (1.0 - smoothstep(0.0, 1.48, abs(wp.y)))
                 * _Wetness;
 
             surface.albedo *= limestone;
+            surface.albedo *= 1.0 + verticalFace * (0.24 * blockSeed - 0.44 * blockMortar - 0.18 * smoothstep(0.50, 0.92, weatherStreak));
             surface.albedo *= lerp(0.87, 1.13, detail.variation);
             surface.albedo *= 1.0 - detail.cavity * 0.29 - pitting * 0.13;
             surface.albedo *= 1.0 - damp * 0.21 - detail.runoff * 0.095;
@@ -938,8 +954,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float stoneNoise = CS_FBM(projection.uv * 0.73);
 
             float3 slabTint = lerp(
-                float3(0.78, 0.801, 0.824),
-                float3(1.127, 1.046, 0.916),
+                float3(0.54, 0.60, 0.68),
+                float3(0.82, 0.84, 0.86),
                 slabTone
             );
 
@@ -1018,8 +1034,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             );
 
             float dryRoughness = 0.66 + (0.5 - detail.variation) * 0.17;
-            float wetRoughness = lerp(dryRoughness, 0.295, damp);
-            wetRoughness = lerp(wetRoughness, 0.08, pool);
+            float wetRoughness = lerp(dryRoughness, 0.25, damp);
+            wetRoughness = lerp(wetRoughness, 0.038, pool);
 
             surface.roughness = lerp(0.925, wetRoughness, slab);
             surface.f0 = lerp(
@@ -1076,8 +1092,10 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             );
 
             float crystalTexture = 0.68 + crystalNoise * 0.54;
-            float3 lantern = float3(1.0, 0.379, 0.081);
-            float3 crystal = float3(0.048, 0.674, 0.965);
+            // Warm honey-amber silk lanterns vs deep burnt copper-amber spire/cafe windows (matches s1_02 & final_hub)
+            float isHighWindow = smoothstep(3.6, 5.2, wp.y);
+            float3 lantern = lerp(float3(0.96, 0.44, 0.10), float3(0.78, 0.24, 0.045), isHighWindow * 0.78);
+            float3 crystal = float3(0.06, 0.66, 0.98);
 
             float3 tint = albedo / max(
                 max(albedo.r, max(albedo.g, albedo.b)),
@@ -1093,7 +1111,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 warm
             );
 
-            float power = _LampPower * lerp(1.37, 1.61, warm);
+            float power = _LampPower * lerp(1.25, lerp(1.12, 0.72, isHighWindow), warm);
 
             surface.emission = glowColor * power * textureValue;
             surface.albedo = lerp(
@@ -1498,8 +1516,10 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             float sunset = pow(sunAlignment, sunExponent);
 
-            environment += CS_SUN * sunset
-                * (0.14 + 0.31 * surface.puddle);
+            // Mirror-sharp golden-white sun path across wet puddles (matches final_hub.png / s1_03)
+            float puddleGlint = pow(sunAlignment, 72.0) * 3.4 * surface.puddle * (1.0 - surface.mortar);
+
+            environment += CS_SUN * (sunset * (0.18 + 0.48 * surface.puddle) + puddleGlint);
 
             float3 baked = indirectAtlas * _BounceGain + directAtlas * 0.38;
 
@@ -1786,6 +1806,9 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 }
                 else if (kind == 5)
                 {
+                    half4 leafTex = SAMPLE_TEXTURE2D(_LeafAtlas, sampler_LeafAtlas, input.sampleUV);
+                    clip(leafTex.a - 0.30);
+                    surface.albedo *= lerp(float3(0.72, 0.68, 0.70), float3(1.34, 1.24, 1.12), leafTex.r);
                     CS_ApplyFoliage(
                         surface,
                         projection,

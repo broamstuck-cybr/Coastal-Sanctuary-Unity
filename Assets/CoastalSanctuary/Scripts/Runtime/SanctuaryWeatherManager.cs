@@ -509,6 +509,17 @@ namespace CoastalSanctuary.Runtime
                 if (skyMat.HasProperty(Atmosphere))
                     skyMat.SetFloat(Atmosphere,
                         .83f + twilight * .41f + clouds * .39f);
+
+                if (skyMat.HasProperty("_SunDir"))
+                    skyMat.SetVector("_SunDir", new Vector4(sunDirection.x, sunDirection.y, sunDirection.z, 0f));
+                if (skyMat.HasProperty("_Day"))
+                    skyMat.SetFloat("_Day", day);
+                if (skyMat.HasProperty("_Night"))
+                    skyMat.SetFloat("_Night", night);
+                if (skyMat.HasProperty("_Dusk"))
+                    skyMat.SetFloat("_Dusk", twilight);
+                if (skyMat.HasProperty("_CloudCover"))
+                    skyMat.SetFloat("_CloudCover", Mathf.Clamp(current.cloud * 0.9f + 0.18f, 0.25f, 1.25f));
             }
 
             Material[] waters = runtimeWater ?? WaterMaterials;

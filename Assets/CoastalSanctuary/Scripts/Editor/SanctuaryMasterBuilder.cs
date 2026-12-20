@@ -272,6 +272,31 @@ namespace CoastalSanctuary.Editor
                 living.PlayerTransform = player.transform;
                 living.UIManager = ui;
                 living.HeroController = heroController;
+                string softDotPath = Root + "/Art/Environment/PBR/soft_particle_dot.png";
+                Texture2D softDot = null;
+                if (File.Exists(softDotPath))
+                {
+                    AssetDatabase.ImportAsset(softDotPath, ImportAssetOptions.ForceSynchronousImport);
+                    softDot = AssetDatabase.LoadAssetAtPath<Texture2D>(softDotPath);
+                    living.SoftParticleTex = softDot;
+                }
+                Shader unlitS = Shader.Find("Universal Render Pipeline/Unlit");
+                Shader partS = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? unlitS;
+                Shader litS = Shader.Find("Universal Render Pipeline/Lit") ?? unlitS;
+                if (partS != null)
+                {
+                    var gm = EnsureSimpleMat("LivingGlowGold", partS, new Color(1f, 0.78f, 0.34f, 0.72f), true, softDot);
+                    var sm = EnsureSimpleMat("LivingGlowSapphire", partS, new Color(0.28f, 0.78f, 1f, 0.62f), true, softDot);
+                    var pm = EnsureSimpleMat("LivingPetalSoft", partS, new Color(1f, 0.80f, 0.87f, 0.88f), false, softDot);
+                    living.GlowGoldTemplate = gm;
+                    living.GlowSapphireTemplate = sm;
+                    living.PetalTemplate = pm;
+                }
+                if (litS != null)
+                {
+                    living.GullBodyTemplate = EnsureSimpleMat("LivingGullBody", litS, new Color(0.95f, 0.96f, 0.98f, 1f), false, null, true);
+                    living.GullTipTemplate = EnsureSimpleMat("LivingGullTip", litS, new Color(0.18f, 0.22f, 0.29f, 1f), false, null, true);
+                }
                 living.CafeNpcModel = heroes.Length > 4 ? heroes[4] : null;
                 living.ForgeNpcModel = heroes.Length > 0 ? heroes[0] : null;
                 string chestGlb = Root + "/Art/ColabA100/sanctuary_treasure_chest_a100.glb";
@@ -584,6 +609,44 @@ namespace CoastalSanctuary.Editor
             renderer.SetDirty();
             EditorUtility.SetDirty(renderer);
             AssetDatabase.SaveAssets();
+        }
+
+        private static Material EnsureSimpleMat(
+            string name, Shader shader, Color color, bool additive, Texture2D tex, bool opaque = false)
+        {
+            string path = Materials + "/" + name + ".mat";
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null)
+            {
+                mat = new Material(shader) { name = name };
+                AssetDatabase.CreateAsset(mat, path);
+            }
+            mat.shader = shader;
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+            if (mat.HasProperty("_BaseMap") && tex != null) mat.SetTexture("_BaseMap", tex);
+            if (opaque)
+            {
+                if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 0f);
+                if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.22f);
+                mat.SetOverrideTag("RenderType", "Opaque");
+                mat.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                mat.renderQueue = (int)RenderQueue.Geometry;
+            }
+            else
+            {
+                if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
+                if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", additive ? 2f : 0f);
+                if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)(additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
+                if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+                if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0f);
+                mat.SetOverrideTag("RenderType", "Transparent");
+                mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                if (additive) mat.EnableKeyword("_ALPHAPREMULTIPLY_ON");
+                mat.renderQueue = additive ? 3050 : 3000;
+            }
+            EditorUtility.SetDirty(mat);
+            return mat;
         }
 
         private static Sprite[] LoadSpriteBatch(string folder, string[] fileNames)

@@ -19,6 +19,12 @@ namespace CoastalSanctuary.Runtime
         public GameObject CafeNpcModel;
         public GameObject ForgeNpcModel;
         public RuntimeAnimatorController HeroController;
+        public Texture2D SoftParticleTex;
+        public Material GlowGoldTemplate;
+        public Material GlowSapphireTemplate;
+        public Material PetalTemplate;
+        public Material GullBodyTemplate;
+        public Material GullTipTemplate;
 
         private sealed class Gull
         {
@@ -69,27 +75,47 @@ namespace CoastalSanctuary.Runtime
 
         private void CreateSharedMaterials()
         {
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit");
-            Shader part = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit")
+                ?? Shader.Find("Sprites/Default")
+                ?? Shader.Find("Hidden/InternalErrorShader");
+            Shader part = Shader.Find("Universal Render Pipeline/Particles/Unlit")
+                ?? Shader.Find("Sprites/Default")
+                ?? unlit;
 
-            glowGoldMat = MakeAdditive(unlit, new Color(1f, 0.78f, 0.34f, 0.42f));
-            glowSapphireMat = MakeAdditive(unlit, new Color(0.28f, 0.78f, 1f, 0.46f));
+            glowGoldMat = GlowGoldTemplate ? new Material(GlowGoldTemplate) : MakeAdditive(unlit, new Color(1f, 0.78f, 0.34f, 0.65f));
+            glowSapphireMat = GlowSapphireTemplate ? new Material(GlowSapphireTemplate) : MakeAdditive(unlit, new Color(0.28f, 0.78f, 1f, 0.56f));
+            if (SoftParticleTex)
+            {
+                if (glowGoldMat.HasProperty("_BaseMap")) glowGoldMat.SetTexture("_BaseMap", SoftParticleTex);
+                if (glowSapphireMat.HasProperty("_BaseMap")) glowSapphireMat.SetTexture("_BaseMap", SoftParticleTex);
+            }
 
-            gullBodyMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? unlit);
-            gullBodyMat.SetColor("_BaseColor", new Color(0.95f, 0.96f, 0.98f));
-            gullBodyMat.SetFloat("_Smoothness", 0.25f);
+            if (GullBodyTemplate) gullBodyMat = new Material(GullBodyTemplate);
+            else
+            {
+                gullBodyMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? unlit);
+                if (gullBodyMat.HasProperty("_BaseColor")) gullBodyMat.SetColor("_BaseColor", new Color(0.95f, 0.96f, 0.98f));
+                if (gullBodyMat.HasProperty("_Smoothness")) gullBodyMat.SetFloat("_Smoothness", 0.25f);
+            }
 
-            gullTipMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? unlit);
-            gullTipMat.SetColor("_BaseColor", new Color(0.18f, 0.22f, 0.29f));
-            gullTipMat.SetFloat("_Smoothness", 0.18f);
+            if (GullTipTemplate) gullTipMat = new Material(GullTipTemplate);
+            else
+            {
+                gullTipMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? unlit);
+                if (gullTipMat.HasProperty("_BaseColor")) gullTipMat.SetColor("_BaseColor", new Color(0.18f, 0.22f, 0.29f));
+                if (gullTipMat.HasProperty("_Smoothness")) gullTipMat.SetFloat("_Smoothness", 0.18f);
+            }
 
-            petalMat = new Material(part ?? unlit);
-            petalMat.SetColor("_BaseColor", new Color(1f, 0.76f, 0.84f, 0.85f));
-            petalMat.SetFloat("_Surface", 1f);
-            petalMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            petalMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            petalMat.SetFloat("_ZWrite", 0f);
-            petalMat.renderQueue = 3000;
+            if (PetalTemplate) petalMat = new Material(PetalTemplate);
+            else
+            {
+                petalMat = new Material(part);
+                if (petalMat.HasProperty("_BaseColor")) petalMat.SetColor("_BaseColor", new Color(1f, 0.78f, 0.86f, 0.90f));
+                if (petalMat.HasProperty("_Surface")) petalMat.SetFloat("_Surface", 1f);
+                petalMat.renderQueue = 3000;
+            }
+            if (SoftParticleTex && petalMat.HasProperty("_BaseMap"))
+                petalMat.SetTexture("_BaseMap", SoftParticleTex);
         }
 
         private static Material MakeAdditive(Shader shader, Color color)
@@ -174,21 +200,21 @@ namespace CoastalSanctuary.Runtime
                 new Vector3(34f, 5.5f, 34f),
                 48,
                 10f,
-                0.11f,
+                0.08f,
                 glowGoldMat,
-                new Color(1f, 0.85f, 0.42f, 0.9f),
-                new Vector3(0f, 0.18f, 0f));
+                new Color(1f, 0.86f, 0.45f, 0.92f),
+                new Vector3(0f, 0.16f, 0f));
 
             petals = MakeBoxParticles(
                 "SakuraDriftPetals",
                 new Vector3(0f, 5.5f, 2f),
                 new Vector3(30f, 3.5f, 30f),
                 64,
-                12f,
-                0.14f,
+                14f,
+                0.10f,
                 petalMat,
-                new Color(1f, 0.78f, 0.86f, 0.9f),
-                new Vector3(0.55f, -0.65f, 0.28f));
+                new Color(1f, 0.80f, 0.87f, 0.88f),
+                new Vector3(0.55f, -0.62f, 0.28f));
         }
 
         private ParticleSystem MakeBoxParticles(

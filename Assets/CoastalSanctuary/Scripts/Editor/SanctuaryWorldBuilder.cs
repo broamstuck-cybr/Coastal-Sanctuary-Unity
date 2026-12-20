@@ -134,6 +134,8 @@ namespace CoastalSanctuary.Editor
             public Texture2D GrassNormal;
             public Texture2D TerrainMatteMask;
             public Texture2D TerrainWetSandMask;
+            public Texture2D LeafAtlas;
+            public Texture2D SoftDot;
         }
 
         private readonly struct FoliagePlacement
@@ -207,6 +209,10 @@ namespace CoastalSanctuary.Editor
                 BuildFoliage(
                     root, foliageFilter, materials[5], landscape);
 
+                BuildRiftVortex(root, meta);
+
+                BuildGodRays(root, meta);
+
                 BuildOptionalOverlooks(root, landscape);
 
                 BuildShorelineDetails(root, landscape, materials[7], meta.waterline);
@@ -217,6 +223,16 @@ namespace CoastalSanctuary.Editor
                 Light sun = BuildSun(root);
                 Light[] lights = BuildLandmarkLights(root, meta);
                 Volume volume = BuildVolume(root);
+
+                Material skyMat = MaterialAsset("CoastalAfterlightSky", RequireShader("CoastalSanctuary/AfterlightSky"));
+                skyMat.SetVector("_SunDir", new Vector4(0.38f, 0.22f, 0.90f, 0f));
+                skyMat.SetFloat("_Day", 0.72f);
+                skyMat.SetFloat("_Night", 0.06f);
+                skyMat.SetFloat("_Dusk", 0.65f);
+                skyMat.SetFloat("_CloudCover", 0.56f);
+                skyMat.SetFloat("_Exposure", 1.0f);
+                EditorUtility.SetDirty(skyMat);
+                RenderSettings.skybox = skyMat;
 
                 Transform markers = Node(root, "Landmarks");
 
@@ -343,8 +359,8 @@ namespace CoastalSanctuary.Editor
                 weather.LandmarkAnchors = anchors;
                 weather.Landmarks = landmarks;
                 weather.Lanterns = new[] { lights[1], lights[2], lights[3] };
-                weather.LanternColor = new Color(1f, 0.61f, 0.29f);
-                weather.TimeOfDay = 16.5f;
+                weather.LanternColor = new Color(1f, 0.54f, 0.22f);
+                weather.TimeOfDay = 16.8f;
                 weather.WeatherIndex = 1;
                 weather.AutoCycleTime = false;
 
@@ -425,13 +441,17 @@ namespace CoastalSanctuary.Editor
                 TerrainMatteMask = ImportTexture(
                     PbrPath, "terrain_matte_mask", false),
                 TerrainWetSandMask = ImportTexture(
-                    PbrPath, "terrain_wetsand_mask", false)
+                    PbrPath, "terrain_wetsand_mask", false),
+                LeafAtlas = ImportTexture(
+                    PbrPath, "leaf_spray_atlas", true, false, false, true),
+                SoftDot = ImportTexture(
+                    PbrPath, "soft_particle_dot", true, false, false, true)
             };
         }
 
         private static Texture2D ImportTexture(
             string folder, string name, bool srgb,
-            bool normal = false, bool atlas = false)
+            bool normal = false, bool atlas = false, bool keepAlpha = false)
         {
             string path = folder + "/" + name + ".png";
 
@@ -452,7 +472,7 @@ namespace CoastalSanctuary.Editor
                 ? TextureImporterType.NormalMap
                 : TextureImporterType.Default;
 
-            TextureWrapMode wrap = atlas
+            TextureWrapMode wrap = (atlas || keepAlpha)
                 ? TextureWrapMode.Clamp
                 : TextureWrapMode.Repeat;
 
@@ -466,7 +486,7 @@ namespace CoastalSanctuary.Editor
 
             int anisotropy = atlas ? 1 : 8;
 
-            bool forceNoAlpha = srgb && !normal && !atlas;
+            bool forceNoAlpha = srgb && !normal && !atlas && !keepAlpha;
             bool dirty =
                 importer.textureType != type ||
                 importer.sRGBTexture != srgb ||
@@ -478,7 +498,8 @@ namespace CoastalSanctuary.Editor
                 importer.textureCompression != compression ||
                 importer.npotScale != TextureImporterNPOTScale.None ||
                 importer.maxTextureSize < 2048 ||
-                importer.alphaIsTransparency ||
+                importer.alphaIsTransparency != keepAlpha ||
+                (keepAlpha && importer.alphaSource != TextureImporterAlphaSource.FromInput) ||
                 (forceNoAlpha && importer.alphaSource != TextureImporterAlphaSource.None) ||
                 (normal && importer.convertToNormalmap) ||
                 (atlas && importer.crunchedCompression);
@@ -494,9 +515,11 @@ namespace CoastalSanctuary.Editor
                 importer.textureCompression = compression;
                 importer.npotScale = TextureImporterNPOTScale.None;
                 importer.maxTextureSize = Mathf.Max(2048, importer.maxTextureSize);
-                importer.alphaIsTransparency = false;
+                importer.alphaIsTransparency = keepAlpha;
 
-                if (forceNoAlpha)
+                if (keepAlpha)
+                    importer.alphaSource = TextureImporterAlphaSource.FromInput;
+                else if (forceNoAlpha)
                     importer.alphaSource = TextureImporterAlphaSource.None;
 
                 if (normal)
@@ -550,6 +573,15 @@ namespace CoastalSanctuary.Editor
                     BindTexture(material, "_DetailWood", textures.DetailWood);
                     BindTexture(material, "_DetailAlloy", textures.DetailAlloy);
                     BindTexture(material, "_DetailSalt", textures.DetailSalt);
+                    if (i == 5)
+                    {
+                        BindTexture(material, "_LeafAtlas", textures.LeafAtlas);
+                        material.SetFloat("_WindStrength", 0.55f);
+                    }
+                    if (i == 3)
+                        material.SetFloat("_LampPower", 1.15f);
+                    if (i == 6)
+                        material.SetFloat("_Wetness", 0.78f);
                 }
 
                 EditorUtility.SetDirty(material);
@@ -1304,10 +1336,11 @@ namespace CoastalSanctuary.Editor
             Transform foliage = Node(root, "SanctuaryFoliage");
             Transform original = Node(foliage, "OriginalHubFoliage");
 
-            Matrix4x4 unitMatrix = source.transform.localToWorldMatrix;
+            Matrix4x4 unitMatrix = Matrix4x4.identity;
+            Mesh leafSprayMesh = BuildLeafSprayMesh("BotanicalLeafSprayUnit");
 
             BuildSectors(
-                original, "HubFoliage", source.sharedMesh,
+                original, "HubFoliage", leafSprayMesh,
                 unitMatrix, material, hub);
 
             var crowns = new SortedDictionary<string, List<FoliagePlacement>>(
@@ -1321,7 +1354,7 @@ namespace CoastalSanctuary.Editor
             Transform groveRoot = Node(foliage, "CoastalGroves");
 
             BuildSectors(
-                groveRoot, "CoastalCrowns", source.sharedMesh,
+                groveRoot, "CoastalCrowns", leafSprayMesh,
                 unitMatrix, material, crowns);
 
             Mesh barkMesh = CreateRoundMesh(
@@ -1510,6 +1543,82 @@ namespace CoastalSanctuary.Editor
             }
 
             list.Add(new FoliagePlacement(position, rotation, scale, tint));
+        }
+
+        // Crossed curved multi-spray botanical leaf card cluster (ported from tidelights sprays.ts)
+        private static Mesh BuildLeafSprayMesh(string name)
+        {
+            var verts = new List<Vector3>();
+            var norms = new List<Vector3>();
+            var cols = new List<Color>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+
+            const int sprayCount = 6;
+            for (int i = 0; i < sprayCount; i++)
+            {
+                float a = i * 2.399963f;
+                float y = 0.85f - 1.55f * (i + 0.5f) / sprayCount;
+                float r = Mathf.Sqrt(Mathf.Max(0.01f, 1f - y * y));
+                Vector3 axis = new Vector3(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r).normalized;
+                Vector3 sideDir = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
+                sideDir = Quaternion.AngleAxis(45f * Mathf.Cos(i * 3.94f), axis) * sideDir;
+                Vector3 upNorm = Vector3.Cross(sideDir, axis).normalized;
+
+                int q = i % 4;
+                float u0 = (q % 2) * 0.5f;
+                float v0 = (q / 2) * 0.5f;
+
+                float reach = 0.98f + 0.14f * Mathf.Sin(i * 5.12f);
+                float span = 0.68f + 0.12f * Mathf.Cos(i * 6.83f);
+
+                int baseIdx = verts.Count;
+                Vector3 p0 = -sideDir * (span * 0.65f);
+                Vector3 p1 =  sideDir * (span * 0.65f);
+                Vector3 p2 = axis * (reach * 0.52f) - sideDir * span + upNorm * 0.18f;
+                Vector3 p3 = axis * (reach * 0.52f) + sideDir * span + upNorm * 0.18f;
+                Vector3 p4 = axis * reach - sideDir * (span * 0.82f) - Vector3.up * 0.14f;
+                Vector3 p5 = axis * reach + sideDir * (span * 0.82f) - Vector3.up * 0.14f;
+
+                verts.Add(p0); verts.Add(p1); verts.Add(p2);
+                verts.Add(p3); verts.Add(p4); verts.Add(p5);
+
+                norms.Add((p0 + Vector3.up * 0.35f).normalized);
+                norms.Add((p1 + Vector3.up * 0.35f).normalized);
+                norms.Add((p2 + Vector3.up * 0.45f).normalized);
+                norms.Add((p3 + Vector3.up * 0.45f).normalized);
+                norms.Add((p4 + Vector3.up * 0.55f).normalized);
+                norms.Add((p5 + Vector3.up * 0.55f).normalized);
+
+                Color baseCol = new Color(0.76f, 0.74f, 0.78f, 1f);
+                Color midCol  = new Color(0.95f, 0.93f, 0.94f, 1f);
+                Color tipCol  = new Color(1.12f, 1.06f, 0.98f, 1f);
+                cols.Add(baseCol); cols.Add(baseCol);
+                cols.Add(midCol);  cols.Add(midCol);
+                cols.Add(tipCol);  cols.Add(tipCol);
+
+                uvs.Add(new Vector2(u0 + 0.01f, v0 + 0.01f));
+                uvs.Add(new Vector2(u0 + 0.49f, v0 + 0.01f));
+                uvs.Add(new Vector2(u0 + 0.01f, v0 + 0.25f));
+                uvs.Add(new Vector2(u0 + 0.49f, v0 + 0.25f));
+                uvs.Add(new Vector2(u0 + 0.01f, v0 + 0.49f));
+                uvs.Add(new Vector2(u0 + 0.49f, v0 + 0.49f));
+
+                tris.Add(baseIdx + 0); tris.Add(baseIdx + 2); tris.Add(baseIdx + 1);
+                tris.Add(baseIdx + 1); tris.Add(baseIdx + 2); tris.Add(baseIdx + 3);
+                tris.Add(baseIdx + 2); tris.Add(baseIdx + 4); tris.Add(baseIdx + 3);
+                tris.Add(baseIdx + 3); tris.Add(baseIdx + 4); tris.Add(baseIdx + 5);
+            }
+
+            Mesh m = MeshAsset(name);
+            m.Clear();
+            m.SetVertices(verts);
+            m.SetNormals(norms);
+            m.SetColors(cols);
+            m.SetUVs(0, uvs);
+            m.SetTriangles(tris, 0);
+            m.RecalculateBounds();
+            return m;
         }
 
         private static void BuildSectors(
@@ -1732,39 +1841,129 @@ namespace CoastalSanctuary.Editor
             foamMat.renderQueue = 3000;
             EditorUtility.SetDirty(foamMat);
 
-            for (int i = 0; i < 24; i++)
+            for (int i = 0; i < 20; i++)
             {
-                float angle = (i / 24f) * Mathf.PI * 2f + 0.14f;
-                float radius = 38f + ((i * 19) % 28);
+                float angle = (i / 20f) * Mathf.PI * 2f + 0.14f;
+                float radius = 56f + ((i * 17) % 36);
                 float x = Mathf.Cos(angle) * radius;
                 float z = Mathf.Sin(angle) * radius;
                 float groundY = landscape.Terrain.SampleHeight(new Vector3(x, 0f, z))
                     + landscape.Terrain.transform.position.y;
 
-                if (groundY > waterline + 2.8f) continue;
+                // Only place boulders tightly hugging the actual coastal cliff waterline (no floating bay dots!)
+                if (groundY < waterline - 0.35f || groundY > waterline + 1.35f) continue;
 
                 GameObject rock = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                 rock.name = "ShoreBoulder_" + i;
                 rock.transform.SetParent(parent, false);
-                float sx = 1.9f + ((i * 7) % 5) * 0.55f;
-                float sy = 0.85f + ((i * 3) % 4) * 0.28f;
-                float sz = 1.7f + ((i * 11) % 5) * 0.48f;
-                rock.transform.position = new Vector3(x, waterline - 0.15f + sy * 0.28f, z);
+                float sx = 2.6f + ((i * 7) % 5) * 0.65f;
+                float sy = 1.1f + ((i * 3) % 4) * 0.35f;
+                float sz = 2.2f + ((i * 11) % 5) * 0.55f;
+                rock.transform.position = new Vector3(x, waterline - 0.25f + sy * 0.32f, z);
                 rock.transform.rotation = Quaternion.Euler(
                     ((i * 13) % 18) - 9f, (i * 47) % 360, ((i * 9) % 16) - 8f);
                 rock.transform.localScale = new Vector3(sx, sy, sz);
                 rock.GetComponent<Renderer>().sharedMaterial = rockMat;
                 Object.DestroyImmediate(rock.GetComponent<Collider>());
+            }
+        }
 
-                GameObject foam = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                foam.name = "ShoreFoam_" + i;
-                foam.transform.SetParent(parent, false);
-                foam.transform.position = new Vector3(x, waterline + 0.03f, z);
-                foam.transform.localScale = new Vector3(sx * 1.48f, 0.015f, sz * 1.48f);
-                Renderer fr = foam.GetComponent<Renderer>();
-                fr.sharedMaterial = foamMat;
-                fr.shadowCastingMode = ShadowCastingMode.Off;
-                Object.DestroyImmediate(foam.GetComponent<Collider>());
+        private static void BuildRiftVortex(Transform root, WorldMetaJson meta)
+        {
+            Shader vortexShader = RequireShader("CoastalSanctuary/RiftVortex");
+            Material mat = MaterialAsset("RiftVortexPortal", vortexShader);
+            mat.SetFloat("_Intensity", 1.18f);
+            mat.SetFloat("_Speed", 0.24f);
+            EditorUtility.SetDirty(mat);
+
+            // Build subdivided circular disc mesh (radius 4.12m) matching tidelights atmosphere.ts
+            int rings = 20, segs = 72;
+            float radius = 4.12f;
+            var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+            verts.Add(Vector3.zero);
+            uvs.Add(new Vector2(0.5f, 0.5f));
+            for (int ri = 1; ri <= rings; ri++)
+            {
+                float rf = (float)ri / rings;
+                for (int si = 0; si < segs; si++)
+                {
+                    float a = (float)si / segs * Mathf.PI * 2f;
+                    float cx = Mathf.Cos(a) * rf;
+                    float cy = Mathf.Sin(a) * rf;
+                    verts.Add(new Vector3(cx * radius, cy * radius, 0f));
+                    uvs.Add(new Vector2(cx * 0.5f + 0.5f, cy * 0.5f + 0.5f));
+                }
+            }
+            for (int si = 0; si < segs; si++)
+            {
+                int next = (si + 1) % segs;
+                tris.Add(0); tris.Add(1 + si); tris.Add(1 + next);
+            }
+            for (int ri = 1; ri < rings; ri++)
+            {
+                int baseA = 1 + (ri - 1) * segs;
+                int baseB = 1 + ri * segs;
+                for (int si = 0; si < segs; si++)
+                {
+                    int next = (si + 1) % segs;
+                    tris.Add(baseA + si); tris.Add(baseB + si); tris.Add(baseB + next);
+                    tris.Add(baseA + si); tris.Add(baseB + next); tris.Add(baseA + next);
+                }
+            }
+            Mesh mesh = MeshAsset("RiftVortexDisc");
+            mesh.Clear();
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+
+            Vector3 riftCenter = meta.landmarks.rift.ToUnity();
+            // Core_rift ring center sits at y=11.0 above ground directly centered at rift.x, rift.z
+            var go = new GameObject("RiftPortalVortex");
+            go.transform.SetParent(root, false);
+            go.transform.position = new Vector3(riftCenter.x, 11.0f, riftCenter.z);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+        }
+
+        private static void BuildGodRays(Transform root, WorldMetaJson meta)
+        {
+            Shader rayShader = RequireShader("CoastalSanctuary/GodRay");
+            Material mat = MaterialAsset("AfterlightGodRay", rayShader);
+            mat.SetColor("_Color", new Color(1.0f, 0.80f, 0.48f, 0.13f));
+            mat.SetFloat("_Softness", 2.2f);
+            EditorUtility.SetDirty(mat);
+
+            Transform parent = Node(root, "VolumetricGodRays");
+            Vector3 gardenPos = meta.landmarks.winterGarden.ToUnity();
+            Vector3 cafePos = meta.landmarks.cafe.ToUnity();
+            Vector3[] anchors =
+            {
+                gardenPos + new Vector3(-1.2f, 5.4f, 0.5f),
+                gardenPos + new Vector3(0.8f, 5.8f, -1.5f),
+                gardenPos + new Vector3(2.2f, 5.2f, 1.8f),
+                cafePos + new Vector3(-2.4f, 5.2f, 1.2f),
+                cafePos + new Vector3(1.4f, 5.0f, 0.4f)
+            };
+            for (int i = 0; i < anchors.Length; i++)
+            {
+                var ray = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                ray.name = "SunShaft_" + i;
+                ray.transform.SetParent(parent, false);
+                ray.transform.position = anchors[i];
+                ray.transform.rotation = Quaternion.Euler(28f, -32f + i * 7f, -24f);
+                ray.transform.localScale = new Vector3(2.6f + (i % 2) * 0.8f, 12.5f, 1f);
+                var mr = ray.GetComponent<MeshRenderer>();
+                mr.sharedMaterial = mat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                Object.DestroyImmediate(ray.GetComponent<Collider>());
             }
         }
 

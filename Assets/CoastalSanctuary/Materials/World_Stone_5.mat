@@ -55,6 +55,10 @@ Material:
         m_Texture: {fileID: 2800000, guid: 7fb2f33f4cc05f1c393d70b402ea987a, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _LeafAtlas:
+        m_Texture: {fileID: 2800000, guid: e5680e8d291cab504847e4bede296a27, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _BounceGain: 1.48
@@ -64,7 +68,7 @@ Material:
     - _LampPower: 1.55
     - _MatKind: 5
     - _Wetness: 0.12
-    - _WindStrength: 0.45
+    - _WindStrength: 0.55
     - _ZFlip: -1
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
