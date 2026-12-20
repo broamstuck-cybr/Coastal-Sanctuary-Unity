@@ -1,0 +1,16 @@
+* text=auto
+*.cs text diff=csharp
+*.shader text
+*.hlsl text
+*.cginc text
+*.json text
+*.yaml text
+*.yml text
+*.unity merge=unityyamlmerge eol=lf
+*.prefab merge=unityyamlmerge eol=lf
+*.asset merge=unityyamlmerge eol=lf
+*.glb binary
+*.vrm binary
+*.webp binary
+*.png binary
+*.jpg binary
