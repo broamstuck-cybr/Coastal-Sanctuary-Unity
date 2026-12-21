@@ -701,7 +701,7 @@ namespace CoastalSanctuary.Runtime
             {
                 index = 2,
                 id = "roxie",
-                name = "Roxie",
+                name = "Alicia",
                 rarity = 5,
                 role = HeroRole.Melee,
                 elementEn = "Astral",
@@ -719,13 +719,13 @@ namespace CoastalSanctuary.Runtime
                 quoteVi = "Những vì sao luôn nhớ con đường ta đã chọn.",
                 storiesEn = new[]
                 {
-                    "Roxie appeared when a silver star fell into the bay.",
+                    "Alicia appeared when a silver star fell into the bay.",
                     "Her spear follows the hidden movements of the heavens.",
                     "She guards the sanctuary against the silence beyond the rift."
                 },
                 storiesVi = new[]
                 {
-                    "Roxie xuất hiện khi một ngôi sao bạc rơi xuống vịnh.",
+                    "Alicia xuất hiện khi một ngôi sao bạc rơi xuống vịnh.",
                     "Mũi thương của cô chuyển động theo quỹ đạo bí ẩn của bầu trời.",
                     "Cô bảo vệ thánh địa trước khoảng lặng bên kia khe nứt."
                 },

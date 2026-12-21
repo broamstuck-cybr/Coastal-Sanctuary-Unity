@@ -38,7 +38,7 @@ namespace CoastalSanctuary.Editor
 
         private static readonly string[] HeroFiles =
         {
-            "Traveler.vrm", "Yuna.vrm", "Roxie.glb",
+            "Traveler.vrm", "Yuna.vrm", "Alicia.vrm",
             "Mira.vrm", "Orla.vrm", "Lyra.glb"
         };
 
@@ -94,8 +94,7 @@ namespace CoastalSanctuary.Editor
                 Scene scene = EditorSceneManager.NewScene(
                     NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-                var world = SanctuaryWorldBuilder.BuildSanctuaryWorld(
-                    waterMaterial, characterShader);
+                var world = AfterlightVerticalSliceBuilder.Build(waterMaterial);
 
                 if (world.HeroSpawn == null)
                     throw new InvalidOperationException("The world has no hero spawn.");
@@ -124,9 +123,9 @@ namespace CoastalSanctuary.Editor
                 var heroes = new GameObject[HeroNames.Length];
                 var weapons = new GameObject[HeroNames.Length];
 
-                ShowProgress("Building hero animation controller", 0.38f);
+                ShowProgress("Building real CC0 Humanoid animation controller", 0.38f);
                 RuntimeAnimatorController heroController =
-                    HeroAnimationRetargeter.BuildOrLoadController();
+                    HumanoidAnimationControllerBuilder.BuildOrLoad();
 
                 GameObject astrolabe = LoadModel("Astrolabe.glb");
 
@@ -150,16 +149,27 @@ namespace CoastalSanctuary.Editor
                     if (heroController != null)
                     {
                         var anim = GetOrAdd<Animator>(hero);
+                        // Keep native Humanoid avatar on VRM heroes so real CC0 mocap retargets cleanly!
                         anim.runtimeAnimatorController = heroController;
                         anim.applyRootMotion = false;
+                        anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                     }
 
                     var visual = GetOrAdd<HeroVisualUpgrader>(hero);
                     visual.HeroName = HeroNames[i];
-                    visual.IsGoddess = i == RoxieIndex;
-                    visual.UpgradeMaterials(Materials + "/Heroes/" + HeroNames[i]);
+                    visual.IsGoddess = false;
+                    // Keep UniVRM's native MToon look clean on VRMs or upgrade gently without breaking skin
+                    if (!HeroFiles[i].EndsWith(".vrm", StringComparison.OrdinalIgnoreCase))
+                    {
+                        visual.UpgradeMaterials(Materials + "/Heroes/" + HeroNames[i]);
+                    }
+                    else
+                    {
+                        visual.UpgradeMaterials(Materials + "/Heroes/" + HeroNames[i]);
+                    }
 
-                    GetOrAdd<HeroSecondaryMotion>(hero);
+                    if (!HeroFiles[i].EndsWith(".vrm", StringComparison.OrdinalIgnoreCase))
+                        GetOrAdd<HeroSecondaryMotion>(hero);
 
                     if (i == RoxieIndex && astrolabe != null)
                     {
@@ -258,11 +268,26 @@ namespace CoastalSanctuary.Editor
                 }
                 string chromeDir = UI + "/Chrome";
                 ui.UiBtnGold = ImportChromeSprite(chromeDir + "/ui_btn_gold.png", Vector4.zero);
-                ui.UiHpFrame = ImportChromeSprite(chromeDir + "/ui_hp_frame.png", new Vector4(48, 12, 48, 12));
+                ui.UiHpFrame = ImportChromeSprite(chromeDir + "/ui_hp_frame.png", new Vector4(54, 14, 54, 14));
+                ui.UiHpFillJade = ImportChromeSprite(chromeDir + "/ui_hp_fill_jade.png", Vector4.zero);
+                ui.UiBossHpFrame = ImportChromeSprite(chromeDir + "/ui_boss_hp_frame.png", Vector4.zero);
+                ui.UiBossFillCrimson = ImportChromeSprite(chromeDir + "/ui_boss_fill_crimson.png", Vector4.zero);
+                ui.UiPartySlot = ImportChromeSprite(chromeDir + "/ui_party_slot.png", Vector4.zero);
+                ui.UiQuestPlaque = ImportChromeSprite(chromeDir + "/ui_quest_plaque.png", Vector4.zero);
+                ui.UiModalFrame = ImportChromeSprite(chromeDir + "/ui_modal_frame.png", new Vector4(96, 96, 96, 96));
+                ui.UiTabActive = ImportChromeSprite(chromeDir + "/ui_tab_active.png", Vector4.zero);
                 ui.UiCardFrame = ImportChromeSprite(chromeDir + "/ui_card_frame.png", new Vector4(56, 52, 56, 52));
                 ui.UiDividerGold = ImportChromeSprite(chromeDir + "/ui_divider_gold.png", Vector4.zero);
                 ui.UiMinimapRing = ImportChromeSprite(chromeDir + "/ui_minimap_ring.png", Vector4.zero);
                 ui.UiKeycap = ImportChromeSprite(chromeDir + "/ui_keycap.png", Vector4.zero);
+                string aliciaPortraitPath = UI + "/Portraits/portrait_alicia.png";
+                if (File.Exists(aliciaPortraitPath))
+                {
+                    var aliciaPortrait = ImportChromeSprite(aliciaPortraitPath, Vector4.zero);
+                    if (aliciaPortrait && portraits != null && portraits.Length > RoxieIndex)
+                        portraits[RoxieIndex] = aliciaPortrait;
+                    ui.HeroPortraits = portraits;
+                }
                 ui.HudCombatIcon = ImportChromeSprite(chromeDir + "/hud_combat.png", Vector4.zero);
                 ui.HudHeroesIcon = ImportChromeSprite(chromeDir + "/hud_heroes.png", Vector4.zero);
                 ui.HudGearIcon = ImportChromeSprite(chromeDir + "/hud_gear.png", Vector4.zero);
@@ -433,34 +458,29 @@ namespace CoastalSanctuary.Editor
                 if (roxie != null && roxie.TryGetComponent<HeroVisualUpgrader>(out var roxieUp))
                     roxieUp.ApplyGracefulIdleFallback();
 
-                ShowProgress("Capturing Afterlight plaza with real planar mirror", 0.16f);
-
-                Vector3 plazaCam = new Vector3(0f, 3.8f, -13.6f);
+                ShowProgress("Capturing Afterlight Arched Hall & Reflecting Pool", 0.16f);
                 Capture(camera, "01-afterlight-plaza-mirror.png",
-                    plazaCam, new Vector3(0f, 4.8f, 22f), 50f);
+                    new Vector3(5.6f, 2.5f, 8.8f),
+                    new Vector3(-5.8f, 2.4f, -3.2f), 50f);
 
-                ShowProgress("Capturing Afterlight café with 2K PBR detail", 0.34f);
-
-                Vector3 cafeCam = cafe + new Vector3(-11.2f, 2.7f, -10.2f);
+                ShowProgress("Capturing Afterlight Coastal Café Alcove", 0.34f);
                 Capture(camera, "02-afterlight-cafe-pbr.png",
-                    cafeCam, cafe + new Vector3(0f, 2.3f, 0f), 50f);
+                    new Vector3(-0.5f, 2.4f, 6.8f),
+                    new Vector3(10.0f, 1.55f, -0.8f), 50f);
 
-                ShowProgress("Capturing Unity Terrain mountains & archipelago", 0.52f);
-
-                Vector3 terrainCam = new Vector3(68f, 44f, -86f);
+                ShowProgress("Capturing Afterlight Sea Horizon & Colonnade", 0.52f);
                 Capture(camera, "03-unity-terrain-mountains.png",
-                    terrainCam, new Vector3(-8f, 8f, 28f), 54f);
+                    new Vector3(-6.2f, 3.2f, -7.8f),
+                    new Vector3(3.2f, 1.2f, 9.5f), 52f);
 
-                ShowProgress("Capturing Winter Garden glasshouse", 0.68f);
-
+                ShowProgress("Capturing Arched Mullions & Sunbeams", 0.68f);
                 Capture(camera, "10-afterlight-winter-garden.png",
-                    garden + new Vector3(11.5f, 3.6f, -8.5f),
-                    garden + new Vector3(0f, 2.4f, 0f), 54f);
+                    new Vector3(6.8f, 2.2f, -7.2f),
+                    new Vector3(-11.2f, 3.4f, 1.2f), 52f);
 
-                ShowProgress("Capturing Afterlight rain", 0.86f);
-
-                SetSun(sun, new Vector3(16f, -110f, 0f),
-                    new Color(0.62f, 0.76f, 0.96f), 1.45f);
+                ShowProgress("Capturing Afterlight rain across wet stone & pool", 0.86f);
+                SetSun(sun, new Vector3(18f, 118f, 0f),
+                    new Color(0.62f, 0.76f, 0.96f), 4.2f);
 
                 Shader.SetGlobalFloat("_SanctuaryWetness", 1.0f);
                 Shader.SetGlobalFloat("_SanctuaryCloud", 0.92f);
@@ -469,24 +489,15 @@ namespace CoastalSanctuary.Editor
                 storm.priority = 100f;
                 var fog = storm.profile.Add<Fog>();
                 fog.colorMode.Override(FogColorMode.SkyColor);
-                fog.meanFreePath.Override(210f);
-                fog.albedo.Override(new Color(0.68f, 0.78f, 0.92f));
-                if (weather && weather.SkyMaterial)
-                {
-                    rainSky = new Material(weather.SkyMaterial) { hideFlags = HideFlags.HideAndDontSave };
-                    rainSky.SetFloat("_CloudCover", 1.18f);
-                    rainSky.SetFloat("_Exposure", 0.58f);
-                    if (sun) rainSky.SetVector("_SunDir", -sun.transform.forward);
-                    storm.profile.Add<AfterlightSky>().skyMaterial.Override(rainSky);
-                }
-
-                Vector3 rainCamera = new Vector3(6.2f, 2.9f, -11.2f);
+                fog.meanFreePath.Override(180f);
+                fog.albedo.Override(new Color(0.66f, 0.76f, 0.90f));
 
                 rain = CreateVerificationRain(
-                    Vector3.Lerp(rainCamera, plaza, 0.45f), out rainMaterial);
+                    new Vector3(0f, 1.5f, 2.0f), out rainMaterial);
 
                 Capture(camera, "09-afterlight-rain-wet.png",
-                    rainCamera, new Vector3(0f, 3.5f, 18f), 49f);
+                    new Vector3(5.6f, 2.5f, 8.8f),
+                    new Vector3(-5.8f, 2.4f, -3.2f), 50f);
 
                 Debug.Log("Saved verification shots to " + ShotDirectory);
             }

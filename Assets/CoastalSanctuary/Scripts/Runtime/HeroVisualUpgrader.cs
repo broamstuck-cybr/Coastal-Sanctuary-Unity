@@ -330,7 +330,7 @@ namespace CoastalSanctuary.Runtime
             neckPose.Bone = neck;
 
             // WHY: Roxie's imported eyes face local -Z. Keep the controller's movement and attack axes intact.
-            reverseFacing = HeroName == "Roxie" && ResolveBoneByNames("J_Bip_C_Head");
+            reverseFacing = HeroName == "Roxie" && ResolveBoneByNames("J_Bip_C_Head") && !(animator && animator.isHuman);
             if (reverseFacing && transform.parent && transform.parent.TryGetComponent<GenshinCombatController>(out _))
                 transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
 
@@ -877,6 +877,7 @@ namespace CoastalSanctuary.Runtime
         {
             float deltaTime = Time.deltaTime;
 
+            // WHY: Only run T-pose fallback if no valid Animator controller is active.
             if (!animator || !animator.isActiveAndEnabled || !animator.runtimeAnimatorController)
                 ApplyGracefulIdleFallback();
             else if (animator.isInitialized)

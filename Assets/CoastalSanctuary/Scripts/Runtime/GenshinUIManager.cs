@@ -22,6 +22,13 @@ namespace CoastalSanctuary.Runtime
         [Header("Hand-Painted Google Flow Fantasy UI Kit")]
         public Sprite UiBtnGold;
         public Sprite UiHpFrame;
+        public Sprite UiHpFillJade;
+        public Sprite UiBossHpFrame;
+        public Sprite UiBossFillCrimson;
+        public Sprite UiPartySlot;
+        public Sprite UiQuestPlaque;
+        public Sprite UiModalFrame;
+        public Sprite UiTabActive;
         public Sprite UiCardFrame;
         public Sprite UiDividerGold;
         public Sprite UiMinimapRing;
@@ -247,11 +254,11 @@ namespace CoastalSanctuary.Runtime
         {
             var image = Box(p,x,y,w,h).gameObject.AddComponent<Image>();
             image.sprite = s; image.color = color; image.raycastTarget = false;
-            if (s == glass || s == metal || s == card || s == UiBtnGold || s == UiHpFrame || s == UiCardFrame)
+            if (s == glass || s == metal || s == card || s == UiBtnGold || s == UiHpFrame || s == UiCardFrame || s == UiModalFrame)
             {
                 image.type = s == UiBtnGold ? Image.Type.Simple : Image.Type.Sliced;
                 if (s == UiBtnGold) image.preserveAspect = false;
-                image.pixelsPerUnitMultiplier = (s == UiHpFrame || s == UiCardFrame)
+                image.pixelsPerUnitMultiplier = (s == UiHpFrame || s == UiCardFrame || s == UiModalFrame)
                     ? 1.5f
                     : Mathf.Clamp(canvas.scaleFactor,.75f,1.5f);
             }
@@ -316,7 +323,9 @@ namespace CoastalSanctuary.Runtime
             var hit = Bind(Art(p,active ? halo : null,active ? Tint(Gold,.14f) : Color.clear,x,y,w,h),name,click);
             var text = Label(hit.transform,name,6,0,w-12,h-10,22,active ? Gold : Muted,false,true);
             hit.GetComponent<Button>().targetGraphic = text;
-            if (active && UiDividerGold)
+            if (active && UiTabActive)
+                Art(hit.transform,UiTabActive,Color.white,-14,h-26,w+28,36).preserveAspect = false;
+            else if (active && UiDividerGold)
                 Art(hit.transform,UiDividerGold,Color.white,-10,h-18,w+20,26).preserveAspect = false;
             else
             {
@@ -505,8 +514,8 @@ namespace CoastalSanctuary.Runtime
             else
             {
                 Art(page,null,new Color(.01f,.02f,.05f,.60f),0,0,width,height).raycastTarget=true;
-                panel = Art(page,UiCardFrame ? UiCardFrame : glass,Color.white,(width-1440)/2,(height-800)/2,1440,800).rectTransform;
-                if (UiCardFrame) Art(panel,glass,new Color(.05f,.08f,.14f,.90f),14,14,1412,772).transform.SetAsFirstSibling();
+                panel = Art(page,UiModalFrame ? UiModalFrame : (UiCardFrame ? UiCardFrame : glass),Color.white,(width-1440)/2,(height-800)/2,1440,800).rectTransform;
+                if (!UiModalFrame && UiCardFrame) Art(panel,glass,new Color(.05f,.08f,.14f,.90f),14,14,1412,772).transform.SetAsFirstSibling();
                 Art(panel,halo,new Color(.14f,.46f,.82f,.18f),-140,-180,980,720);
                 Art(panel,halo,new Color(.82f,.52f,.22f,.10f),760,360,860,620);
                 if (UiDividerGold)
@@ -618,6 +627,8 @@ namespace CoastalSanctuary.Runtime
             float mid = width/2;
             Art(page,halo,Tint(Ink,.76f),-240,-148,820,360);
             Art(page,halo,Tint(Ink,.65f),width-600,-84,760,263);
+            if (UiQuestPlaque)
+                Art(page,UiQuestPlaque,new Color(1f,1f,1f,0.94f),18,12,496,134).preserveAspect = false;
             var compass = Bind(Art(page,disc,new Color(.04f,.12f,.16f,.86f),24,20,108,108),L("Bản đồ","Map"),()=>Go(M.Map));
             if (UiMinimapRing)
             {
@@ -639,15 +650,15 @@ namespace CoastalSanctuary.Runtime
             needle = Art(page,jewel,Gold,73,54,10,32).rectTransform;
             needle.pivot = new Vector2(.5f,.16f); needle.anchoredPosition = new Vector2(78,-74);
             Label(page,"N",63,4,30,24,15,Gold,false,true);
-            clock = Label(page,TimeLabel(),148,19,326,36,20,White,true);
+            clock = Label(page,TimeLabel(),156,28,318,32,19,White,true);
             Label(page,$"{D.coins} "+L("Vàng","Gold")+$"   ·   {D.shards} "+L("Mảnh","Shards")+
-                $"   ·   {D.runeDust} "+L("Bụi","Dust"),148,54,362,30,16,Gold,true);
+                $"   ·   {D.runeDust} "+L("Bụi","Dust"),156,62,340,28,15,Gold,true);
             int opened = 0;
             for (int i=0;i<3;i++) if (D.ownedRelics.Contains("chest_"+i)) opened++;
             bool challenge = opened == 3 && D.bestBossDamage <= 0;
             string quest = opened < 3 ? L($"Mở Rương Thánh Địa  {opened}/3",$"Open Chests  {opened}/3")
                 : challenge ? L("Khiêu chiến Boss 2204","Challenge Boss 2204") : L("Rèn Kiếm Tinh Tú","Forge Starblade");
-            var tracker = Bind(Art(page,null,Color.clear,146,86,350,40),quest,()=>
+            var tracker = Bind(Art(page,null,Color.clear,154,92,334,36),quest,()=>
             {
                 if (opened < 3) Go(M.Map);
                 else if (challenge) { mode=GameModeType.WorldBoss; Go(M.Campaign); }
@@ -660,31 +671,37 @@ namespace CoastalSanctuary.Runtime
             {
                 int slot=i, h=i==0 ? D.selectedMeleeIndex : D.selectedRangedIndex;
                 bool active = D.activeSlot == i;
-                var btn = Bind(Art(page,rail,Tint(Ink,.64f),width-256,height*.46f-68+i*72,232,62),
+                var btn = Bind(Art(page,UiPartySlot ? UiPartySlot : rail,UiPartySlot ? Color.white : Tint(Ink,.64f),width-278,height*.46f-72+i*78,256,68),
                     State.Heroes[h].name,()=>Swap(slot));
-                rims[i] = Portrait(btn.transform,h,133,3,56);
-                Label(btn.transform,btn.name,8,5,116,32,19,active ? Gold : White).alignment = TextAnchor.MiddleRight;
-                bars[i] = Bar(btn.transform,32,41,92,3,Jade);
-                Art(btn.transform,pill,active ? Gold : Ink,196,18,26,26);
-                Label(btn.transform,(i+1).ToString(),196,18,26,26,15,OnSurface(active,White,false));
+                if (UiPartySlot) btn.preserveAspect = false;
+                rims[i] = Portrait(btn.transform,h,UiPartySlot ? 186 : 133,UiPartySlot ? 6 : 3,UiPartySlot ? 56 : 56);
+                Label(btn.transform,btn.name,18,7,UiPartySlot ? 142 : 116,30,19,active ? Gold : White,false,true).alignment = TextAnchor.MiddleRight;
+                bars[i] = Bar(btn.transform,UiPartySlot ? 38 : 32,UiPartySlot ? 42 : 41,UiPartySlot ? 132 : 92,UiPartySlot ? 5 : 3,Jade);
+                if (UiHpFillJade) { bars[i].sprite = UiHpFillJade; bars[i].color = Color.white; bars[i].preserveAspect = false; }
+                Art(btn.transform,pill,active ? Gold : Ink,UiPartySlot ? 230 : 196,20,24,24);
+                Label(btn.transform,(i+1).ToString(),UiPartySlot ? 230 : 196,20,24,24,14,OnSurface(active,White,false));
             }
 
-            bossBackdrop=Art(page,glass,new Color(0.04f,0.07f,0.12f,0.74f),mid-272,14,544,104).gameObject;
-            wave=Label(bossBackdrop.transform,"",37,6,470,30,17,White);
-            enemy=Label(bossBackdrop.transform,"",23,34,500,32,18,Gold);
-            var gauge=Box(bossBackdrop.transform,32,72,480,22);
-            bossHp=Bar(gauge,0,0,480,10,Red);
-            balance=Bar(gauge,0,15,480,4,Gold);
-            for(int i=1;i<10;i++) Art(gauge,null,Ink,i*48f,-1,2,12);
+            // Ornate Google Flow Boss HP Banner (ZERO plain grey box!)
+            bossBackdrop=Box(page,mid-340,10,680,124).gameObject;
+            Art(bossBackdrop.transform,halo,new Color(0.02f,0.03f,0.07f,0.72f),-40,-20,760,152);
+            wave=Label(bossBackdrop.transform,"",60,0,560,26,15,Muted,false,true);
+            enemy=Label(bossBackdrop.transform,"",60,20,560,30,20,Gold,false,true);
+            var gauge=Box(bossBackdrop.transform,50,52,580,68);
+            bossHp=Bar(gauge,64,25,452,18,UiBossFillCrimson ? Color.white : Red);
+            if (UiBossFillCrimson) { bossHp.sprite = UiBossFillCrimson; bossHp.preserveAspect = false; }
+            if (UiBossHpFrame) Art(gauge,UiBossHpFrame,Color.white,0,0,580,68).preserveAspect = false;
+            balance=Bar(gauge,104,56,372,4,Gold);
             bossBackdrop.SetActive(false);
 
             streak=Label(page,"",width-320,height*0.30f,280,68,42,Gold);
             Art(page,halo,Tint(Ink,.67f),mid-356,height-104,712,188);
-            life = Label(page,"",mid-220,height-76,440,30,17,White,false,true);
+            life = Label(page,"",mid-220,height-78,440,28,17,White,false,true);
+            hp = Bar(page,mid-180,height-42,360,14,UiHpFillJade ? Color.white : Jade);
+            if (UiHpFillJade) { hp.sprite = UiHpFillJade; hp.preserveAspect = false; }
             if (UiHpFrame)
-                Art(page,UiHpFrame,Color.white,mid-200,height-49,400,32).preserveAspect = false;
-            hp = Bar(page,mid-172,height-38,344,10,Jade);
-            energy = Bar(page,mid-138,height-14,276,3,Gold);
+                Art(page,UiHpFrame,Color.white,mid-224,height-54,448,38).preserveAspect = false;
+            energy = Bar(page,mid-148,height-12,296,3,Gold);
             SkillBar();
             for(int i=0;i<numbers.Length;i++) numbers[i]=Label(page,"",0,0,140,48,25,White);
             nextTick=0;
@@ -1111,7 +1128,8 @@ namespace CoastalSanctuary.Runtime
             };
             for (int i=0;i<names.Length;i++) ItemSlot(i,names[i]);
             if (tab!=0) return;
-            var row = Art(panel,card,Color.white,460,612,932,142).transform;
+            var row = Art(panel,UiCardFrame ? UiCardFrame : card,Color.white,460,612,932,142).transform;
+            if (UiCardFrame) Art(row,card,new Color(.05f,.09f,.16f,.86f),14,14,904,114).transform.SetAsFirstSibling();
             Stars(row,Rank(hero),5,126,54,32);
             int cost = State.GetHeroAscensionCost(hero);
             Label(row,cost==0 ? L("Tối đa","Maximum") : cost+L(" Đá Hồn"," Soul Stones"),270,36,294,70,22,Gold);
@@ -1120,7 +1138,8 @@ namespace CoastalSanctuary.Runtime
 
         void Showcase()
         {
-            var root = Art(panel,card,Color.white,48,222,384,532).transform;
+            var root = Art(panel,UiCardFrame ? UiCardFrame : card,Color.white,48,222,384,532).transform;
+            if (UiCardFrame) Art(root,card,new Color(.05f,.09f,.16f,.86f),14,14,356,504).transform.SetAsFirstSibling();
             var meta = State.Heroes[hero];
             var stats = Stats(hero);
             bool deploy = hero!=Active && !Boss.IsActive;
@@ -1162,7 +1181,8 @@ namespace CoastalSanctuary.Runtime
                 State.GetEquipmentUpgradeCost((EquipmentSlot)i) : State.GetRuneUpgradeCost((RuneStat)i);
             int grade = tab==1 ? (int)D.equipment[i].rarity : (level-1)/3;
             Color rarity = grade>=3 ? Gold : grade==2 ? Violet : grade==1 ? Ice : Jade;
-            var tile = Art(panel,card,Color.white,460+i%2*474,296+i/2*158,458,142).transform;
+            var tile = Art(panel,UiCardFrame ? UiCardFrame : card,Color.white,460+i%2*474,296+i/2*158,458,142).transform;
+            if (UiCardFrame) Art(tile,card,new Color(.05f,.09f,.16f,.86f),12,12,434,118).transform.SetAsFirstSibling();
             Sprite sprite = tab==0 ? Icon(SkillIcons,i+1) : Icon(tab==1 ? EquipmentIcons : RuneIcons,i);
             ShowcaseIcon(tile,sprite,rarity,6,5,132);
             Art(tile,jewel,Ink,108,9,32,36);
@@ -1240,7 +1260,8 @@ namespace CoastalSanctuary.Runtime
                 SkyMark(b.transform,i,OnSurface(active,i==6 ? Gold : Ice));
                 Label(b.transform,b.name,10,90,236,44,22,OnSurface(active,White),false,active);
             }
-            Art(panel,card,Color.white,48,486,1344,262);
+            var clkCard = Art(panel,UiCardFrame ? UiCardFrame : card,Color.white,48,486,1344,262).transform;
+            if (UiCardFrame) Art(clkCard,card,new Color(.05f,.09f,.16f,.86f),14,14,1316,234).transform.SetAsFirstSibling();
             clock=Label(panel,TimeLabel(),148,508,1144,72,34,Gold,false,true);
             SliderAt(593,Weather.TimeOfDay/24,v=>{Weather.AutoCycleTime=false;Weather.SetTime(v*23.999f);});
             for(int i=0;i<=4;i++)Label(panel,$"{i*6:00}:00",134+i*270,654,92,46,19,White);
@@ -1294,7 +1315,8 @@ namespace CoastalSanctuary.Runtime
         void Map()
         {
             Heading(L("Bản Đồ","Waypoints"));
-            var chart = Art(panel,card,Color.white,48,132,604,614).transform;
+            var chart = Art(panel,UiCardFrame ? UiCardFrame : card,Color.white,48,132,604,614).transform;
+            if (UiCardFrame) Art(chart,card,new Color(.05f,.09f,.16f,.86f),14,14,576,586).transform.SetAsFirstSibling();
             Art(chart,disc,Tint(Ink,.75f),28,33,548,548);
             Art(chart,halo,Tint(Ice,.15f),28,33,548,548);
             for(int i=1;i<=3;i++)
@@ -1445,7 +1467,8 @@ namespace CoastalSanctuary.Runtime
         void Settings()
         {
             Heading(L("Cài Đặt","Settings"));
-            Art(panel,card,Color.white,48,132,1344,330);
+            var optCard = Art(panel,UiCardFrame ? UiCardFrame : card,Color.white,48,132,1344,330).transform;
+            if (UiCardFrame) Art(optCard,card,new Color(.05f,.09f,.16f,.86f),14,14,1316,302).transform.SetAsFirstSibling();
             void Option(int row,string title,string value,bool active,Action toggle)
             {
                 float y = 156+row*110;
@@ -1457,7 +1480,8 @@ namespace CoastalSanctuary.Runtime
             Option(0,L("Ngôn ngữ","Language"),L("Tiếng Việt","English"),true,()=>D.vietnamese=!D.vietnamese);
             Option(1,L("Giảm chuyển động","Reduced motion"),Yes(D.reducedMotion),D.reducedMotion,()=>D.reducedMotion=!D.reducedMotion);
             Option(2,L("Giữ chuột phải để xoay","Hold RMB to look"),Yes(D.freeLookCamera),D.freeLookCamera,()=>D.freeLookCamera=!D.freeLookCamera);
-            Art(panel,card,Color.white,48,486,1344,154);
+            var volCard = Art(panel,UiCardFrame ? UiCardFrame : card,Color.white,48,486,1344,154).transform;
+            if (UiCardFrame) Art(volCard,card,new Color(.05f,.09f,.16f,.86f),14,14,1316,126).transform.SetAsFirstSibling();
             var volume=Label(panel,"",130,502,1020,50,23,Gold,true);
             void Volume(float v)
             {

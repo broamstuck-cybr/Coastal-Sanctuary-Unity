@@ -443,16 +443,16 @@ namespace CoastalSanctuary.Runtime
             Vector3 sunDirection = Vector3.up;
             if (SunLight)
             {
-                float pitch = 4.5f + Mathf.Abs(altitude) * 61f;
-                // WHY: Match the authored sunset on the spire side at 16:48.
-                float yaw = 124f - hour * 15f;
+                float pitch = 10f + Mathf.Abs(altitude) * 48f;
+                // WHY: Pour golden sunlight diagonally through the West tall arched windows at 17:15 (Afterlight look).
+                float yaw = 122f + (hour - 17.2f) * 10f;
                 SunLight.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
                 SunLight.color = Color.Lerp(sunColor, Color.white, lightning);
                 SunLight.intensity =
-                    Mathf.Lerp(650f, 5800f, day) *
-                    current.sun * (1f - twilight * .10f) + lightning * 5200f;
-                SunLight.shadowStrength = Mathf.Lerp(.58f, .88f, day)
-                                          * (1f - clouds * .22f);
+                    Mathf.Lerp(1800f, 24000f, day) *
+                    current.sun * (1f - twilight * .08f) + lightning * 14000f;
+                SunLight.shadowStrength = Mathf.Lerp(.68f, .94f, day)
+                                          * (1f - clouds * .20f);
                 RenderSettings.sun = SunLight;
                 sunDirection = -SunLight.transform.forward;
             }
@@ -463,7 +463,7 @@ namespace CoastalSanctuary.Runtime
                 float density = (.45f + current.mist * .55f + night * .18f) * FogMultiplier;
                 fog.enabled.Override(density > 0f);
                 fog.colorMode.Override(FogColorMode.SkyColor);
-                fog.meanFreePath.Override(250f / Mathf.Max(.001f, density));
+                fog.meanFreePath.Override(340f / Mathf.Max(.001f, density));
                 fog.albedo.Override(Color.Lerp(new Color(.96f, .93f, .9f),
                     new Color(.82f, .88f, .96f), clouds));
             }
@@ -546,24 +546,24 @@ namespace CoastalSanctuary.Runtime
 
             if (bloom != null)
             {
-                bloom.threshold.Override(.98f);
+                bloom.threshold.Override(1.22f);
                 bloom.scatter.Override(.62f);
                 bloom.intensity.Override(
-                    .20f + twilight * .05f + night * .07f +
-                    current.glow * .09f);
+                    .22f + twilight * .04f + night * .06f +
+                    current.glow * .08f);
                 bloom.tint.Override(Color.Lerp(
-                    new Color(1f, .92f, .82f), new Color(1f, .82f, .64f), twilight * .55f));
+                    new Color(1f, .90f, .76f), new Color(1f, .80f, .60f), twilight * .55f));
             }
 
             if (grading != null)
             {
                 grading.postExposure.Override(
-                    .08f - night * .14f - current.storm * .16f);
-                grading.contrast.Override(12f + twilight * 3f - clouds * 3f);
+                    .02f - night * .14f - current.storm * .14f);
+                grading.contrast.Override(16f + twilight * 3f - clouds * 3f);
                 grading.saturation.Override(
-                    9f + current.warmth * 7f - clouds * 6f);
+                    12f + current.warmth * 6f - clouds * 5f);
                 grading.colorFilter.Override(Color.Lerp(
-                    Color.white, temperature, thermal * .16f));
+                    Color.white, temperature, thermal * .12f));
             }
 
             Shader.SetGlobalFloat("_SanctuaryWetness", current.wet);
