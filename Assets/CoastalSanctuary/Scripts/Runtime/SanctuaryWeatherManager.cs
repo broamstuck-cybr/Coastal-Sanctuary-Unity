@@ -449,8 +449,8 @@ namespace CoastalSanctuary.Runtime
                 SunLight.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
                 SunLight.color = Color.Lerp(sunColor, Color.white, lightning);
                 SunLight.intensity =
-                    Mathf.Lerp(320f, 2480f, day) *
-                    current.sun * (1f - twilight * .14f) + lightning * 3800f;
+                    Mathf.Lerp(650f, 5800f, day) *
+                    current.sun * (1f - twilight * .10f) + lightning * 5200f;
                 SunLight.shadowStrength = Mathf.Lerp(.58f, .88f, day)
                                           * (1f - clouds * .22f);
                 RenderSettings.sun = SunLight;
@@ -462,9 +462,10 @@ namespace CoastalSanctuary.Runtime
                 // WHY: HDRP stores the reciprocal of extinction in metres.
                 float density = (.45f + current.mist * .55f + night * .18f) * FogMultiplier;
                 fog.enabled.Override(density > 0f);
-                fog.meanFreePath.Override(200f / Mathf.Max(.001f, density));
+                fog.colorMode.Override(FogColorMode.SkyColor);
+                fog.meanFreePath.Override(250f / Mathf.Max(.001f, density));
                 fog.albedo.Override(Color.Lerp(new Color(.96f, .93f, .9f),
-                    new Color(.78f, .86f, .94f), clouds));
+                    new Color(.82f, .88f, .96f), clouds));
             }
 
             Material skyMat = runtimeSky ? runtimeSky : SkyMaterial;
@@ -480,8 +481,8 @@ namespace CoastalSanctuary.Runtime
 
                 if (skyMat.HasProperty(Exposure))
                     skyMat.SetFloat(Exposure,
-                        Mathf.Lerp(.26f, 1.08f, day) *
-                        (1f - clouds * .23f) + lightning * .55f);
+                        Mathf.Lerp(.34f, 0.98f, day) *
+                        (1f - clouds * .22f) + lightning * .55f);
 
                 if (skyMat.HasProperty(Atmosphere))
                     skyMat.SetFloat(Atmosphere,

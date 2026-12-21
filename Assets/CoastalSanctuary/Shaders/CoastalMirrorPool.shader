@@ -4,8 +4,8 @@ Shader "CoastalSanctuary/MirrorPool"
     {
         _ReflectionTex ("Planar Reflection Tex", 2D) = "black" {}
         _CoastNormal ("Ripple Normal", 2D) = "bump" {}
-        _ShallowColor ("Shallow Teal", Color) = (0.04, 0.24, 0.28, 1)
-        _DeepColor ("Deep Sapphire", Color) = (0.012, 0.068, 0.125, 1)
+        _ShallowColor ("Shallow Turquoise", Color) = (0.09, 0.44, 0.52, 1)
+        _DeepColor ("Deep Sapphire", Color) = (0.025, 0.15, 0.26, 1)
         _PoolHorizonTint ("Dusk Horizon", Color) = (0.76, 0.50, 0.44, 1)
         _WaveSpeed ("Wave Speed", Range(0,2)) = 0.55
         _Distortion ("Reflection Distortion", Range(0,0.08)) = 0.018
@@ -427,7 +427,7 @@ Shader "CoastalSanctuary/MirrorPool"
                                          * horizon
                                          * 0.085;
 
-                float reflectionWeight = lerp(0.56, 0.985, sqrt(fresnel)) * _SanctuaryReflectionAvailable;
+                float reflectionWeight = lerp(0.42, 0.90, sqrt(fresnel)) * _SanctuaryReflectionAvailable;
 
                 float3 color = lerp(
                     CoastalFog(waterBody, input.positionHCS, input.positionWS),

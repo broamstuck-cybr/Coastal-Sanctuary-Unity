@@ -1144,7 +1144,10 @@ namespace CoastalSanctuary.Editor
             layer.smoothness = smoothness;
             layer.diffuseRemapMin = Vector4.zero;
             layer.diffuseRemapMax = name == "CoastalAlpineStone"
-                ? new Vector4(0.73f, 0.82f, 1f, 1f) : Vector4.one;
+                ? new Vector4(1.18f, 1.24f, 1.38f, 1f)
+                : (name == "CoastalCliffs" || name == "CoastalLichen" || name == "CoastalMossGrass")
+                    ? new Vector4(1.35f, 1.38f, 1.42f, 1f)
+                    : Vector4.one;
 
             EditorUtility.SetDirty(layer);
             return layer;
@@ -2339,15 +2342,15 @@ namespace CoastalSanctuary.Editor
             Transform transform = Node(
                 root, "Afterlight Sun", new Vector3(43f, 25f, 25f));
 
-            transform.localRotation = Quaternion.Euler(15f, -128f, 0f);
+            transform.localRotation = Quaternion.Euler(21f, -118f, 0f);
 
             HDAdditionalLightData additional = transform.gameObject.AddHDLight(LightType.Directional);
             Light sun = transform.GetComponent<Light>();
             sun.lightUnit = LightUnit.Lux;
-            sun.color = Hex("#FFB46A");
-            sun.intensity = 2500f;
+            sun.color = Hex("#FFC88A");
+            sun.intensity = 5800f;
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = 0.88f;
+            sun.shadowStrength = 0.90f;
             sun.shadowBias = 0.025f;
             sun.shadowNormalBias = 0.25f;
             sun.lightmapBakeType = LightmapBakeType.Realtime;
@@ -2357,7 +2360,7 @@ namespace CoastalSanctuary.Editor
             additional.useContactShadow.useOverride = true;
             additional.useContactShadow.@override = true;
             additional.affectsVolumetric = true;
-            additional.volumetricDimmer = 0.74f;
+            additional.volumetricDimmer = 0.85f;
             RenderSettings.sun = sun;
             return sun;
         }
@@ -2377,7 +2380,7 @@ namespace CoastalSanctuary.Editor
                 Light light = lamp.GetComponent<Light>();
                 light.lightUnit = LightUnit.Candela;
                 light.color = color;
-                light.intensity = Mathf.Clamp(intensity, 0f, 12f) * 300f;
+                light.intensity = Mathf.Clamp(intensity, 0f, 12f) * 480f;
                 light.range = range;
                 light.shadows = LightShadows.None;
                 light.lightmapBakeType = LightmapBakeType.Realtime;
@@ -2447,17 +2450,18 @@ namespace CoastalSanctuary.Editor
 
             Exposure exposure = VolumeComponentAsset<Exposure>(profile);
             exposure.mode.Override(ExposureMode.Fixed);
-            exposure.fixedExposure.Override(10f);
+            exposure.fixedExposure.Override(10.05f);
 
             Fog fog = VolumeComponentAsset<Fog>(profile);
             fog.enabled.Override(true);
             fog.enableVolumetricFog.Override(true);
-            fog.anisotropy.Override(0.72f);
-            fog.meanFreePath.Override(162f);
-            fog.baseHeight.Override(2.0f);
-            fog.maximumHeight.Override(62f);
-            fog.depthExtent.Override(78f);
-            fog.albedo.Override(new Color(0.84f, 0.87f, 0.94f));
+            fog.colorMode.Override(FogColorMode.SkyColor);
+            fog.anisotropy.Override(0.55f);
+            fog.meanFreePath.Override(260f);
+            fog.baseHeight.Override(0f);
+            fog.maximumHeight.Override(92f);
+            fog.depthExtent.Override(110f);
+            fog.albedo.Override(new Color(0.86f, 0.89f, 0.95f));
             fog.quality.Override((int)ScalableSettingLevelParameter.Level.Low);
 
             HDShadowSettings shadows = VolumeComponentAsset<HDShadowSettings>(profile);
@@ -2486,27 +2490,27 @@ namespace CoastalSanctuary.Editor
             tone.mode.Override(TonemappingMode.ACES);
 
             Bloom bloom = VolumeComponentAsset<Bloom>(profile);
-            bloom.threshold.Override(0.98f);
-            bloom.intensity.Override(0.25f);
+            bloom.threshold.Override(1.05f);
+            bloom.intensity.Override(0.24f);
             bloom.quality.Override((int)ScalableSettingLevelParameter.Level.Low);
-            bloom.scatter.Override(0.62f);
-            bloom.tint.Override(Hex("#FFD6AD"));
+            bloom.scatter.Override(0.58f);
+            bloom.tint.Override(Hex("#FFDDB2"));
 
             SplitToning split = VolumeComponentAsset<SplitToning>(profile);
-            split.shadows.Override(Hex("#707882"));
-            split.highlights.Override(Hex("#958675"));
-            split.balance.Override(-12f);
+            split.shadows.Override(Hex("#5C7AA8"));
+            split.highlights.Override(Hex("#FFDCA8"));
+            split.balance.Override(-8f);
 
             Vignette vignette = VolumeComponentAsset<Vignette>(profile);
-            vignette.intensity.Override(0.23f);
-            vignette.smoothness.Override(0.48f);
+            vignette.intensity.Override(0.18f);
+            vignette.smoothness.Override(0.46f);
 
             ColorAdjustments color =
                 VolumeComponentAsset<ColorAdjustments>(profile);
 
-            color.postExposure.Override(0.08f);
-            color.contrast.Override(13f);
-            color.saturation.Override(10f);
+            color.postExposure.Override(-0.18f);
+            color.contrast.Override(24f);
+            color.saturation.Override(22f);
 
             foreach (VolumeComponent component in profile.components)
                 EditorUtility.SetDirty(component);

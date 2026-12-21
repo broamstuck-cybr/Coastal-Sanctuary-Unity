@@ -345,7 +345,13 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float3 normalTS = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_ScanNormal, s_trilinear_repeat_sampler, uv, dx, dy));
             float4 mask = SAMPLE_TEXTURE2D_GRAD(_ScanMask, s_trilinear_repeat_sampler, uv, dx, dy);
 
-            float exposure = kind == 6 ? 9.0 : (kind == 2 ? 3.4 : 4.2);
+            float exposure = kind == 6 ? 4.8 : (kind == 2 ? 3.4 : 4.2);
+            if (kind == 6 || kind == 0)
+            {
+                // Preserve real Poly Haven stone relief without letting terracotta-brown albedo muddy cool slate paving
+                float gLum = dot(grain, float3(0.299, 0.587, 0.114));
+                grain = lerp(gLum.xxx, grain, 0.18) * float3(0.95, 0.99, 1.07);
+            }
             UNITY_BRANCH
             if (kind == 2)
             {
@@ -1203,7 +1209,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 warm
             );
 
-            float power = _LampPower * lerp(1.25, lerp(1.12, 0.72, isHighWindow), warm);
+            float power = _LampPower * lerp(1.15, lerp(0.82, 0.46, isHighWindow), warm);
 
             surface.emission = glowColor * power * textureValue;
             surface.albedo = lerp(
@@ -1720,8 +1726,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             float3 sh = max(EvaluateAmbientProbe(n) * GetCurrentExposureMultiplier(), 0.0);
 
-            float3 twilight = CS_INDIGO * lerp(0.87, 2.17, skyVisibility);
-            float3 ambient = max(sh * float3(0.69, 0.79, 1.0), twilight);
+            float3 twilight = float3(0.042, 0.072, 0.135) * lerp(0.85, 1.80, skyVisibility);
+            float3 ambient = max(sh * float3(0.76, 0.85, 1.02) * 0.58, twilight);
 
             float3 indirect = indirectAtlas * _BounceGain;
             float3 direct = directAtlas;
@@ -1740,8 +1746,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             float3 bakedIrradiance = indirect + direct;
             float3 irradiance = lerp(
-                ambient * 1.15,
-                bakedIrradiance + ambient * 0.56,
+                ambient * 1.12,
+                bakedIrradiance + ambient * 0.58,
                 hasGI
             );
 
@@ -2061,6 +2067,14 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             );
 
             color += surface.emission;
+
+            // Warm sunlit translucency through cherry blossom & garden foliage canopies
+            if (kind == 5)
+            {
+                float backLit = pow(saturate(dot(viewDirectionWS, -mainLight.direction) * 0.5 + 0.5), 2.5);
+                float topLit = saturate(surface.normalWS.y * 0.5 + 0.5);
+                color += surface.albedo * mainLight.color * (0.045 * backLit + 0.025 * topLit);
+            }
 
             if (kind == 7)
             {

@@ -653,15 +653,16 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 float faceLight =
                     FaceLighting(N, L, headForward, headUp, headRight);
 
+                float faceVis = lerp(0.64, 1.0, visibility);
                 float3 skin =
-                    SkinDiffuse(albedo, faceLight, visibility);
+                    SkinDiffuse(albedo, faceLight, faceVis);
 
                 float backWrap = pow(saturate(dot(-L, V)), 3.0) * (1.0 - NoV);
                 float3 transmission = float3(0.20, 0.046, 0.023)
                     * saturate(backWrap + 0.42 * (1.0 - abs(NoL))) * sunPower
-                    * lerp(0.18, 1.0, visibility);
-                float3 skinIllumination = transmission + float3(0.55, 0.52, 0.54) + ambient * 0.42
-                    + directColor * (0.46 * faceLight * visibility);
+                    * lerp(0.28, 1.0, faceVis);
+                float3 skinIllumination = transmission + float3(0.64, 0.60, 0.62) + ambient * 0.48
+                    + directColor * (0.42 * faceLight * faceVis);
                 float blush = (1.0 - saturate(abs(NoL) * 1.65)) * (1.0 - NoV * 0.55);
                 color = skin * skinIllumination
                     + albedo * float3(0.085, 0.022, 0.014) * blush * sunPower;

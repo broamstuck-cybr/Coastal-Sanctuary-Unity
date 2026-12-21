@@ -427,8 +427,8 @@ namespace CoastalSanctuary.Editor
                     scene, new Vector3(-20.5f, 0f, -0.7f),
                     "WinterGarden", "Garden");
 
-                SetSun(sun, new Vector3(15f, -128f, 0f),
-                    new Color(1f, 0.71f, 0.42f), 2.50f);
+                SetSun(sun, new Vector3(21f, -118f, 0f),
+                    new Color(1f, 0.78f, 0.54f), 5.80f);
 
                 if (roxie != null && roxie.TryGetComponent<HeroVisualUpgrader>(out var roxieUp))
                     roxieUp.ApplyGracefulIdleFallback();
@@ -459,8 +459,8 @@ namespace CoastalSanctuary.Editor
 
                 ShowProgress("Capturing Afterlight rain", 0.86f);
 
-                SetSun(sun, new Vector3(14f, -110f, 0f),
-                    new Color(0.58f, 0.70f, 0.92f), 0.78f);
+                SetSun(sun, new Vector3(16f, -110f, 0f),
+                    new Color(0.62f, 0.76f, 0.96f), 1.45f);
 
                 Shader.SetGlobalFloat("_SanctuaryWetness", 1.0f);
                 Shader.SetGlobalFloat("_SanctuaryCloud", 0.92f);
@@ -468,13 +468,14 @@ namespace CoastalSanctuary.Editor
                 storm.isGlobal = true;
                 storm.priority = 100f;
                 var fog = storm.profile.Add<Fog>();
-                fog.meanFreePath.Override(145f);
-                fog.albedo.Override(new Color(0.78f, 0.86f, 0.94f));
+                fog.colorMode.Override(FogColorMode.SkyColor);
+                fog.meanFreePath.Override(210f);
+                fog.albedo.Override(new Color(0.68f, 0.78f, 0.92f));
                 if (weather && weather.SkyMaterial)
                 {
                     rainSky = new Material(weather.SkyMaterial) { hideFlags = HideFlags.HideAndDontSave };
                     rainSky.SetFloat("_CloudCover", 1.18f);
-                    rainSky.SetFloat("_Exposure", 0.62f);
+                    rainSky.SetFloat("_Exposure", 0.58f);
                     if (sun) rainSky.SetVector("_SunDir", -sun.transform.forward);
                     storm.profile.Add<AfterlightSky>().skyMaterial.Override(rainSky);
                 }

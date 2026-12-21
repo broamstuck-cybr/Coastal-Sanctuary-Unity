@@ -78,12 +78,12 @@ Shader "CoastalSanctuary/AfterlightSky"
             float forward = pow(max(dot(d, sun), 0.0), 11.0);
             float air = exp(-(5.6 + 4.5 * blue) * h);
 
-            float3 horizon = lerp(float3(0.96, 0.44, 0.27), float3(1.12, 1.02, 0.88), day);
-            horizon = lerp(horizon, float3(0.94, 0.62, 0.48), dusk * 0.42 * (1.0 - night));
-            horizon = lerp(horizon, float3(0.069, 0.108, 0.209), night);
+            float3 horizon = lerp(float3(1.18, 0.64, 0.42), float3(1.42, 1.28, 1.10), day);
+            horizon = lerp(horizon, float3(1.15, 0.78, 0.60), dusk * 0.42 * (1.0 - night));
+            horizon = lerp(horizon, float3(0.085, 0.135, 0.255), night);
 
-            float3 zenith = lerp(float3(0.012, 0.042, 0.165), float3(0.085, 0.205, 0.365), day);
-            zenith = lerp(zenith, float3(0.006, 0.012, 0.048), night);
+            float3 zenith = lerp(float3(0.055, 0.135, 0.34), float3(0.24, 0.47, 0.80), day);
+            zenith = lerp(zenith, float3(0.012, 0.024, 0.075), night);
 
             float3 col = lerp(zenith, horizon, air);
             col += (1.0 - night) * float3(0.88, 0.45, 0.18) * glow * exp(-6.2 * h);
@@ -113,12 +113,12 @@ Shader "CoastalSanctuary/AfterlightSky"
                 float opacity = sheet * envelope;
                 float lining = exp(-abs(n - 0.63) * 20.0) * max(0.0, slope) * exp(-max(0.0, farLight - 0.5) * 9.0);
 
-                float3 low = lerp(float3(0.045, 0.058, 0.135), float3(0.22, 0.29, 0.44), day);
-                float3 high = lerp(float3(0.32, 0.17, 0.24), float3(1.02, 0.90, 0.82), day);
-                high = lerp(high, float3(1.18, 0.95, 0.76), day * glow);
-                high = lerp(high, float3(0.86, 0.42, 0.25), dusk * glow);
-                low = lerp(low, float3(0.012, 0.020, 0.058), night);
-                high = lerp(high, float3(0.072, 0.118, 0.245), night);
+                float3 low = lerp(float3(0.14, 0.18, 0.32), float3(0.46, 0.54, 0.72), day);
+                float3 high = lerp(float3(0.68, 0.42, 0.46), float3(1.38, 1.24, 1.10), day);
+                high = lerp(high, float3(1.48, 1.26, 1.04), day * glow);
+                high = lerp(high, float3(1.12, 0.64, 0.42), dusk * glow);
+                low = lerp(low, float3(0.025, 0.038, 0.095), night);
+                high = lerp(high, float3(0.11, 0.175, 0.34), night);
 
                 float3 puff = lerp(low, high, 0.16 + 0.58 * scatter + 0.26 * (1.0 - sheet));
                 puff += lerp(float3(1.0, 0.58, 0.30), float3(0.34, 0.58, 1.0), night) * lining
@@ -172,7 +172,7 @@ Shader "CoastalSanctuary/AfterlightSky"
             float groundBlend = 1.0 - smoothstep(-0.08, 0.02, d.y);
             col = lerp(col, horizon * 0.48, groundBlend);
 
-            return float4(max(col * _Exposure, 0.0) * 1024.0, 1.0);
+            return float4(max(col * _Exposure, 0.0) * 1450.0, 1.0);
         }
 
         float4 skyScreen(float4 pixel : SV_POSITION) : SV_Target
