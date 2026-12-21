@@ -138,32 +138,42 @@ namespace CoastalSanctuary.Editor
         [MenuItem("Tools/Coastal Sanctuary/Animate Selected Heroes")]
         static void Bind()
         {
-            var controller = BuildOrLoadController(false);
+            RuntimeAnimatorController generic = null;
+            var humanoid = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(
+                HumanoidAnimationControllerBuilder.ControllerPath);
 
             foreach (var model in Selection.gameObjects)
             {
                 if (EditorUtility.IsPersistent(model))
                     continue;
 
-                var rig = new Rig(model);
-
-                if (!controller.animationClips.Any(c =>
-                    AnimationUtility.GetCurveBindings(c)
-                        .Any(b => b.path == rig.paths[0])))
+                var a = model.GetComponent<Animator>();
+                RuntimeAnimatorController controller;
+                // WHY: Clearing a Humanoid avatar loses foot IK and the bone map used by HeroVisualUpgrader.
+                if (a && a.avatar && a.avatar.isHuman)
                 {
-                    throw new InvalidOperationException(
-                        "Select the imported hero root: " + model.name);
+                    if (!a.avatar.isValid || !humanoid)
+                    {
+                        Debug.LogWarning("Missing valid avatar or Humanoid controller for " + model.name, model);
+                        continue;
+                    }
+                    controller = humanoid;
+                }
+                else
+                {
+                    var rig = new Rig(model);
+                    controller = generic ??= BuildOrLoadController(false);
+                    if (!controller.animationClips.Any(c =>
+                        AnimationUtility.GetCurveBindings(c)
+                            .Any(b => b.path == rig.paths[0])))
+                    {
+                        throw new InvalidOperationException(
+                            "Select the imported hero root: " + model.name);
+                    }
+                    if (!a) a = Undo.AddComponent<Animator>(model);
                 }
 
-                var a = model.GetComponent<Animator>()
-                    ?? Undo.AddComponent<Animator>(model);
-
                 Undo.RecordObject(a, "Bind hero animations");
-
-                // WHY: Humanoid avatars can discard direct transform curves.
-                if (a.avatar && a.avatar.isHuman)
-                    a.avatar = null;
-
                 a.applyRootMotion = false;
                 a.runtimeAnimatorController = controller;
 

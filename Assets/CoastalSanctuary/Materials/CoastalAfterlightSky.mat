@@ -27,7 +27,7 @@ Material:
     m_Floats:
     - _CloudCover: 0.48
     - _Day: 1
-    - _Dusk: 0.074074075
+    - _Dusk: 0.30968517
     - _Exposure: 0.8982445
     - _Night: 0
     m_Colors:

@@ -307,6 +307,14 @@ namespace CoastalSanctuary.Runtime
             _lastShowcaseInputFrame = Time.frameCount;
         }
 
+        public void AlignAfterTeleport(float yaw)
+        {
+            gameplayYaw = WrapAngle(yaw);
+            _snapPending = true;
+            _skipMouseDelta = true;
+            _shakeAmount = 0f;
+        }
+
         public void AddShake(float amount)
         {
             if (ReducedMotion || amount <= 0f || !float.IsFinite(amount))

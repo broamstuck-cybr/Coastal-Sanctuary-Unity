@@ -26,6 +26,7 @@ Shader "CoastalSanctuary/SanctuaryWorldGlass"
 
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma require cubearray
             #pragma vertex vert
             #pragma fragment frag
 

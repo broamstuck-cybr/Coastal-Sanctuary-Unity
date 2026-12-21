@@ -39,7 +39,7 @@ Material:
     - _MetalRoughness: 0.28
     - _OutlineWidth: 0.85
     - _RimPower: 3.5
-    - _RimStrength: 0.32
+    - _RimStrength: 0.41
     - _ShadowSmooth: 0.085
     - _ShadowThreshold: 0.48
     - _SurfaceMode: 0
@@ -51,6 +51,6 @@ Material:
     - _HairSpecColor: {r: 1, g: 0.88, b: 0.76, a: 1}
     - _OutlineColor: {r: 0.35, g: 0.19, b: 0.16, a: 1}
     - _RimColor: {r: 1, g: 0.87, b: 0.74, a: 1}
-    - _ShadowColor: {r: 0.92, g: 0.69, b: 0.61, a: 1}
+    - _ShadowColor: {r: 0.98, g: 0.89, b: 0.91, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

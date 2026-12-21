@@ -48,6 +48,7 @@ Shader "CoastalSanctuary/AfterlightWater"
             HLSLPROGRAM
 
             #pragma target 4.5
+            #pragma require cubearray
             #pragma vertex WaterVertex
             #pragma fragment WaterFragment
             #pragma multi_compile_instancing
@@ -55,6 +56,7 @@ Shader "CoastalSanctuary/AfterlightWater"
             #include "CoastalHDRP.hlsl"
 
             float _SanctuaryWind;
+            float _SanctuaryRain;
             float _SanctuaryNight;
 
             CBUFFER_START(UnityPerMaterial)
@@ -94,6 +96,23 @@ Shader "CoastalSanctuary/AfterlightWater"
                 float3 p3 = frac(float3(p.xyx) * 0.1031);
                 p3 += dot(p3, p3.yzx + 33.33);
                 return frac((p3.x + p3.y) * p3.z);
+            }
+
+            float2 DropSlope(float2 uv, float rain, float pixelWidth)
+            {
+                float2 cell = floor(uv);
+                float seed = WaterHash(cell);
+                float cycle = _Time.y * (1.3 + 0.7 * rain) + seed * 11.0;
+                float age = frac(cycle);
+                float2 jitter = float2(WaterHash(cell + floor(cycle)), WaterHash(cell.yx - floor(cycle)));
+                float2 delta = frac(uv) - 0.5 - (jitter - 0.5) * 0.29;
+                float r = length(delta);
+                float d = r - age * 0.31;
+                float width = 0.021 + pixelWidth * 0.5;
+                float crest = exp2(-d * d / (width * width));
+                float trough = exp2(-pow(abs(d + 0.045) / width, 2.0));
+                float fade = smoothstep(0.0, 0.11, age) * (1.0 - smoothstep(0.48, 1.0, age));
+                return delta / max(r, 0.001) * (crest - 0.62 * trough) * fade * step(seed, rain);
             }
 
             float WaterNoise(float2 p)
@@ -340,6 +359,13 @@ Shader "CoastalSanctuary/AfterlightWater"
 
                 slope *= _WaveHeight * _WaveScale
                       * (1.0 - 0.76 * smoothstep(0.28, 1.55, footprint));
+
+                float rain = saturate(_SanctuaryRain);
+                float2 dropUV = positionWS.xz * 1.55;
+                float pixelWidth = max(length(ddx(dropUV)), length(ddy(dropUV)));
+                if (rain > 0.001 && pixelWidth < 0.13)
+                    slope += DropSlope(dropUV, rain, pixelWidth) * (0.105 + 0.085 * rain)
+                           * (1.0 - smoothstep(0.025, 0.13, pixelWidth));
 
                 float3 N =
                     normalize(float3(-slope.x, 1.0, -slope.y));

@@ -34,9 +34,9 @@ Material:
     m_Colors:
     - _DeepColor: {r: 0.025, g: 0.12999997, b: 0.31999996, a: 1}
     - _FoamColor: {r: 0.82, g: 0.98, b: 1, a: 1}
-    - _HorizonColor: {r: 0.7890266, g: 0.8446733, b: 0.88003373, a: 1}
+    - _HorizonColor: {r: 0.8308172, g: 0.7983402, b: 0.78464204, a: 1}
     - _ShallowColor: {r: 0.15999997, g: 0.72, b: 0.78, a: 1}
-    - _SkyReflectColor: {r: 0.4154267, g: 0.6189838, b: 0.807804, a: 1}
+    - _SkyReflectColor: {r: 0.4145687, g: 0.5966753, b: 0.7923596, a: 1}
     - _SunDir: {r: 0.6306232, g: 0.37248635, b: 0.6808585, a: 0}
     - _SunSpecColor: {r: 2.5, g: 1.62, b: 0.82, a: 1}
   m_BuildTextureStacks: []

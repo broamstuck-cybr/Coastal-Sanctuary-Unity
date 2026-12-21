@@ -2063,6 +2063,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma require cubearray
             #pragma multi_compile_instancing
             #pragma vertex CS_ForwardVertex
             #pragma fragment CS_ForwardFragment
@@ -2081,6 +2082,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma require cubearray
             #pragma multi_compile_instancing
             #pragma vertex CS_ForwardVertex
             #pragma fragment CS_DepthFragment
@@ -2099,6 +2101,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma require cubearray
             #pragma multi_compile_instancing
             #pragma vertex CS_ForwardVertex
             #pragma fragment CS_ShadowFragment

@@ -29,8 +29,8 @@ namespace CoastalSanctuary.Runtime
         private const float BlinkCloseTime = 0.085f;
         private const float BlinkHoldTime = 0.035f;
         private const float BlinkOpenTime = 0.145f;
-        private const float MaxYaw = 45f;
-        private const float MaxPitch = 25f;
+        private const float MaxYaw = 17f;
+        private const float MaxPitch = 9f;
 
         private enum Surface
         {
@@ -81,7 +81,7 @@ namespace CoastalSanctuary.Runtime
 
         private static readonly string[] HairNames =
         {
-            "hair", "bangs", "braid", "lock", "moonlight", "pearl"
+            "hair", "bangs", "braid", "lock", "moonlight", "pearl", "silver"
         };
 
         private static readonly string[] MetalNames =
@@ -94,17 +94,12 @@ namespace CoastalSanctuary.Runtime
         private static readonly string[] AlphaCutoutNames =
         {
             "eyeline", "eyelash", "lash", "brow", "iris",
-            "highlight", "extra", "chiffon"
+            "highlight", "extra", "chiffon", "mastuge", "_trans", "_zwrite"
         };
 
         private static readonly string[] SwayNames =
         {
             "hair", "ribbon", "silk", "skirt", "cape"
-        };
-
-        private static readonly string[] BlinkNames =
-        {
-            "Blink", "Fcl_EYE_Close", "blink"
         };
 
         private readonly struct Palette
@@ -136,18 +131,18 @@ namespace CoastalSanctuary.Runtime
         private static readonly Palette[] Palettes =
         {
             new Palette(
-                new Color(0.92f, 0.69f, 0.61f),
+                new Color(0.98f, 0.89f, 0.91f),
                 new Color(0.73f, 0.43f, 0.37f),
                 new Color(1.00f, 0.87f, 0.74f),
                 new Color(0.35f, 0.19f, 0.16f),
-                0.32f, 0.85f),
+                0.41f, 0.85f),
 
             new Palette(
-                new Color(0.57f, 0.53f, 0.68f),
+                new Color(0.85f, 0.78f, 0.94f),
                 new Color(0.34f, 0.29f, 0.48f),
                 new Color(0.91f, 0.87f, 1.00f),
                 new Color(0.16f, 0.13f, 0.23f),
-                0.58f, 1.15f),
+                0.67f, 1.15f),
 
             new Palette(
                 new Color(0.69f, 0.75f, 0.91f),
@@ -157,11 +152,11 @@ namespace CoastalSanctuary.Runtime
                 0.42f, 0.0f),
 
             new Palette(
-                new Color(0.53f, 0.62f, 0.76f),
+                new Color(0.86f, 0.82f, 0.96f),
                 new Color(0.28f, 0.35f, 0.52f),
                 new Color(0.73f, 0.87f, 1.00f),
                 new Color(0.10f, 0.15f, 0.24f),
-                0.46f, 1.20f),
+                0.58f, 1.20f),
 
             new Palette(
                 new Color(0.91f, 0.65f, 0.29f),
@@ -201,6 +196,7 @@ namespace CoastalSanctuary.Runtime
             public SkinnedMeshRenderer Renderer;
             public Mesh Mesh;
             public int Index;
+            public float ClosedWeight;
             public float OriginalWeight;
             public float AppliedWeight;
             public bool Applied;
@@ -252,6 +248,17 @@ namespace CoastalSanctuary.Runtime
         private readonly PoseBone rightLowerArmPose = new();
         private readonly PoseBone rightHandPose = new();
         private readonly PoseBone spinePose = new();
+        private readonly PoseBone waistPose = new();
+        private readonly PoseBone leftShoulderPose = new();
+        private readonly PoseBone rightShoulderPose = new();
+        private Vector3 chestRest;
+        private Vector3 chestRaised;
+        private bool raisedChest;
+        private Vector2 requestedMotion;
+        private Vector2 motion;
+        private int motionFrame = -1;
+        private Camera gazeCamera;
+        private Avatar runtimeAvatar;
         private Transform leftUpperArmBone;
         private Transform rightUpperArmBone;
         private Transform leftLowerArmBone;
@@ -298,6 +305,10 @@ namespace CoastalSanctuary.Runtime
             if (!animator)
                 animator = GetComponentInChildren<Animator>(true);
 
+            if (Application.isPlaying && animator && !animator.avatar && HeroName == "Lyra"
+                && animator.runtimeAnimatorController && animator.runtimeAnimatorController.name == "CoastalHumanoidController")
+                BindLyraAvatar();
+
             if (!head)
                 head = ResolveBone(HumanBodyBones.Head, "head");
 
@@ -310,11 +321,16 @@ namespace CoastalSanctuary.Runtime
             if (!rightHandBone)
                 rightHandBone = ResolveHand(false);
 
-            leftUpperArmBone = ResolveBoneByNames("J_Bip_L_UpperArm", "LeftUpperArm", "upperarm_l");
-            rightUpperArmBone = ResolveBoneByNames("J_Bip_R_UpperArm", "RightUpperArm", "upperarm_r");
-            leftLowerArmBone = ResolveBoneByNames("J_Bip_L_LowerArm", "LeftLowerArm", "lowerarm_l");
-            rightLowerArmBone = ResolveBoneByNames("J_Bip_R_LowerArm", "RightLowerArm", "lowerarm_r");
-            spineBone = ResolveBoneByNames("J_Bip_C_UpperChest", "J_Bip_C_Chest", "J_Bip_C_Spine");
+            leftUpperArmBone = HumanoidBone(HumanBodyBones.LeftUpperArm) ?? ResolveBoneByNames("J_Bip_L_UpperArm", "LeftUpperArm", "upperarm_l");
+            rightUpperArmBone = HumanoidBone(HumanBodyBones.RightUpperArm) ?? ResolveBoneByNames("J_Bip_R_UpperArm", "RightUpperArm", "upperarm_r");
+            leftLowerArmBone = HumanoidBone(HumanBodyBones.LeftLowerArm) ?? ResolveBoneByNames("J_Bip_L_LowerArm", "LeftLowerArm", "lowerarm_l");
+            rightLowerArmBone = HumanoidBone(HumanBodyBones.RightLowerArm) ?? ResolveBoneByNames("J_Bip_R_LowerArm", "RightLowerArm", "lowerarm_r");
+            spineBone = HumanoidBone(HumanBodyBones.UpperChest) ?? HumanoidBone(HumanBodyBones.Chest)
+                ?? ResolveBoneByNames("J_Bip_C_UpperChest", "J_Bip_C_Chest", "J_Bip_C_Spine");
+            waistPose.Bone = HumanoidBone(HumanBodyBones.Spine) ?? ResolveBoneByNames("J_Bip_C_Spine");
+            if (waistPose.Bone == spineBone) waistPose.Bone = null;
+            leftShoulderPose.Bone = HumanoidBone(HumanBodyBones.LeftShoulder) ?? ResolveBoneByNames("J_Bip_L_Shoulder");
+            rightShoulderPose.Bone = HumanoidBone(HumanBodyBones.RightShoulder) ?? ResolveBoneByNames("J_Bip_R_Shoulder");
 
             leftUpperArmPose.Bone = leftUpperArmBone;
             rightUpperArmPose.Bone = rightUpperArmBone;
@@ -352,6 +368,42 @@ namespace CoastalSanctuary.Runtime
 
             blinkTimer = UnityEngine.Random.Range(3.5f, 5.2f);
             windTime = UnityEngine.Random.Range(0f, 6.283185f);
+        }
+
+        private void BindLyraAvatar()
+        {
+            // WHY: Lyra's GLB has a full J_Bip skeleton but no Avatar. Build from a detached rest pose without moving the active hero.
+            var root = new GameObject(animator.name) { hideFlags = HideFlags.HideAndDontSave };
+            var copies = new Dictionary<Transform, Transform> { [animator.transform] = root.transform };
+            var bones = new List<(Transform, HumanBodyBones)>(22);
+            foreach (var bone in rigTransforms)
+            {
+                if (!bone.name.StartsWith("J_Bip_", StringComparison.Ordinal)) continue;
+                string key = bone.name.Substring(6).Replace("C_", "").Replace("L_", "Left")
+                    .Replace("R_", "Right").Replace("ToeBase", "Toes");
+                if (Enum.TryParse(key, out HumanBodyBones id) && bone.IsChildOf(animator.transform))
+                    bones.Add((Copy(bone), id));
+            }
+
+            if (bones.Count == 22)
+                runtimeAvatar = UniHumanoid.HumanoidLoader.BuildHumanAvatarFromMap(root.transform, bones);
+            Destroy(root);
+            if (runtimeAvatar && runtimeAvatar.isValid && runtimeAvatar.isHuman)
+            {
+                animator.avatar = runtimeAvatar;
+                animator.Rebind();
+            }
+
+            Transform Copy(Transform source)
+            {
+                if (copies.TryGetValue(source, out var existing)) return existing;
+                var copy = new GameObject(source.name).transform;
+                copy.SetParent(Copy(source.parent), false);
+                copy.SetLocalPositionAndRotation(source.localPosition, source.localRotation);
+                copy.localScale = source.localScale;
+                copies.Add(source, copy);
+                return copy;
+            }
         }
 
         public void UpgradeMaterials(string editorAssetFolder = null)
@@ -520,7 +572,9 @@ namespace CoastalSanctuary.Runtime
                 ? Color.Lerp(palette.Rim, new Color(1f, 0.94f, 0.75f), 0.35f)
                 : palette.Rim;
 
-            bool isCutout = ContainsAny(sourceName, AlphaCutoutNames)
+            float savedCutoff = source && source.shader == material.shader ? source.GetFloat(CutoffId) : 0f;
+            bool isCutout = savedCutoff > 0.1f
+                || ContainsAny(sourceName, AlphaCutoutNames)
                 || (source != null && (source.renderQueue >= 2450
                     || source.IsKeywordEnabled("_ALPHATEST_ON")
                     || source.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT")));
@@ -528,7 +582,9 @@ namespace CoastalSanctuary.Runtime
             bool isChiffon = sourceName.IndexOf("chiffon", StringComparison.OrdinalIgnoreCase) >= 0;
 
             float outlineWidth = isCutout ? 0.0f : palette.OutlineWidth;
-            float cutoff = isCutout ? (isChiffon ? 0.12f : 0.35f) : 0.01f;
+            float cutoff = savedCutoff > 0.1f
+                ? savedCutoff
+                : isCutout ? (isChiffon ? 0.12f : 0.35f) : 0.01f;
             float cull = (isCutout || surface == Surface.HairAniso || surface == Surface.SilkCloth) ? 0.0f : 2.0f;
 
             SetColor(material, ShadowColorId, palette.Shadow);
@@ -568,6 +624,9 @@ namespace CoastalSanctuary.Runtime
 
         private static Surface Classify(string materialName)
         {
+            if (materialName.IndexOf("hair_wear", StringComparison.OrdinalIgnoreCase) >= 0)
+                return Surface.SilkCloth;
+
             if (materialName.IndexOf("mouth", StringComparison.OrdinalIgnoreCase) >= 0
                 || materialName.IndexOf("eyeline", StringComparison.OrdinalIgnoreCase) >= 0
                 || materialName.IndexOf("eyelash", StringComparison.OrdinalIgnoreCase) >= 0
@@ -778,9 +837,27 @@ namespace CoastalSanctuary.Runtime
             gazeWeight = Mathf.Clamp01(weight);
         }
 
+        public void SetMotion(float speedFraction, float turnDegreesPerSecond, bool grounded)
+        {
+            motionFrame = Time.frameCount;
+            float stride = grounded ? Mathf.Clamp01(speedFraction) : 0f;
+            requestedMotion = new Vector2(stride, Mathf.Clamp(turnDegreesPerSecond / 290f, -1f, 1f) * stride);
+        }
+
         private void CacheBlinkBindings()
         {
             blinkBindings.Clear();
+            var proxy = GetComponentInChildren<VRM.VRMBlendShapeProxy>(true);
+            if (proxy && proxy.BlendShapeAvatar)
+            {
+                AddPreset(VRM.BlendShapePreset.Blink);
+                if (blinkBindings.Count == 0)
+                {
+                    AddPreset(VRM.BlendShapePreset.Blink_L);
+                    AddPreset(VRM.BlendShapePreset.Blink_R);
+                }
+                if (blinkBindings.Count > 0) return;
+            }
 
             foreach (SkinnedMeshRenderer renderer
                      in GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -790,25 +867,42 @@ namespace CoastalSanctuary.Runtime
                 if (!mesh || mesh.blendShapeCount == 0)
                     continue;
 
-                int index = -1;
-
-                foreach (string name in BlinkNames)
+                int both = -1, left = -1, right = -1;
+                for (int i = 0; i < mesh.blendShapeCount; i++)
                 {
-                    index = mesh.GetBlendShapeIndex(name);
-
-                    if (index >= 0)
-                        break;
+                    string key = mesh.GetBlendShapeName(i).ToLowerInvariant().Replace("_", "").Replace(".", "");
+                    switch (key)
+                    {
+                        case "blink": case "eyeblink": case "eyeclose": case "fcleyeclose": case "まばたき": both = i; break;
+                        case "blinkl": case "eyeblinkleft": case "fcleyeclosel": left = i; break;
+                        case "blinkr": case "eyeblinkright": case "fcleyecloser": right = i; break;
+                    }
                 }
 
-                if (index < 0)
-                    continue;
-
-                blinkBindings.Add(new BlinkBinding
+                if (both >= 0) Add(renderer, both, 100f);
+                else
                 {
-                    Renderer = renderer,
-                    Mesh = mesh,
-                    Index = index
-                });
+                    Add(renderer, left, 100f);
+                    Add(renderer, right, 100f);
+                }
+            }
+
+            void AddPreset(VRM.BlendShapePreset preset)
+            {
+                var clip = proxy.BlendShapeAvatar.GetClip(preset);
+                if (!clip || clip.Values == null) return;
+                foreach (var value in clip.Values)
+                {
+                    var node = string.IsNullOrEmpty(value.RelativePath) ? proxy.transform : proxy.transform.Find(value.RelativePath);
+                    if (node) Add(node.GetComponent<SkinnedMeshRenderer>(), value.Index, value.Weight);
+                }
+            }
+
+            void Add(SkinnedMeshRenderer renderer, int index, float weight)
+            {
+                if (!renderer || !renderer.sharedMesh || index < 0 || index >= renderer.sharedMesh.blendShapeCount
+                    || weight <= 0f || blinkBindings.Exists(b => b.Renderer == renderer && b.Index == index)) return;
+                blinkBindings.Add(new BlinkBinding { Renderer = renderer, Mesh = renderer.sharedMesh, Index = index, ClosedWeight = weight });
             }
         }
 
@@ -883,7 +977,8 @@ namespace CoastalSanctuary.Runtime
             else if (animator.isInitialized)
             {
                 AnimatorStateInfo state = animator.GetCurrentAnimatorStateInfo(0);
-                if (IsGoddess && state.IsName("SkillQ"))
+                ApplyUpperBody(state, deltaTime);
+                if (state.IsName("SkillQ"))
                     ApplyCastingArc(state.normalizedTime);
                 else if (boundWeapon && boundWeapon.gameObject.activeInHierarchy &&
                     state.IsName("Locomotion") && !animator.IsInTransition(0))
@@ -898,6 +993,54 @@ namespace CoastalSanctuary.Runtime
                 UpdateBlink(deltaTime);
 
             UpdateFaceVectors();
+        }
+
+        private void ApplyUpperBody(AnimatorStateInfo state, float dt)
+        {
+            var target = motionFrame == Time.frameCount && state.IsName("Locomotion")
+                ? requestedMotion : Vector2.zero;
+            motion = Vector2.Lerp(motion, target, 1f - Mathf.Exp(-10f * dt));
+            float stride = Mathf.Sin(state.normalizedTime * Mathf.PI * 2f) * motion.x;
+            float breath = Mathf.Sin(Time.time * 1.76f) * (1f - 0.55f * motion.x);
+            Vector3 cast = CastPosture(state);
+            if (animator.IsInTransition(0))
+            {
+                float blend = animator.GetAnimatorTransitionInfo(0).normalizedTime;
+                cast = Vector3.Lerp(cast, CastPosture(animator.GetNextAnimatorStateInfo(0)), blend);
+            }
+
+            // WHY: Counter-rotate above the hip joint so the Animator's planted feet and pelvis remain untouched.
+            Offset(waistPose, new Vector3(0f, stride * 2.3f, 1.5f * stride - 3.4f * motion.y));
+            Offset(spinePose, cast + new Vector3(-0.85f * breath, -1.4f * stride, -0.8f * stride - 2f * motion.y));
+            Offset(leftShoulderPose, new Vector3(0f, 0f, 2.2f - 0.65f * breath + cast.x * 0.30f));
+            Offset(rightShoulderPose, new Vector3(0f, 0f, -1.3f + 0.55f * breath - cast.x * 0.55f));
+
+            if (spineBone)
+            {
+                chestRest = spineBone.localPosition;
+                spineBone.position += transform.up * (0.0024f * breath);
+                chestRaised = spineBone.localPosition;
+                raisedChest = true;
+            }
+
+            void Offset(PoseBone pose, Vector3 angles)
+            {
+                if (!pose.Bone) return;
+                var basis = transform.rotation * (reverseFacing ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity);
+                var local = Quaternion.Inverse(pose.Bone.rotation) * basis;
+                pose.Apply(pose.Bone.localRotation * local * Quaternion.Euler(angles) * Quaternion.Inverse(local));
+            }
+        }
+
+        private static Vector3 CastPosture(AnimatorStateInfo state)
+        {
+            float t = Mathf.Clamp01(state.normalizedTime);
+            float open = Mathf.SmoothStep(0f, 1f, t / 0.34f) * Mathf.SmoothStep(1f, 0f, (t - 0.56f) / 0.44f);
+            if (state.IsName("SkillQ")) return new Vector3(-3f, -8f, 3f) * open;
+            if (state.IsName("SkillX")) return new Vector3(-6f, 5f, -3f) * open;
+            if (state.IsName("SkillE")) return new Vector3(-4.5f, -2f, 1f) * open;
+            if (state.IsName("SkillR")) return new Vector3(-9f, 4f, -2f) * open;
+            return Vector3.zero;
         }
 
         private void ApplyCastingArc(float phase)
@@ -996,9 +1139,17 @@ namespace CoastalSanctuary.Runtime
 
             Transform pivot = head ? head : neck;
             Vector2 desired = Vector2.zero;
-            Vector3 direction = gazeTarget - pivot.position;
+            float weight = gazeWeight;
+            Vector3 target = gazeTarget;
+            if (weight <= 0f || motionFrame != Time.frameCount)
+            {
+                if (!gazeCamera || !gazeCamera.isActiveAndEnabled) gazeCamera = Camera.main;
+                weight = gazeCamera ? 0.58f * (1f - motion.x) : 0f;
+                if (gazeCamera) target = gazeCamera.transform.position;
+            }
+            Vector3 direction = target - pivot.position;
 
-            if (gazeWeight > 0f && direction.sqrMagnitude > 0.0001f)
+            if (weight > 0f && direction.sqrMagnitude > 0.0001f)
             {
                 Vector3 local = transform.InverseTransformDirection(direction.normalized);
                 if (reverseFacing)
@@ -1006,8 +1157,9 @@ namespace CoastalSanctuary.Runtime
                 float yaw = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
                 float pitch = Mathf.Asin(Mathf.Clamp(local.y, -1f, 1f)) * Mathf.Rad2Deg;
 
-                desired.x = Mathf.Clamp(yaw, -MaxYaw, MaxYaw) * gazeWeight;
-                desired.y = Mathf.Clamp(pitch, -MaxPitch, MaxPitch) * gazeWeight;
+                weight *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.05f, 0.65f, local.z));
+                desired.x = Mathf.Clamp(yaw, -MaxYaw, MaxYaw) * weight;
+                desired.y = Mathf.Clamp(pitch, -MaxPitch, MaxPitch) * weight;
             }
 
             float blend = 1f - Mathf.Exp(-gazeResponsiveness * deltaTime);
@@ -1098,7 +1250,7 @@ namespace CoastalSanctuary.Runtime
                     continue;
 
                 binding.OriginalWeight = binding.Renderer.GetBlendShapeWeight(binding.Index);
-                binding.AppliedWeight = Mathf.Lerp(binding.OriginalWeight, 100f, amount);
+                binding.AppliedWeight = Mathf.Lerp(binding.OriginalWeight, Mathf.Max(binding.OriginalWeight, binding.ClosedWeight), amount);
                 binding.Renderer.SetBlendShapeWeight(binding.Index, binding.AppliedWeight);
                 binding.Applied = true;
             }
@@ -1135,6 +1287,12 @@ namespace CoastalSanctuary.Runtime
             leftUpperArmPose.Restore();
             rightUpperArmPose.Restore();
             spinePose.Restore();
+            waistPose.Restore();
+            leftShoulderPose.Restore();
+            rightShoulderPose.Restore();
+            if (raisedChest && spineBone && spineBone.localPosition == chestRaised)
+                spineBone.localPosition = chestRest;
+            raisedChest = false;
             headPose.Restore();
             neckPose.Restore();
 
@@ -1164,6 +1322,9 @@ namespace CoastalSanctuary.Runtime
             RestoreProceduralPose();
 
             gazeAngles = Vector2.zero;
+            gazeWeight = 0f;
+            motion = Vector2.zero;
+            motionFrame = -1;
             blinking = false;
             blinkTimer = UnityEngine.Random.Range(3.5f, 5.2f);
         }
@@ -1171,6 +1332,11 @@ namespace CoastalSanctuary.Runtime
         private void OnDestroy()
         {
             RestoreProceduralPose();
+            if (runtimeAvatar)
+            {
+                if (animator && animator.avatar == runtimeAvatar) animator.avatar = null;
+                Destroy(runtimeAvatar);
+            }
 
             if (materialInstances.Count == 0)
                 return;

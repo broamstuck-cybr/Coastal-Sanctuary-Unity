@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
-using UnityEngine.Rendering.HighDefinition;
 
 namespace CoastalSanctuary.Runtime
 {
@@ -69,12 +67,6 @@ namespace CoastalSanctuary.Runtime
         static readonly float[] Cooldowns = { 0.31f, 7f, 9f, 12f, 20f };
         static readonly float[] Damage = { 18f, 46f, 62f, 85f, 145f };
         static readonly float[] ComboDamage = { 1f, 1.2f, 1.65f };
-        static readonly Color Sapphire = new Color(0.12f, 0.55f, 1f, 1f);
-        static readonly Color[] SkillLight =
-        {
-            Sapphire, new Color(0.09f, 0.88f, 0.94f), new Color(0.45f, 0.57f, 1f),
-            new Color(1f, 0.46f, 0.16f), new Color(1f, 0.78f, 0.28f)
-        };
 
         static readonly int SpeedId = Animator.StringToHash("Speed");
         static readonly int GroundedId = Animator.StringToHash("Grounded");
@@ -130,38 +122,24 @@ namespace CoastalSanctuary.Runtime
         Vector3 originalPosition;
         Quaternion originalRotation;
         Vector3 originalScale;
-        Material effectMaterial;
-        Mesh sphereMesh;
-        bool ownsMaterial;
-
-        CampaignBossDirector boundDirector;
-        MethodInfo hitMethod;
-        ParameterInfo[] hitParameters;
-        object[] hitArguments;
-        MemberInfo campaignMember;
-        Type campaignStateType;
+        HeroVisualUpgrader visual;
+        ElementalMesh fx;
+        Transform liftRoot;
+        Vector3 liftRest;
 
         sealed class Effect
         {
-            public GameObject Root;
-            public TrailRenderer Trail;
-            public Vector3 Origin;
-            public Vector3 Direction;
-            public Vector3 Previous;
-            public float Age;
-            public float Duration;
-            public float Radius;
-            public float Damage;
-            public int Slot;
-            public bool Ranged;
-            public bool Hit;
-            public bool Reverse;
+            public Vector3 Origin, Direction, Center;
+            public float Age, Duration, ImpactAge, Radius, Damage;
+            public int Slot, Combo;
+            public bool Projectile;
         }
 
         readonly List<Effect> effects = new(12);
-        readonly Gradient[] trailColors = new Gradient[SkillLight.Length];
-        readonly AnimationCurve trailWidth = new(new Keyframe(0f, 0.1f),
-            new Keyframe(0.22f, 1f), new Keyframe(1f, 0f));
+        Vector3 warTable = new(0f, 5.2f, -26f);
+        public float LastTravelTime { get; private set; } = float.NegativeInfinity;
+        public bool NearWarTable => Playing && PlayerHp > 0f && (!BossDirector || !BossDirector.IsActive)
+            && (transform.position - warTable).sqrMagnitude <= 4.2f * 4.2f;
 
         bool Playing => ActiveMode == GameScreenMode.Play;
         bool Ranged => partySlot == 1;
@@ -175,6 +153,9 @@ namespace CoastalSanctuary.Runtime
             if (!BossDirector) BossDirector = UnityEngine.Object.FindFirstObjectByType<CampaignBossDirector>();
             if (!WeatherManager) WeatherManager = UnityEngine.Object.FindFirstObjectByType<SanctuaryWeatherManager>();
 
+            // WHY: Prefer the imported landmark, which includes the glTF Z conversion.
+            if (WeatherManager && WeatherManager.TryGetLandmark("RiftBossArena", out var gate))
+                warTable = gate.position;
             ResolveView();
             MaxStamina = Mathf.Max(1f, MaxStamina);
             Stamina = MaxStamina;
@@ -239,7 +220,7 @@ namespace CoastalSanctuary.Runtime
                 {
                     if (keyboard.digit1Key.wasPressedThisFrame) SwapParty(0);
                     if (keyboard.digit2Key.wasPressedThisFrame) SwapParty(1);
-                    if (keyboard.fKey.wasPressedThisFrame) TriggerSitToggle();
+                    if (keyboard.fKey.wasPressedThisFrame && !NearWarTable) TriggerSitToggle();
 
                     if (!Playing) return;
 
@@ -259,6 +240,12 @@ namespace CoastalSanctuary.Runtime
             }
 
             UpdateMovement(keyboard, dt);
+            if (visual)
+            {
+                visual.SetMotion(planarVelocity.magnitude / SprintSpeed, turnVelocity, controller.isGrounded);
+                bool aimed = TryTarget(out Vector3 target);
+                visual.ApplyGaze(target + Vector3.up * 1.45f, aimed ? 1f : 0f);
+            }
             UpdateEffects(dt);
             RefreshWeapon();
         }
@@ -347,8 +334,9 @@ namespace CoastalSanctuary.Runtime
 
             verticalSpeed = Mathf.Max(verticalSpeed - Gravity * dt, -45f);
             float impactSpeed = verticalSpeed;
-            CollisionFlags flags = controller.Move(
-                (planarVelocity + Vector3.up * verticalSpeed) * dt);
+            Vector3 stepTarget = transform.position + (planarVelocity + Vector3.up * verticalSpeed) * dt;
+            if (BossDirector && BossDirector.IsActive) stepTarget = BossDirector.ClampToArena(stepTarget);
+            CollisionFlags flags = controller.Move(stepTarget - transform.position);
 
             if ((flags & CollisionFlags.Above) != 0 && verticalSpeed > 0f)
                 verticalSpeed = 0f;
@@ -512,6 +500,7 @@ namespace CoastalSanctuary.Runtime
             if (HeroModels == null || (uint)heroIndex >= (uint)HeroModels.Length) return;
 
             RestoreAnimatorSpeed();
+            SetCastLift(0f);
             activeHero = heroIndex;
 
             if (heroIndex == RangedHeroIndex) partySlot = 1;
@@ -522,6 +511,7 @@ namespace CoastalSanctuary.Runtime
                     HeroModels[i].SetActive(i == heroIndex);
 
             GameObject model = HeroModels[heroIndex];
+            visual = model ? model.GetComponentInChildren<HeroVisualUpgrader>(true) : null;
             animator = model ? model.GetComponentInChildren<Animator>(true) : null;
             parameters.Clear();
 
@@ -553,50 +543,12 @@ namespace CoastalSanctuary.Runtime
                 animator.SetTrigger(id);
         }
 
-        bool CampaignActive()
-        {
-            var state = SanctuaryGameState.Instance;
-            if (state == null) return false;
-
-            Type type = state.GetType();
-            if (campaignStateType != type)
-            {
-                campaignStateType = type;
-                campaignMember = null;
-                const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public;
-
-                foreach (string name in new[] { "CampaignActive", "IsCampaignActive", "InCampaign" })
-                {
-                    PropertyInfo property = type.GetProperty(name, flags);
-                    if (property != null && property.CanRead && property.PropertyType == typeof(bool))
-                    {
-                        campaignMember = property;
-                        break;
-                    }
-
-                    FieldInfo field = type.GetField(name, flags);
-                    if (field != null && field.FieldType == typeof(bool))
-                    {
-                        campaignMember = field;
-                        break;
-                    }
-                }
-            }
-
-            return campaignMember switch
-            {
-                PropertyInfo property => (bool)property.GetValue(state),
-                FieldInfo field => (bool)field.GetValue(state),
-                _ => false
-            };
-        }
-
         void RefreshWeapon()
         {
             WeaponVisible = ActiveMode switch
             {
                 GameScreenMode.Heroes => ShowcaseTab == 1 || ShowcasePoseActive,
-                GameScreenMode.Play => PlayerHp > 0f && (weaponTimer > 0f || CampaignActive()),
+                GameScreenMode.Play => PlayerHp > 0f && (weaponTimer > 0f || (BossDirector && BossDirector.IsActive)),
                 GameScreenMode.Campaign => true,
                 _ => false
             };
@@ -642,293 +594,410 @@ namespace CoastalSanctuary.Runtime
             SpawnEffect(slot, damage, hit);
         }
 
-        void EnsureEffectResources()
-        {
-            if (effectMaterial) return;
-
-            if (CombatEffectMaterial)
-            {
-                effectMaterial = CombatEffectMaterial;
-                return;
-            }
-
-            Shader shader = Shader.Find("CoastalSanctuary/Particles");
-            if (!shader) return;
-
-            effectMaterial = new Material(shader) { name = "Sanctuary Starlight" };
-            ownsMaterial = true;
-
-            if (effectMaterial.HasProperty("_DstBlend"))
-                effectMaterial.SetFloat("_DstBlend", (float)BlendMode.One);
-        }
-
         void SpawnEffect(int slot, float damage, int hit)
         {
-            EnsureEffectResources();
-
-            Vector3 origin = transform.position + Vector3.up * 1.15f;
+            Vector3 origin = transform.position;
             Vector3 direction = transform.forward;
+            bool aimed = TryTarget(out Vector3 target);
+            Vector3 offset = Vector3.ProjectOnPlane(target - origin, Vector3.up);
+            bool projectile = slot == 1 || (slot == 0 && Ranged);
+            if (aimed && offset.sqrMagnitude > 0.001f && (slot == 2 || slot == 4 || (projectile && Vector3.Dot(direction, offset.normalized) > 0.35f)))
+                direction = offset.normalized;
 
-            if (Ranged && BossDirector && BossDirector.isActiveAndEnabled)
+            float reach = MeleeRange + slot * 0.32f;
+            Vector3 center = slot switch
             {
-                Vector3 aim = BossDirector.transform.position + Vector3.up * 1.1f - origin;
-                if (aim.sqrMagnitude > 0.01f && Vector3.Dot(direction, aim.normalized) > 0.35f)
-                    direction = aim.normalized;
-            }
-
-            var effect = new Effect
-            {
-                Root = new GameObject(Ranged ? "Starlight" : "Sapphire Arc"),
-                Origin = origin,
-                Direction = direction,
-                Previous = origin,
-                Duration = Ranged ? ProjectileRange / Mathf.Max(1f, ProjectileSpeed) : 0.24f,
-                Radius = Ranged ? 0.85f + slot * 0.13f : MeleeRange + slot * 0.32f,
-                Damage = damage,
-                Slot = slot,
-                Ranged = Ranged,
-                Reverse = hit == 1
+                2 => aimed ? target : origin + direction * 6f,
+                4 when Ranged => aimed ? target : origin + direction * 5f,
+                _ => origin
             };
-
-            Transform root = effect.Root.transform;
-            root.position = Ranged ? origin : ArcPosition(effect, 0f);
-
-            if (effectMaterial)
+            float flight = ProjectileRange / Mathf.Max(ProjectileSpeed, 1f);
+            effects.Add(new Effect
             {
-                TrailRenderer trail = effect.Root.AddComponent<TrailRenderer>();
-                effect.Trail = trail;
-                trail.sharedMaterial = effectMaterial;
-                Color accent = SkillLight[slot];
-                trail.time = Ranged ? 0.22f : 0.135f + slot * 0.012f;
-                trail.widthCurve = trailWidth;
-                trail.widthMultiplier = Ranged ? 0.16f : 0.21f + slot * 0.058f;
-                if (trailColors[slot] == null)
+                Slot = slot, Combo = hit, Origin = origin, Center = center, Direction = direction,
+                Duration = projectile ? flight + 0.42f : slot switch
                 {
-                    var spectrum = new Gradient();
-                    spectrum.SetKeys(
-                        new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(accent, 0.32f),
-                            new GradientColorKey(Color.Lerp(accent, Sapphire, 0.6f), 1f) },
-                        new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.84f, 0.3f),
-                            new GradientAlphaKey(0f, 1f) });
-                    trailColors[slot] = spectrum;
-                }
-                trail.colorGradient = trailColors[slot];
-                trail.minVertexDistance = 0.025f;
-                trail.numCornerVertices = 4;
-                trail.numCapVertices = 4;
-                trail.shadowCastingMode = ShadowCastingMode.Off;
-                trail.receiveShadows = false;
-                trail.Clear();
-                trail.emitting = Ranged;
-                if (!Ranged) trail.AddPosition(root.position);
-
-                if (Ranged)
-                {
-                    if (!sphereMesh)
-                    {
-                        GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                        sphereMesh = sphere.GetComponent<MeshFilter>().sharedMesh;
-                        sphere.SetActive(false);
-                        Destroy(sphere);
-                    }
-
-                    root.localScale = Vector3.one * (0.28f + slot * 0.045f);
-                    effect.Root.AddComponent<MeshFilter>().sharedMesh = sphereMesh;
-                    MeshRenderer renderer = effect.Root.AddComponent<MeshRenderer>();
-                    renderer.sharedMaterial = effectMaterial;
-                    renderer.shadowCastingMode = ShadowCastingMode.Off;
-                    renderer.receiveShadows = false;
-
-                    var block = new MaterialPropertyBlock();
-                    Color spark = Color.Lerp(accent, Color.white, 0.12f) * 1.65f;
-                    spark.a = 1f;
-                    block.SetColor("_BaseColor", spark);
-                    renderer.SetPropertyBlock(block);
-
-                    Light glow = effect.Root.AddComponent<Light>();
-                    glow.type = LightType.Point;
-                    effect.Root.AddComponent<HDAdditionalLightData>();
-                    glow.color = accent;
-                    glow.range = 2.5f;
-                    glow.intensity = 660f;
-                    glow.shadows = LightShadows.None;
-                }
-            }
-
-            effects.Add(effect);
+                    0 => 0.38f, 2 => 1.48f, 3 => 6f, _ => 2.15f
+                },
+                Radius = projectile ? (slot == 1 ? 2.25f : 0.85f) : reach,
+                Projectile = projectile, Damage = damage, ImpactAge = -1f
+            });
         }
 
-        static Vector3 ArcPosition(Effect effect, float t)
+        bool TryTarget(out Vector3 point)
         {
-            float halfSweep = effect.Slot == 4 ? 92f : 82f;
-            float angle = Mathf.Lerp(-halfSweep, halfSweep, t) * (effect.Reverse ? -1f : 1f);
-            float crest = Mathf.Sin(t * Mathf.PI);
-            float height = effect.Slot switch
+            point = Vector3.zero;
+            if (!BossDirector || !BossDirector.IsActive || BossDirector.RemainingFoes == 0)
+                return false;
+            point = BossDirector.transform.position;
+            return (point - transform.position).sqrMagnitude <= ProjectileRange * ProjectileRange;
+        }
+
+        void ResolveImpact(Effect e, float lastAge)
+        {
+            if (e.ImpactAge >= 0f) return;
+            if (e.Projectile)
             {
-                1 => 0.22f * crest - 0.4f,
-                2 => Mathf.Lerp(-0.76f, 0.96f, t) + 0.22f * crest,
-                3 => Mathf.Lerp(1.04f, -0.84f, t),
-                4 => Mathf.Sin(t * Mathf.PI * 2f) * 0.65f,
-                _ => crest * 0.42f - 0.18f
-            };
-            Vector3 radial = Quaternion.AngleAxis(angle, Vector3.up) * effect.Direction;
-            return effect.Origin + radial * effect.Radius * (0.7f + 0.18f * crest) + Vector3.up * height;
+                float travel = Mathf.Min(ProjectileRange, e.Age * ProjectileSpeed);
+                Vector3 tip = e.Origin + e.Direction * travel;
+                if (TryTarget(out Vector3 target))
+                {
+                    float along = Mathf.Clamp(Vector3.Dot(target - e.Origin, e.Direction),
+                        Mathf.Min(lastAge * ProjectileSpeed, travel), travel);
+                    Vector3 nearest = e.Origin + e.Direction * along;
+                    if ((target - nearest).sqrMagnitude <= e.Radius * e.Radius)
+                        tip = nearest;
+                    else if (travel < ProjectileRange) return;
+                }
+                else if (travel < ProjectileRange) return;
+                e.Center = tip;
+                e.Duration = e.Age + 0.42f;
+            }
+            else if (e.Age < (e.Slot switch { 2 => 0.39f, 4 => 0.47f, _ => 0.085f })) return;
+
+            e.ImpactAge = e.Age;
+            if (e.Slot == 4 && CameraRig) CameraRig.AddShake(0.26f);
+            if (!BossDirector || !BossDirector.IsActive) return;
+            if (e.Slot == 0 && !e.Projectile &&
+                (!TryTarget(out Vector3 foe) || Vector3.Dot(e.Direction, (foe - e.Origin).normalized) < -0.05f))
+                return;
+
+            bool hit = BossDirector.ApplyPlayerHit(e.Origin, e.Center, e.Radius, e.Damage, e.Slot,
+                e.Projectile || e.Slot == 2 || e.Slot == 4);
+            if (!hit || !BossDirector.IsActive) return;
+
+            hitstop = Mathf.Max(hitstop, e.Slot == 0 ? (e.Combo == 2 ? 0.035f : 0.016f) : 0.065f);
+            if (animator && animator.speed > 0f)
+            {
+                animatorSpeed = animator.speed;
+                animator.speed = 0f;
+            }
         }
 
         void UpdateEffects(float dt)
         {
+            if (effects.Count == 0) return;
+            if (fx == null) fx = new ElementalMesh(CombatEffectMaterial);
+            fx.Begin(view ? view.forward : transform.forward);
+            float lift = 0f;
             for (int i = effects.Count - 1; i >= 0; i--)
             {
-                Effect effect = effects[i];
-                if (!effect.Root)
+                Effect e = effects[i];
+                float lastAge = e.Age;
+                e.Age += dt;
+                ResolveImpact(e, lastAge);
+                // WHY: A killing blow can finish the encounter and teleport during ApplyPlayerHit.
+                if (effects.Count == 0) return;
+                if (e.Age >= e.Duration)
                 {
                     effects.RemoveAt(i);
                     continue;
                 }
-
-                float previousT = effect.Age / effect.Duration;
-                effect.Age += dt;
-                float t = Mathf.Clamp01(effect.Age / effect.Duration);
-                if (!effect.Ranged && effect.Trail)
+                if (e.Slot == 4 && e.Age < 0.92f)
                 {
-                    // WHY: A fast sweep needs more than one sample per frame at low frame rates.
-                    int steps = Mathf.CeilToInt((t - previousT) * 48f);
-                    for (int step = 1; step <= steps; step++)
-                        effect.Trail.AddPosition(ArcPosition(effect, Mathf.Lerp(previousT, t, (float)step / steps)));
+                    float arc = Mathf.Sin(Mathf.PI * e.Age / 0.92f);
+                    lift = 0.48f * arc * arc;
                 }
-                Vector3 position = effect.Ranged
-                    ? effect.Origin + effect.Direction * (ProjectileRange * t)
-                    : ArcPosition(effect, t);
+                fx.Draw(e, transform.position, ProjectileSpeed);
+            }
+            SetCastLift(lift);
+            fx.Flush();
+        }
 
-                effect.Root.transform.position = position;
+        void SetCastLift(float height)
+        {
+            if (liftRoot) liftRoot.localPosition = liftRest;
+            liftRoot = null;
+            if (height <= 0f || HeroModels == null || (uint)activeHero >= HeroModels.Length || !HeroModels[activeHero]) return;
+            Transform model = HeroModels[activeHero].transform;
+            if (model == transform) return;
+            liftRoot = model;
+            liftRest = model.localPosition;
+            model.localPosition = liftRest + Vector3.up * height;
+        }
 
-                if (!effect.Hit && BossDirector && BossDirector.isActiveAndEnabled)
+        // WHY: Batch all ribbons, facets and ballistic particles into one additive draw per frame.
+        sealed class ElementalMesh : IDisposable
+        {
+            const float Tau = Mathf.PI * 2f;
+            static readonly Color Blue = new(0.08f, 0.43f, 2.8f);
+            static readonly Color Cyan = new(0.12f, 2.3f, 2.55f);
+            static readonly Color Gold = new(3.2f, 1.55f, 0.26f);
+            static readonly Color Violet = new(0.76f, 0.16f, 2.7f);
+            static readonly Vector3 Up = Vector3.up;
+            readonly List<Vector3> vertices = new(8192);
+            readonly List<Vector2> uv = new(8192);
+            readonly List<Color> colors = new(8192);
+            readonly List<int> indices = new(12288);
+            readonly GameObject root;
+            readonly Mesh mesh;
+            readonly Material material;
+            readonly Texture2D ramp;
+            Vector3 sight;
+
+            public ElementalMesh(Material template)
+            {
+                Shader shader = template && template.shader.name == "CoastalSanctuary/Particles"
+                    ? template.shader : Shader.Find("CoastalSanctuary/Particles");
+                if (!shader)
                 {
-                    Vector3 target = BossDirector.transform.position + Vector3.up * 1.1f;
-                    Vector3 offset = target - effect.Origin;
-                    bool contact;
+                    Debug.LogError("Missing CoastalSanctuary/Particles shader.");
+                    return;
+                }
+                ramp = new Texture2D(64, 1, TextureFormat.RGBA32, false, true)
+                    { name = "Starlight falloff", wrapMode = TextureWrapMode.Clamp };
+                for (int x = 0; x < 64; x++)
+                {
+                    float d = Mathf.Abs(x / 31.5f - 1f);
+                    float alpha = 0.72f * Mathf.Exp(-100f * d * d) + 0.28f * (1f-d) * (1f-d);
+                    ramp.SetPixel(x, 0, new Color(1f, 1f, 1f, alpha));
+                }
+                ramp.Apply(false, true);
+                material = new Material(shader) { name = "Starlight additive" };
+                material.SetTexture("_BaseMap", ramp);
+                material.SetFloat("_DstBlend", (float)BlendMode.One);
+                root = new GameObject("Elemental effects");
+                mesh = new Mesh { name = "Elemental ribbons" };
+                mesh.MarkDynamic();
+                root.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = root.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+            }
 
-                    if (effect.Ranged)
+            public void Dispose()
+            {
+                if (root) Destroy(root);
+                if (mesh) Destroy(mesh);
+                if (material) Destroy(material);
+                if (ramp) Destroy(ramp);
+            }
+
+            public void Begin(Vector3 forward)
+            {
+                sight = forward;
+                vertices.Clear();
+                uv.Clear();
+                colors.Clear();
+                indices.Clear();
+            }
+
+            public void Flush()
+            {
+                if (!mesh) return;
+                mesh.Clear();
+                if (vertices.Count == 0) return;
+                mesh.SetVertices(vertices);
+                mesh.SetUVs(0, uv);
+                mesh.SetColors(colors);
+                mesh.SetTriangles(indices, 0);
+            }
+
+            static Vector3 Polar(float a) => new(Mathf.Cos(a), 0f, Mathf.Sin(a));
+            static float Fade(float t) => Mathf.Clamp01(1f - t) * Mathf.Clamp01(8f * t);
+
+            void Band(Vector3 a, Vector3 b, Vector3 da, Vector3 db, Color color, float alpha,
+                bool solid = false)
+            {
+                int n = vertices.Count;
+                vertices.Add(a - da); vertices.Add(a + da);
+                vertices.Add(b - db); vertices.Add(b + db);
+                color.a = Mathf.Clamp01(alpha);
+                for (int j = 0; j < 4; j++)
+                {
+                    colors.Add(color);
+                    uv.Add(new Vector2(solid ? 0.5f : j % 2, 0.5f));
+                }
+                indices.Add(n); indices.Add(n+1); indices.Add(n+2);
+                indices.Add(n+2); indices.Add(n+1); indices.Add(n+3);
+            }
+
+            void Beam(Vector3 a, Vector3 b, float width, Color color, float alpha)
+            {
+                Vector3 side = Vector3.Cross(sight, b - a).normalized * width;
+                Band(a, b, side, side, color, alpha);
+            }
+
+            void Star(Vector3 p, float size, Color color, float alpha)
+            {
+                Vector3 side = Vector3.Cross(sight, Up).normalized * size * 0.46f;
+                Band(p - Up*size, p, Vector3.zero, side, color, alpha, true);
+                Band(p, p + Up*size, side, Vector3.zero, color, alpha, true);
+                Beam(p-side*2f, p+side*2f, size*0.34f, color, alpha);
+            }
+
+            void Ring(Vector3 p, float radius, float width, Color c, float alpha,
+                float roll = 0f, float phase = 0f)
+            {
+                Quaternion rotation = Quaternion.Euler(0f, phase, roll);
+                Vector3 prev = rotation * Vector3.right;
+                for (int i = 1; i <= 64; i++)
+                {
+                    Vector3 next = rotation * Polar(i * Tau / 64);
+                    Band(p + prev * radius, p + next * radius, prev * width, next * width, c, alpha);
+                    prev = next;
+                }
+            }
+
+            void Dial(Vector3 p, float radius, float phase, Color color, float alpha)
+            {
+                Ring(p, radius, 0.17f, color, alpha);
+                Ring(p, radius * 0.85f, 0.066f, Gold, alpha);
+                for (int k = 0; k < 24; k++)
+                {
+                    float a = phase + Tau * k / 24;
+                    Vector3 v = Polar(a) * radius;
+                    Beam(p + v * 0.9f, p + v * (k%3 == 0 ? 1.11f : 0.97f), 0.043f, Gold, alpha);
+                    if (k%3 == 0)
+                        Beam(p + v * 0.85f, p + Polar(a + Tau * 0.375f) * radius * 0.85f, 0.048f, color, alpha);
+                }
+            }
+
+            void Burst(Vector3 p, float t, int count, Color tint)
+            {
+                if (t <= 0f || t >= 1f) return;
+                for (int j = 0; j < count; j++)
+                {
+                    Vector3 v = Polar(j * 2.4f) * (0.6f + (j%7)*0.41f) + Up * (1f + j%5 * 0.61f);
+                    Vector3 q = p + v*t - Up*(2.7f*t*t);
+                    Beam(q, q - (v - Up*(5.4f*t))*0.082f, 0.055f*(1f-t), j%3==0 ? Gold : tint, Fade(t));
+                }
+            }
+
+            public void Draw(Effect e, Vector3 hero, float speed)
+            {
+                if (!mesh) return;
+                Vector3 floor = e.Center + Up*0.07f;
+                switch (e.Slot)
+                {
+                    case 0:
+                    case 1: DrawCrescent(e, floor, speed); break;
+                    case 2: DrawStarfall(floor, e.Age, e.Direction); break;
+                    case 3: DrawAegis(hero, e.Age); break;
+                    case 4: DrawVortex(e, floor); break;
+                }
+            }
+
+            void DrawCrescent(Effect e, Vector3 floor, float speed)
+            {
+                float t = e.Age, u = t / e.Duration;
+                bool wave = e.Slot == 1;
+                Vector3 tip = e.ImpactAge >= 0f ? e.Center : e.Origin + e.Direction * (e.Projectile ? t * speed : 0f);
+                float fade = e.ImpactAge < 0f ? 1f : Mathf.Clamp01((e.Duration - t)/0.32f);
+                float radius = wave ? 3.4f : e.Projectile ? 1.45f : MeleeRangeVisual(e);
+                Vector3 pivot = tip - e.Direction * (e.Projectile ? radius : 0f);
+                for (int layer = 0; layer < 3; layer++)
+                {
+                    Vector3 prev = default, prevWidth = default;
+                    for (int i = 0; i <= 38; i++)
                     {
-                        Vector3 segment = position - effect.Previous;
-                        float u = Mathf.Clamp01(Vector3.Dot(target - effect.Previous, segment) /
-                                                Mathf.Max(segment.sqrMagnitude, 0.00001f));
-                        contact = (target - effect.Previous - segment * u).sqrMagnitude
-                                  <= effect.Radius * effect.Radius;
+                        float f = i/38f, crest = Mathf.Sin(f * Mathf.PI);
+                        float sweep = (e.Combo == 1 ? -1f : 1f) * (e.Projectile ? 0f : 112f * (u-0.45f));
+                        Vector3 radial = Quaternion.AngleAxis(sweep + (f-0.5f)*(wave ? 112f : 148f), Up) * e.Direction;
+                        float y = wave ? 0.28f + 0.65f*crest : 1.05f + (f-0.5f)*(e.Combo==1 ? -1.4f : 1.4f);
+                        Vector3 q = pivot + radial * (radius - layer*0.12f) + Up * (y + layer*0.15f);
+                        Vector3 width = (wave ? Up : (radial + Up*0.55f).normalized) *
+                            (crest * (layer==0 ? (wave ? 1.15f : 0.64f) : 0.13f));
+                        Color tint = layer==2 ? (wave ? Color.white : Gold) : layer==1 ? Cyan : wave ? Cyan : Blue;
+                        if (i>0) Band(prev, q, prevWidth, width, tint, fade * (0.45f + 0.55f*crest));
+                        prev = q; prevWidth = width;
+                    }
+                }
+                if (wave && e.ImpactAge < 0f)
+                {
+                    for (int j=0; j<44; j++)
+                    {
+                        float life = Mathf.Repeat(t*3.2f + j*0.618f, 1f);
+                        Vector3 side = Vector3.Cross(Up,e.Direction) * (Mathf.Sin(j*3.71f)*2.6f);
+                        Vector3 q = tip + side - e.Direction*(life*4.7f + 0.17f*side.sqrMagnitude)
+                            + Up*(0.12f + life*(1f-life)*(3f+j%6));
+                        Star(q, 0.04f + 0.02f*(j%4), j%2==0 ? Cyan : Color.white, Fade(life));
+                    }
+                }
+                if (e.ImpactAge >= 0f)
+                {
+                    float impact = (t-e.ImpactAge)/Mathf.Max(0.001f, e.Duration-e.ImpactAge);
+                    if (wave) Ring(floor, 0.5f+impact*3.5f, 0.35f, Cyan, Fade(impact));
+                    Burst(e.Projectile ? floor + Up*0.35f : floor + e.Direction*1.8f + Up, impact,
+                        e.Combo==2 || wave ? 36 : 20, wave ? Cyan : Blue);
+                }
+            }
+
+            void DrawStarfall(Vector3 floor, float t, Vector3 direction)
+            {
+                for (int j=0; j<5; j++)
+                {
+                    float age = t - j*0.124f;
+                    if (age < 0f) continue;
+                    Vector3 p = floor + Polar(j*2.4f)*(j==0 ? 0f : 1.65f);
+                    float flight = age/0.39f;
+                    if (flight < 1f)
+                    {
+                        Vector3 path = Up*12f + Vector3.right*(5.4f+j*0.3f) - direction*4f;
+                        Vector3 q = p + path*(1f-flight*flight);
+                        Vector3 flare = Vector3.Cross(sight, path).normalized;
+                        Band(q, q+path*0.41f, flare*0.67f, Vector3.zero, Violet, 0.84f);
+                        Band(q, q+path*0.29f, flare*0.38f, Vector3.zero, Gold, 1f);
+                        Star(q, 0.54f, Gold, 1f);
                     }
                     else
                     {
-                        contact = t >= 0.32f && offset.sqrMagnitude <= effect.Radius * effect.Radius &&
-                                  Vector3.Dot(effect.Direction, offset.normalized) >= -0.05f;
-                    }
-
-                    if (contact)
-                    {
-                        effect.Hit = true;
-
-                        if (ApplyBossHit(effect, target))
-                        {
-                            hitstop = effect.Slot == 0 ? 0.045f : 0.065f;
-
-                            if (animator && animator.speed > 0f)
-                            {
-                                animatorSpeed = animator.speed;
-                                animator.speed = 0f;
-                            }
-                        }
+                        float impact = (age-0.39f)/0.56f;
+                        Dial(p, 0.28f+impact*2.35f, t+j, j%2==0 ? Gold : Violet, Fade(impact));
+                        Burst(p, impact, 22, new Color(3f,0.52f,0.12f));
                     }
                 }
-
-                effect.Previous = position;
-
-                if (t < 1f && !(effect.Ranged && effect.Hit)) continue;
-
-                if (effect.Trail)
-                {
-                    effect.Trail.emitting = false;
-                    MeshRenderer mesh = effect.Root.GetComponent<MeshRenderer>();
-                    if (mesh) mesh.enabled = false;
-                    Light glow = effect.Root.GetComponent<Light>();
-                    if (glow) glow.enabled = false;
-                }
-
-                Destroy(effect.Root, effect.Trail ? effect.Trail.time : 0f);
-                effects.RemoveAt(i);
             }
-        }
 
-        bool ApplyBossHit(Effect effect, Vector3 point)
-        {
-            if (!BossDirector) return false;
-
-            if (boundDirector != BossDirector)
+            void DrawAegis(Vector3 hero, float t)
             {
-                boundDirector = BossDirector;
-                hitMethod = null;
-
-                foreach (MethodInfo method in BossDirector.GetType().GetMethods(
-                             BindingFlags.Public | BindingFlags.Instance))
+                float glow = Mathf.Clamp01(t*6f) * Mathf.Clamp01((6f-t)*3f);
+                Vector3 p = hero + Up;
+                Ring(p, 1.45f, 0.12f, Gold, glow, 32f, t*62f);
+                Ring(p, 1.48f, 0.21f, Blue, glow, -32f, t*62f);
+                for (int i=0; i<16; i++)
                 {
-                    if (method.Name != "ApplyPlayerHit" || method.ContainsGenericParameters) continue;
-
-                    ParameterInfo[] args = method.GetParameters();
-                    bool valid = false;
-
-                    foreach (ParameterInfo arg in args)
-                    {
-                        Type type = arg.ParameterType;
-                        if (type == typeof(float)) valid = true;
-                        else if (type != typeof(int) && type != typeof(bool) &&
-                                 type != typeof(Vector3) && type != typeof(string) &&
-                                 type != typeof(Transform) && !arg.HasDefaultValue)
-                        {
-                            valid = false;
-                            break;
-                        }
-                    }
-
-                    if (!valid || (hitMethod != null && args.Length >= hitParameters.Length)) continue;
-
-                    hitMethod = method;
-                    hitParameters = args;
-                    hitArguments = new object[args.Length];
+                    float a = Tau*i/16 + t*0.78f;
+                    Vector3 a0 = Polar(a), a1 = Polar(a+Tau/16);
+                    Vector3 low = p - Up*0.97f + (a0+a1)*0.51f;
+                    Vector3 high = p + Up*1.42f;
+                    Vector3 mid = p + (a0+a1)*0.72f;
+                    Vector3 side = (a1-a0)*0.72f;
+                    Band(low, mid, side*0.71f, side, Blue, glow*0.061f, true);
+                    Band(mid, high, side, Vector3.zero, i%2==0 ? Cyan : Blue, glow*0.054f, true);
+                    Beam(mid-side, high, 0.032f, Blue, glow*0.55f);
+                    Star(p + a0*1.51f + Up*(0.7f*Mathf.Sin(a*3f+t)), 0.12f, i%2==0 ? Gold : Cyan, glow);
                 }
-
-                if (hitMethod == null)
-                    Debug.LogError("CampaignBossDirector requires a compatible ApplyPlayerHit method.", this);
             }
 
-            if (hitMethod == null) return false;
-
-            for (int i = 0; i < hitParameters.Length; i++)
+            void DrawVortex(Effect e, Vector3 floor)
             {
-                ParameterInfo arg = hitParameters[i];
-                Type type = arg.ParameterType;
-                string name = arg.Name ?? string.Empty;
-
-                if (type == typeof(float))
-                    hitArguments[i] = name.Contains("range", StringComparison.OrdinalIgnoreCase)
-                        ? effect.Radius : effect.Damage;
-                else if (type == typeof(int))
-                    hitArguments[i] = name.Contains("hero", StringComparison.OrdinalIgnoreCase)
-                        ? activeHero : effect.Slot;
-                else if (type == typeof(bool)) hitArguments[i] = effect.Ranged;
-                else if (type == typeof(Transform)) hitArguments[i] = transform;
-                else if (type == typeof(string))
-                    hitArguments[i] = effect.Slot switch
+                float t = e.Age;
+                float glow = Mathf.Clamp01(t*3f) * Mathf.Clamp01((e.Duration-t)*1.6f);
+                float radius = e.Radius * Mathf.SmoothStep(0.1f, 1f, t/0.47f);
+                Dial(floor, radius, -t*0.82f, Cyan, glow);
+                for (int arm=0; arm<6; arm++)
+                {
+                    float phase = arm*Tau/6 + t*3.4f;
+                    Color tint = arm%3==0 ? Violet : arm%3==1 ? Cyan : Gold;
+                    Vector3 basePoint = floor + Polar(t*0.51f+arm*Tau/6)*radius*0.86f;
+                    float h = Mathf.Clamp01((t-0.28f)*2.7f)*(4.2f + Mathf.Sin(arm+t*5f));
+                    Beam(basePoint, basePoint+Up*h, 0.44f, tint, glow*0.66f);
+                    Vector3 prev = floor;
+                    for (int j=1; j<=48; j++)
                     {
-                        1 => "Q", 2 => "X", 3 => "E", 4 => "R", _ => "Basic"
-                    };
-                else if (type == typeof(Vector3))
-                    hitArguments[i] = name.Contains("dir", StringComparison.OrdinalIgnoreCase)
-                        ? effect.Direction
-                        : name.Contains("origin", StringComparison.OrdinalIgnoreCase)
-                            ? effect.Origin : point;
-                else hitArguments[i] = arg.DefaultValue;
+                        float s = j/48f;
+                        Vector3 next = floor + Polar(phase - s*5f) * (s*radius)
+                            + Up*(0.2f + s*s*2.25f + 0.18f*Mathf.Sin(t*6f+phase));
+                        Beam(prev, next, (1f-s)*0.44f+0.09f, tint, glow*0.75f);
+                        if (j%5==0) Star(next+Up*0.22f, 0.09f, Color.white, glow);
+                        prev = next;
+                    }
+                }
             }
 
-            object result = hitMethod.Invoke(BossDirector, hitArguments);
-            return result is not bool accepted || accepted;
+            static float MeleeRangeVisual(Effect e) => e.Radius * (e.Combo == 2 ? 0.94f : 0.79f);
         }
 
         void FindNearestBench()
@@ -958,6 +1027,16 @@ namespace CoastalSanctuary.Runtime
         public void TeleportTo(Vector3 pos, float yaw)
         {
             if (!controller) controller = GetComponent<CharacterController>();
+
+            ClearEffects();
+            RestoreAnimatorSpeed();
+            attackLock = hitstop = comboTimer = weaponTimer = 0f;
+            combo = 0;
+            if ((transform.position - pos).sqrMagnitude > 16f)
+            {
+                LastTravelTime = Time.unscaledTime;
+                if (CameraRig) CameraRig.AlignAfterTeleport(yaw);
+            }
 
             bool enabledBefore = controller && controller.enabled;
             if (enabledBefore) controller.enabled = false;
@@ -1010,10 +1089,10 @@ namespace CoastalSanctuary.Runtime
 
         void ClearEffects()
         {
-            foreach (Effect effect in effects)
-                if (effect.Root) Destroy(effect.Root);
-
             effects.Clear();
+            SetCastLift(0f);
+            fx?.Dispose();
+            fx = null;
         }
 
         void OnDisable()
@@ -1027,9 +1106,6 @@ namespace CoastalSanctuary.Runtime
         {
             RestoreShowcase();
             ClearEffects();
-
-            if (ownsMaterial && effectMaterial)
-                Destroy(effectMaterial);
         }
     }
 }

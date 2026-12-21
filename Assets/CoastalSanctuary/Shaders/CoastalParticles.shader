@@ -19,6 +19,7 @@ Shader "CoastalSanctuary/Particles"
             Blend [_SrcBlend] [_DstBlend], Zero One
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma require cubearray
             #pragma vertex vert
             #pragma fragment frag
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"

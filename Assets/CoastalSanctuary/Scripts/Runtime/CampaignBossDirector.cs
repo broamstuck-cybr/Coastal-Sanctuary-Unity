@@ -72,8 +72,6 @@ namespace CoastalSanctuary.Runtime
         [SerializeField, Min(0.1f)] private float waveDelay = 1.65f;
         [SerializeField, Min(10f)] private float trialDuration = 90f;
         [SerializeField, Min(10f)] private float fallbackPlayerHp = 100f;
-        [SerializeField] private LayerMask groundLayers = ~0;
-        [SerializeField] private Transform arenaAnchor;
         [SerializeField] private GameObject boss2204Model;
         [SerializeField] private GameObject eliteSentinelModel;
         [SerializeField] private Shader litShader;
@@ -82,7 +80,8 @@ namespace CoastalSanctuary.Runtime
         [SerializeField, Min(0.1f)] private float comboLifetime = 3.5f;
         [SerializeField, Min(0.1f)] private float staggerDuration = 2.5f;
         [SerializeField, Min(1f)] private float vulnerableMultiplier = 1.65f;
-        [SerializeField, Min(1f)] private float arenaRadius = 15f;
+        private const float ArenaRadius = 13f;
+        private float DeckY => arenaCenter.y + OffshoreArena.DeckHeight;
 
         private const string ProgressKey = "CoastalSanctuary.CombatProgress.v2";
         private const float PopupLifetime = 1.05f;
@@ -173,7 +172,7 @@ namespace CoastalSanctuary.Runtime
             public Transform leftArm;
             public Transform rightArm;
             public Renderer[] renderers;
-            public Vector3 baseBodyPosition;
+            public Transform leftBoot, rightBoot;
             public Vector3 velocity;
             public Vector3 dodgeDirection;
             public Vector3 attackPoint;
@@ -193,8 +192,6 @@ namespace CoastalSanctuary.Runtime
             public float dodgeCooldown;
             public float flashTime;
             public float hitLock;
-            public float groundY;
-            public float groundTimer;
             public float airHeight;
             public float airStart;
             public float airPeak;
@@ -244,7 +241,7 @@ namespace CoastalSanctuary.Runtime
         private readonly List<Telegraph> telegraphs = new List<Telegraph>(8);
         private readonly List<Impact> impacts = new List<Impact>(16);
         private readonly List<Material> materials = new List<Material>(16);
-        private readonly RaycastHit[] groundHits = new RaycastHit[32];
+        private Vector3[] bootVertices;
 
         private CombatProgress progress;
         private SanctuaryGameState gameState;
@@ -253,8 +250,13 @@ namespace CoastalSanctuary.Runtime
         private Transform encounterRoot;
         private Transform targetingAnchor;
         private Vector3 arenaCenter;
-        private Vector3 arenaForward;
-        private Vector3 arenaRight;
+        private Transform crown, quay;
+        private Mesh runtimeDeck;
+        private Vector3 savedHubPosition;
+        private float savedHubYaw;
+        private bool hasHubReturn;
+        private static readonly Vector3 arenaForward = Vector3.back;
+        private static readonly Vector3 arenaRight = Vector3.left;
         private float waveCountdown;
         private float breakRemaining;
         private float fallbackHp;
@@ -310,6 +312,7 @@ namespace CoastalSanctuary.Runtime
         {
             ResolvePlayer();
             LoadProgress();
+            EnsureDecks();
         }
 
         private void OnDisable()
@@ -338,7 +341,20 @@ namespace CoastalSanctuary.Runtime
             if (ringMesh)
                 Destroy(ringMesh);
 
+            if (runtimeDeck)
+            {
+                RemoveRuntimeDeck(crown);
+                RemoveRuntimeDeck(quay);
+                Destroy(runtimeDeck);
+            }
             graphicsReady = false;
+        }
+
+        private void RemoveRuntimeDeck(Transform deck)
+        {
+            if (!deck || deck.GetComponent<MeshFilter>().sharedMesh != runtimeDeck) return;
+            if (deck.parent) OffshoreArena.SetDistrictHeight(deck.parent, deck.name, 0f);
+            Destroy(deck.gameObject);
         }
 
         private void ResolvePlayer()
@@ -401,15 +417,24 @@ namespace CoastalSanctuary.Runtime
                 return;
             }
 
-            if (!InitializeGraphics())
+            if (!crown || !quay)
+                EnsureDecks();
+
+            if (!crown || !quay || !InitializeGraphics())
             {
-                ShowBanner("URP Lit shader unavailable", 3f);
+                ShowBanner("Đấu trường chưa sẵn sàng", 3f);
                 return;
             }
 
-            StopCampaign();
+            ResetEncounter();
+            if (CombatController) CombatController.SetMode(GameScreenMode.Play);
+            if (!hasHubReturn)
+            {
+                savedHubPosition = PlayerTransform.position;
+                savedHubYaw = PlayerTransform.eulerAngles.y;
+                hasHubReturn = true;
+            }
 
-            runId++;
             ActiveMode = mode;
             CurrentChapter = Mathf.Clamp(chapter, 0, 2);
             CurrentStage = Mathf.Clamp(stage, 0, 2);
@@ -450,12 +475,7 @@ namespace CoastalSanctuary.Runtime
             runDust = 0;
             runStones = 0;
 
-            if (CombatController)
-            {
-                CombatController.SetMode(GameScreenMode.Play);
-                CombatController.HealFull();
-            }
-
+            if (CombatController) CombatController.HealFull();
             SetupArena();
 
             encounterRoot = new GameObject("Coastal Sanctuary · " + mode).transform;
@@ -474,6 +494,21 @@ namespace CoastalSanctuary.Runtime
 
         public void StopCampaign()
         {
+            ResetEncounter();
+            ReturnToHub();
+        }
+
+        private void ResetEncounter()
+        {
+            if (IsActive && gameState && gameState.Data != null)
+            {
+                if (ActiveMode == GameModeType.Campaign) gameState.EndCampaignRun();
+                if (ActiveMode == GameModeType.WorldBoss && gameState.Data.worldBossRunActive)
+                {
+                    gameState.Data.worldBossRunActive = false;
+                    gameState.NotifyStateChanged();
+                }
+            }
             runId++;
             IsActive = false;
             IsBossAlive = false;
@@ -508,57 +543,75 @@ namespace CoastalSanctuary.Runtime
             OnModeFinished?.Invoke(previousMode, false);
         }
 
-        private void SetupArena()
+        private void EnsureDecks()
         {
-            Vector3 start = PlayerTransform.position;
-            Vector3 forward = Flat(PlayerTransform.forward);
+            GameObject world = GameObject.Find("CoastalSanctuaryWorld");
+            if (!world) return;
+            Transform root = world.transform;
+            crown = root.Find(OffshoreArena.Crown);
+            quay = root.Find(OffshoreArena.Quay);
+            if (crown && quay) return;
 
-            if (forward.sqrMagnitude < 0.001f)
-                forward = Vector3.forward;
+            // WHY: Existing scenes keep their imported, Z-flipped landmarks until the next editor rebuild.
+            Transform crownMarker = root.Find("Landmarks/OffshoreBossArena");
+            Transform quayMarker = root.Find("Landmarks/LanternQuay");
+            Transform districts = root.Find("OriginalSanctuary");
+            if (!crownMarker || !quayMarker || !districts) return;
 
-            forward.Normalize();
-
-            if (ActiveMode == GameModeType.Arena)
+            Material[] surface = new Material[3];
+            foreach (Renderer renderer in districts.GetComponentsInChildren<MeshRenderer>())
             {
-                Transform anchor = arenaAnchor;
-
-                if (!anchor)
+                Material material = renderer.sharedMaterial;
+                if (!material) continue;
+                switch (material.name)
                 {
-                    GameObject marker = GameObject.Find("HeroSpawn");
-
-                    if (marker)
-                        anchor = marker.transform;
+                    case "World_Stone_0": surface[0] = material; break;
+                    case "World_Stone_1": surface[1] = material; break;
+                    case "World_Stone_3": surface[2] = material; break;
                 }
-
-                if (anchor)
-                {
-                    start = anchor.position;
-                    forward = Flat(anchor.forward).normalized;
-
-                    if (forward.sqrMagnitude < 0.001f)
-                        forward = Vector3.forward;
-
-                    start.y = GroundHeight(start, start.y);
-
-                    if (CombatController)
-                    {
-                        CombatController.TeleportTo(
-                            start,
-                            Quaternion.LookRotation(forward).eulerAngles.y);
-                    }
-                    else
-                    {
-                        PlayerTransform.SetPositionAndRotation(
-                            start,
-                            Quaternion.LookRotation(forward));
-                    }
-                }
+                if (surface[0] && surface[1] && surface[2]) break;
             }
 
-            arenaForward = forward;
-            arenaRight = Vector3.Cross(Vector3.up, arenaForward).normalized;
-            arenaCenter = start + forward * 3.2f;
-            arenaCenter.y = GroundHeight(arenaCenter, start.y);
+            if (!surface[0] || !surface[1] || !surface[2]) return;
+            if (!runtimeDeck)
+            {
+                runtimeDeck = new Mesh { name = "Offshore inlaid stone", hideFlags = HideFlags.DontSave };
+                OffshoreArena.Sculpt(runtimeDeck);
+            }
+            if (!crown) crown = OffshoreArena.Build(root, OffshoreArena.Crown, crownMarker.position, runtimeDeck, surface);
+            if (!quay) quay = OffshoreArena.Build(root, OffshoreArena.Quay, quayMarker.position, runtimeDeck, surface);
+        }
+
+        private void SetupArena()
+        {
+            arenaCenter = ActiveMode == GameModeType.Campaign || ActiveMode == GameModeType.DailyTrial
+                ? quay.position : crown.position;
+            Vector3 playerPos = arenaCenter + new Vector3(0f, OffshoreArena.DeckHeight, 7.5f);
+            Teleport(playerPos, Quaternion.LookRotation(BossSpawn - playerPos).eulerAngles.y);
+        }
+
+        private Vector3 BossSpawn => arenaCenter + new Vector3(0f, OffshoreArena.DeckHeight, -3.5f);
+
+        private void Teleport(Vector3 position, float yaw)
+        {
+            if (CombatController) CombatController.TeleportTo(position, yaw);
+            else if (PlayerTransform) PlayerTransform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
+        }
+
+        private void ReturnToHub()
+        {
+            if (!hasHubReturn) return;
+            hasHubReturn = false;
+            Teleport(savedHubPosition, savedHubYaw);
+        }
+
+        public Vector3 ClampToArena(Vector3 proposed)
+        {
+            if (!IsActive) return proposed;
+            Vector3 offset = Flat(proposed - arenaCenter);
+            if (offset.sqrMagnitude > ArenaRadius * ArenaRadius)
+                proposed += offset.normalized * ArenaRadius - offset;
+            return proposed;
         }
 
         private void LateUpdate()
@@ -583,6 +636,13 @@ namespace CoastalSanctuary.Runtime
 
         private void Update()
         {
+            if (IsActive && CombatController && (CombatController.ActiveMode == GameScreenMode.Title ||
+                CombatController.ActiveMode == GameScreenMode.Loading))
+            {
+                StopCampaign();
+                return;
+            }
+
             float dt = Time.deltaTime;
 
             if (dt <= 0f)
@@ -805,7 +865,7 @@ namespace CoastalSanctuary.Runtime
                         0.8f,
                         2.4f);
 
-                    Vector3 rivalCenter = arenaCenter + arenaForward * 3.8f;
+                    Vector3 rivalCenter = BossSpawn;
 
                     Spawn(EnemyKind.Duelist, rivalCenter - arenaRight * 1.65f, scale);
                     Spawn(EnemyKind.Bladedancer, rivalCenter + arenaRight * 1.65f, scale);
@@ -838,7 +898,8 @@ namespace CoastalSanctuary.Runtime
 
         private Vector3 SpawnPosition(int index, int count)
         {
-            float t = count <= 1 ? 0.5f : index / (float)(count - 1);
+            if (count == 1) return BossSpawn;
+            float t = index / (float)(count - 1);
             float angle = Mathf.Lerp(-66f, 66f, t);
             float distance = spawnRadius + (index % 2) * 0.9f;
 
@@ -857,7 +918,6 @@ namespace CoastalSanctuary.Runtime
                 position = PlayerTransform.position + direction * 4.5f;
             }
 
-            position.y = GroundHeight(position, arenaCenter.y);
             return position;
         }
 
@@ -867,15 +927,14 @@ namespace CoastalSanctuary.Runtime
             float scale,
             string displayName = null)
         {
-            position.y = GroundHeight(position, arenaCenter.y);
+            position = ClampToArena(position);
+            position.y = DeckY;
 
             Fighter f = new Fighter
             {
                 kind = kind,
                 root = Node(displayName ?? kind.ToString(), encounterRoot, Vector3.zero),
                 phase = UnityEngine.Random.Range(0f, Mathf.PI * 2f),
-                groundY = position.y,
-                groundTimer = UnityEngine.Random.Range(0f, 0.12f),
                 attackCooldown = UnityEngine.Random.Range(0.4f, 1.1f),
                 dodgeCooldown = UnityEngine.Random.Range(0.8f, 1.8f),
                 state = ActionState.Pursue,
@@ -985,7 +1044,6 @@ namespace CoastalSanctuary.Runtime
             else
                 BuildFighterRig(f);
 
-            f.baseBodyPosition = f.body.localPosition;
             f.renderers = f.body.GetComponentsInChildren<Renderer>(true);
 
             if (f.weapon)
@@ -1045,14 +1103,14 @@ namespace CoastalSanctuary.Runtime
             if (f.state == ActionState.Airborne)
             {
                 TickAirborne(f);
-                SetGroundedPosition(f, position, dt);
+                SetGroundedPosition(f, position);
                 AnimateFighter(f, 0f);
                 return;
             }
 
             if (f.state == ActionState.Broken)
             {
-                SetGroundedPosition(f, position, dt);
+                SetGroundedPosition(f, position);
                 AnimateFighter(f, 0f);
                 return;
             }
@@ -1065,7 +1123,7 @@ namespace CoastalSanctuary.Runtime
                 if (t >= 1f)
                     SetState(f, ActionState.Pursue);
 
-                SetGroundedPosition(f, position, dt);
+                SetGroundedPosition(f, position);
                 AnimateFighter(f, 1f);
                 return;
             }
@@ -1091,7 +1149,7 @@ namespace CoastalSanctuary.Runtime
                     f.attackCooldown = f.cooldown;
                 }
 
-                SetGroundedPosition(f, position, dt);
+                SetGroundedPosition(f, position);
                 AnimateFighter(f, 0f);
                 return;
             }
@@ -1101,21 +1159,21 @@ namespace CoastalSanctuary.Runtime
                 if (f.stateTime >= f.stateDuration)
                     SetState(f, ActionState.Pursue);
 
-                SetGroundedPosition(f, position, dt);
+                SetGroundedPosition(f, position);
                 AnimateFighter(f, 0f);
                 return;
             }
 
             if (f.hitLock > 0f)
             {
-                SetGroundedPosition(f, position, dt);
+                SetGroundedPosition(f, position);
                 AnimateFighter(f, 0f);
                 return;
             }
 
             if (!AcquireTarget(f, out Vector3 target))
             {
-                SetGroundedPosition(f, position, dt);
+                SetGroundedPosition(f, position);
                 AnimateFighter(f, 0f);
                 return;
             }
@@ -1141,7 +1199,7 @@ namespace CoastalSanctuary.Runtime
                 f.dodgeCooldown = UnityEngine.Random.Range(2.3f, 3.8f);
                 SetState(f, ActionState.Dodge, 0.22f);
 
-                SetGroundedPosition(f, position, dt);
+                SetGroundedPosition(f, position);
                 AnimateFighter(f, 1f);
                 return;
             }
@@ -1155,7 +1213,7 @@ namespace CoastalSanctuary.Runtime
             if (canSlam || (distance <= f.range && f.attackCooldown <= 0f))
             {
                 BeginAttack(f, target, canSlam);
-                SetGroundedPosition(f, position, dt);
+                SetGroundedPosition(f, position);
                 AnimateFighter(f, 0f);
                 return;
             }
@@ -1178,7 +1236,7 @@ namespace CoastalSanctuary.Runtime
                 movement = 0.65f;
             }
 
-            SetGroundedPosition(f, position, dt);
+            SetGroundedPosition(f, position);
             AnimateFighter(f, movement);
         }
 
@@ -1281,7 +1339,7 @@ namespace CoastalSanctuary.Runtime
                     ? f.root.position
                     : target;
 
-                center.y = GroundHeight(center, f.groundY);
+                center.y = DeckY;
 
                 f.attackPoint = center;
                 f.telegraph = CreateTelegraph(f, center, radius, duration);
@@ -1350,29 +1408,10 @@ namespace CoastalSanctuary.Runtime
             f.stateDuration = duration;
         }
 
-        private void SetGroundedPosition(Fighter f, Vector3 position, float dt)
+        private void SetGroundedPosition(Fighter f, Vector3 position)
         {
-            if (ActiveMode == GameModeType.Arena)
-            {
-                Vector3 fromCenter = Flat(position - arenaCenter);
-
-                if (fromCenter.sqrMagnitude > arenaRadius * arenaRadius)
-                    position = arenaCenter + fromCenter.normalized * arenaRadius;
-            }
-
-            f.groundTimer -= dt;
-
-            if (f.groundTimer <= 0f)
-            {
-                f.groundTimer = 0.1f;
-                float sampled = GroundHeight(position, f.groundY);
-
-                if (Mathf.Abs(sampled - f.groundY) < 1.25f)
-                    f.groundY = sampled;
-            }
-
-            position.y = f.groundY + f.airHeight;
-            f.root.position = position;
+            position.y = DeckY + f.airHeight;
+            f.root.position = ClampToArena(position);
         }
 
         private void Launch(Fighter f)
@@ -1410,7 +1449,7 @@ namespace CoastalSanctuary.Runtime
                     f.airHeight = 0f;
 
                     Vector3 landing = f.root.position;
-                    landing.y = f.groundY;
+                    landing.y = DeckY;
 
                     SpawnImpact(landing, 0.95f, whiteGlow, 0.18f);
                     SetState(f, ActionState.Recover, 0.22f);
@@ -1424,7 +1463,6 @@ namespace CoastalSanctuary.Runtime
                 return;
 
             float stride = Mathf.Sin(f.phase * (f.IsBoss ? 6.5f : 11f)) * movement;
-            float bob = Mathf.Abs(stride) * 0.045f;
             float lean = 0f;
             float swing = 0f;
             float roll = 0f;
@@ -1452,7 +1490,6 @@ namespace CoastalSanctuary.Runtime
                 case ActionState.Dodge:
                     lean = 20f;
                     roll = 22f * Mathf.Sign(Vector3.Dot(f.dodgeDirection, f.root.right));
-                    bob = -0.1f;
                     break;
 
                 case ActionState.Airborne:
@@ -1462,19 +1499,27 @@ namespace CoastalSanctuary.Runtime
 
                 case ActionState.Broken:
                     lean = 29f;
-                    bob = -0.18f;
                     swing = 24f;
                     break;
             }
 
-            f.body.localPosition = f.baseBodyPosition + Vector3.up * bob;
-            f.body.localRotation = Quaternion.Euler(lean, 0f, roll);
+            // WHY: The imported one-piece scans pivot at the soles. Pitch and roll would bury a foot.
+            f.body.localRotation = f.leftBoot || f.airHeight > 0f
+                ? Quaternion.Euler(lean, 0f, roll)
+                : Quaternion.Euler(0f, stride * 2f + lean * 0.32f, 0f);
 
             if (f.leftLeg)
                 f.leftLeg.localRotation = Quaternion.Euler(stride * 27f, 0f, 0f);
 
             if (f.rightLeg)
                 f.rightLeg.localRotation = Quaternion.Euler(-stride * 27f, 0f, 0f);
+
+            if (f.leftBoot && f.rightBoot)
+            {
+                f.body.localPosition = Vector3.zero;
+                float sole = Mathf.Min(LowestVertex(f.leftBoot), LowestVertex(f.rightBoot));
+                f.body.localPosition = Vector3.up * (f.root.position.y - sole);
+            }
 
             if (f.leftArm)
                 f.leftArm.localRotation = f.leftArmRest *
@@ -1493,6 +1538,15 @@ namespace CoastalSanctuary.Runtime
                 float pulse = 1f + Mathf.Sin(f.phase * (f.state == ActionState.Broken ? 15f : 4f)) * 0.065f;
                 f.core.localScale = Vector3.one * pulse;
             }
+        }
+
+        private float LowestVertex(Transform boot)
+        {
+            Matrix4x4 m = boot.localToWorldMatrix;
+            float bottom = float.PositiveInfinity;
+            foreach (Vector3 vertex in bootVertices)
+                bottom = Mathf.Min(bottom, m.m10 * vertex.x + m.m11 * vertex.y + m.m12 * vertex.z);
+            return bottom + m.m13;
         }
 
         public void ApplyPlayerAttack(
@@ -2009,7 +2063,7 @@ namespace CoastalSanctuary.Runtime
                 Vector3.zero,
                 Vector3.one);
 
-            center.y = GroundHeight(center, center.y);
+            center.y = DeckY;
             ring.position = center + Vector3.up * 0.065f;
             SetRingRadius(ring, 0.08f);
 
@@ -2170,6 +2224,8 @@ namespace CoastalSanctuary.Runtime
             ComboTimer = 0f;
 
             ClearEncounter();
+            Popups.Clear();
+            ReturnToHub();
             ShowBanner(result, 5f);
 
             finishing = false;
@@ -2371,50 +2427,6 @@ namespace CoastalSanctuary.Runtime
             impacts.Clear();
         }
 
-        private float GroundHeight(Vector3 position, float fallback)
-        {
-            Vector3 origin = new Vector3(position.x, fallback + 3.5f, position.z);
-
-            int count = Physics.RaycastNonAlloc(
-                origin,
-                Vector3.down,
-                groundHits,
-                9f,
-                groundLayers,
-                QueryTriggerInteraction.Ignore);
-
-            float best = float.PositiveInfinity;
-            float height = fallback;
-
-            for (int i = 0; i < count; i++)
-            {
-                RaycastHit hit = groundHits[i];
-
-                if (!hit.collider || hit.normal.y < 0.55f)
-                    continue;
-
-                Transform hitTransform = hit.collider.transform;
-
-                if (PlayerTransform &&
-                    (hitTransform == PlayerTransform || hitTransform.IsChildOf(PlayerTransform)))
-                    continue;
-
-                if (encounterRoot &&
-                    (hitTransform == encounterRoot || hitTransform.IsChildOf(encounterRoot)))
-                    continue;
-
-                float difference = Mathf.Abs(hit.point.y - fallback);
-
-                if (difference < best)
-                {
-                    best = difference;
-                    height = hit.point.y;
-                }
-            }
-
-            return height;
-        }
-
         private void SetFlash(Fighter f, bool enabled)
         {
             if (f.flashing == enabled || f.renderers == null)
@@ -2459,6 +2471,9 @@ namespace CoastalSanctuary.Runtime
 
             flashBlock = new MaterialPropertyBlock();
             armorMesh = BuildFacetedMesh(false);
+            var bootPoints = new HashSet<Vector3>(armorMesh.vertices);
+            bootVertices = new Vector3[bootPoints.Count];
+            bootPoints.CopyTo(bootVertices);
             bladeMesh = BuildFacetedMesh(true);
             ringMesh = BuildRingMesh();
 
@@ -2499,7 +2514,7 @@ namespace CoastalSanctuary.Runtime
             allyGlow = CreateMaterial("Ally Light", new Color32(91, 255, 168, 255), 0.2f, 0.6f, 2.5f);
             warningMaterial = CreateMaterial("Slam Warning", new Color32(236, 34, 14, 255), 0f, 0.3f, 1.2f);
             countdownMaterial = CreateMaterial("Slam Countdown", new Color32(255, 137, 45, 255), 0f, 0.3f, 0.9f);
-            sapphireRune = CreateMaterial("Warden Inlay", new Color32(32, 114, 214, 255), 0.48f, 0.74f, 0.8f);
+            sapphireRune = CreateMaterial("Warden Inlay", new Color32(54, 165, 255, 255), 0.34f, 0.74f, 3.2f);
             whiteGlow = CreateMaterial("Impact Light", HitWhite, 0f, 0.5f, 1.8f);
 
             graphicsReady = true;
@@ -2642,7 +2657,7 @@ namespace CoastalSanctuary.Runtime
                     {
                         wardenArmor = new Material(armor) { hideFlags = HideFlags.DontSave };
                         wardenArmor.SetFloat("_EmissiveExposureWeight", 0f);
-                        HDMaterial.SetEmissiveColor(wardenArmor, new Color(0.006f, 0.024f, 0.052f));
+                        HDMaterial.SetEmissiveColor(wardenArmor, new Color(0.015f, 0.044f, 0.098f));
                         materials.Add(wardenArmor);
                     }
                     renderers[0].sharedMaterial = wardenArmor;
@@ -2793,9 +2808,11 @@ namespace CoastalSanctuary.Runtime
                     new Vector3(0f, -0.58f, 0f),
                     new Vector3(0.12f * width, 0.235f, 0.13f));
 
-                Part("Boot", leg, darkSteel,
+                Transform boot = Part("Boot", leg, darkSteel,
                     new Vector3(0f, -0.75f, 0.065f),
                     new Vector3(0.14f * width, 0.09f, 0.205f));
+                if (side < 0) f.leftBoot = boot;
+                else f.rightBoot = boot;
 
                 Transform arm = Node(
                     side < 0 ? "Left Arm" : "Right Arm",
@@ -3379,6 +3396,140 @@ namespace CoastalSanctuary.Runtime
             return float.IsFinite(value.x) &&
                    float.IsFinite(value.y) &&
                    float.IsFinite(value.z);
+        }
+    }
+
+    public static class OffshoreArena
+    {
+        public const string Crown = "Offshore_AstralCrown";
+        public const string Quay = "Offshore_LanternQuay";
+        public const float DeckHeight = 0.15f;
+
+        internal static void SetDistrictHeight(Transform world, string name, float height)
+        {
+            Transform districts = world.Find("OriginalSanctuary");
+            if (!districts) return;
+            foreach (Transform child in districts)
+            {
+                if (!child.name.StartsWith(name + "_", StringComparison.Ordinal)) continue;
+                Vector3 position = child.localPosition;
+                position.y = height;
+                child.localPosition = position;
+            }
+        }
+
+        public static Transform Build(Transform world, string name, Vector3 origin, Mesh deck, Material[] surface)
+        {
+            // WHY: The old islands have an inner rail at radius 8 m, with fittings up to 1.07 m above the origin.
+            SetDistrictHeight(world, name, -1.1f);
+            GameObject arena = new GameObject(name);
+            arena.transform.SetParent(world, false);
+            arena.transform.position = origin;
+            arena.AddComponent<MeshFilter>().sharedMesh = deck;
+            arena.AddComponent<MeshRenderer>().sharedMaterials = surface;
+            arena.AddComponent<MeshCollider>().sharedMesh = deck;
+
+            void Spot(string label, Vector3 offset, Color color, float candela)
+            {
+                GameObject lamp = new GameObject(label);
+                lamp.transform.SetParent(arena.transform, false);
+                lamp.transform.localPosition = offset;
+                lamp.transform.localRotation = Quaternion.LookRotation(Vector3.up * 1.6f - offset);
+                HDAdditionalLightData data = lamp.AddHDLight(LightType.Spot);
+                data.affectsVolumetric = false;
+                Light light = lamp.GetComponent<Light>();
+                light.lightUnit = LightUnit.Candela;
+                light.useColorTemperature = false;
+                light.color = color;
+                light.intensity = candela;
+                light.range = 34f;
+                light.spotAngle = 88f;
+                light.innerSpotAngle = 48f;
+                light.shadows = LightShadows.None;
+            }
+
+            Spot("Arena Rim", new Vector3(6f, 9f, -14f), new Color(0.34f, 0.72f, 1f), 218000f);
+            Spot("Brazier Fill", new Vector3(-9f, 7f, 9f), new Color(1f, 0.67f, 0.38f), 86000f);
+            return arena.transform;
+        }
+
+        // WHY: One shared mesh keeps the bronze inlays coplanar with the stone and the collision surface.
+        public static void Sculpt(Mesh mesh)
+        {
+            const int stone = 0, bronze = 1, glow = 2;
+            var vertices = new List<Vector3>();
+            var colors = new List<Color>();
+            var indices = new[] { new List<int>(), new List<int>(), new List<int>() };
+            Color slate = new Color(0.34f, 0.42f, 0.49f);
+            Color gold = new Color(0.88f, 0.53f, 0.16f);
+            Color amber = new Color(1f, 0.52f, 0.095f);
+            Color sapphire = new Color(0.12f, 0.72f, 1f);
+            Vector3 center = Vector3.zero;
+            int sides = 96;
+
+            Vector3 Radial(float turns)
+            {
+                float angle = turns * (2f * Mathf.PI);
+                return new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle));
+            }
+
+            void Band(float from, float low, float to, float high, int slot, Color tint, bool runes = false)
+            {
+                for (int i = 0; i < sides; i++)
+                {
+                    Vector3 a = Radial(i / (float)sides);
+                    Vector3 b = Radial((i + 1) / (float)sides);
+                    int start = vertices.Count;
+                    bool rune = runes && i % 4 == 0;
+                    List<int> tris = indices[rune ? glow : slot];
+                    vertices.Add(center + a * from + Vector3.up * low);
+                    vertices.Add(center + a * to + Vector3.up * high);
+                    vertices.Add(center + b * to + Vector3.up * high);
+                    vertices.Add(center + b * from + Vector3.up * low);
+                    for (int k = 0; k < 4; k++) colors.Add(rune ? sapphire : tint);
+                    if (to > 0f)
+                    {
+                        tris.Add(start); tris.Add(start + 1); tris.Add(start + 2);
+                    }
+                    if (from > 0f)
+                    {
+                        tris.Add(start); tris.Add(start + 2); tris.Add(start + 3);
+                    }
+                }
+            }
+
+            const float y = DeckHeight;
+            Band(0f, y, 3.3f, y, stone, slate);
+            Band(3.3f, y, 3.38f, y, bronze, gold);
+            Band(3.38f, y, 9.4f, y, stone, slate * 0.85f);
+            Band(9.4f, y, 9.5f, y, bronze, gold);
+            Band(9.5f, y, 12.88f, y, stone, slate);
+            Band(12.88f, y, 13.05f, y, bronze, gold, true);
+            Band(13.05f, y, 14.2f, y, stone, slate * 0.68f);
+            Band(14.2f, y, 14.32f, 0.77f, stone, slate);
+            Band(14.32f, 0.77f, 14.26f, 0.87f, bronze, gold);
+            Band(14.26f, 0.87f, 14.98f, 0.87f, stone, slate);
+            Band(14.98f, 0.87f, 15.04f, 0.77f, bronze, gold);
+            Band(15.04f, 0.77f, 15.4f, -1.92f, stone, slate);
+
+            sides = 8;
+            for (int i = 0; i < 12; i++)
+            {
+                center = Radial((i + 0.5f) / 12f) * 14.6f;
+                Band(0.32f, 1.39f, 0.46f, 0.82f, stone, slate);
+                Band(0.54f, 1.64f, 0.32f, 1.39f, bronze, gold);
+                Band(0.52f, 1.74f, 0.54f, 1.64f, bronze, gold);
+                Band(0.33f, 1.74f, 0.52f, 1.74f, bronze, gold);
+                Band(0.38f, 2.02f, 0.33f, 1.74f, glow, amber);
+                Band(0f, 2.78f, 0.38f, 2.02f, glow, amber);
+            }
+
+            mesh.SetVertices(vertices);
+            mesh.SetColors(colors);
+            mesh.subMeshCount = indices.Length;
+            for (int i = 0; i < indices.Length; i++) mesh.SetTriangles(indices[i], i);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
         }
     }
 }

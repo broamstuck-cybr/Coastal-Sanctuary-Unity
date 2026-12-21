@@ -125,6 +125,7 @@ namespace CoastalSanctuary.Runtime
         [Range(0f, 2f)] public float FogMultiplier = 1f;
         public Color LanternColor = new Color32(255, 190, 107, 255);
         public Material ParticleMaterialTemplate;
+        public Material SunshaftMaterial;
 
         public string CurrentWeatherName
         {
@@ -152,7 +153,11 @@ namespace CoastalSanctuary.Runtime
         private Transform effectsRoot;
         private ParticleSystem rain, snow, petals, fireflies;
         private ParticleSystem[] falls;
-        private Material softMaterial, petalMaterial;
+        private Material softMaterial, petalMaterial, rainMaterial, fireflyMaterial;
+        private Material runtimeShaft;
+        private Transform shaft;
+        private Vector3 shaftSource;
+        private Color shaftTint;
         private Texture2D softTexture, petalTexture;
         private float lightning;
         private float nextLightning;
@@ -240,6 +245,7 @@ namespace CoastalSanctuary.Runtime
             CaptureLanterns();
             PrepareRuntimeMaterials();
             PrepareVolume(true);
+            CreateSunshaft();
             CreateEffects();
             nextLightning = Time.time + 6f;
             initialized = true;
@@ -415,9 +421,9 @@ namespace CoastalSanctuary.Runtime
             float sunset = Mathf.Cos(6.5f * radians);
             float gold = Mathf.Cos(4.5f * radians);
             float day = Smooth(sunset, gold, altitude);
-            float night = Smooth(-sunset, .92f, -altitude);
+            float night = Smooth(.05f, .66f, -altitude);
             float midday = Smooth(gold, 1f, altitude);
-            float twilight = Smooth(16.25f, 17.75f, hour) - Smooth(18.25f, 19.75f, hour);
+            float twilight = (1f - Smooth(.03f, .59f, altitude)) * (1f - night);
             float evening = Smooth(11f, 16f, hour);
             float clouds = Mathf.Clamp01(current.cloud * .79f);
 
@@ -425,7 +431,9 @@ namespace CoastalSanctuary.Runtime
             NightAmount = night;
 
             Color moon = new Color(.51f, .66f, 1f);
-            Color sunColor = Color.Lerp(new Color32(255, 209, 152, 255),
+            Color warmLight = Color.Lerp(new Color(1f, .81f, .76f),
+                new Color32(255, 209, 152, 255), evening);
+            Color sunColor = Color.Lerp(warmLight,
                 new Color(1f, .97f, .92f), midday);
             sunColor = Color.Lerp(sunColor, moon, night);
             sunColor = Color.Lerp(sunColor, new Color(.86f, .90f, 1f),
@@ -458,14 +466,28 @@ namespace CoastalSanctuary.Runtime
             sunColor = Color.Lerp(sunColor, temperature, thermal * .35f);
 
             // WHY: sky-clock.ts uses north = -Z, reversed once by the UniGLTF importer.
-            Vector3 solar = new Vector3(.76f * east,
-                .343f + .29f * (altitude - sunset) + .51f * midday, 1f);
+            // WHY: Preserve the baked 16:30 direction while letting the solar disk cross the horizon.
+            float solarHeight = .343f + .29f * (altitude - sunset) + .51f * midday
+                - .49f * (1f - Smooth(-.26f, gold, altitude));
+            Vector3 solar = new Vector3(.76f * east, solarHeight, 1f);
             // WHY: From (-5.2, 2, -10.4) the spire blocks 35.31 degrees up to its eastern edge at 41.6.
             float matchingSun = 1f - Smooth(.08f, 2.53f, Mathf.Abs(hour - BakedSunHour));
             solar = Quaternion.AngleAxis(SunsetAzimuthOffset * matchingSun, Vector3.up) * solar;
             Vector3 lunar = new Vector3(-.91f * east, .18f - .58f * altitude, 1f);
-            Vector3 sunDirection = Vector3.Lerp(solar, lunar, night).normalized;
-            float golden = (1f - midday * .57f) * (1f - night) * Smooth(.38f, 1.04f, current.sun);
+            Vector3 sunDirection = Vector3.Lerp(solar, lunar, night);
+            sunDirection.y = Mathf.Max(.075f, sunDirection.y);
+            sunDirection.Normalize();
+            float golden = (1f - midday * .57f) * day * Smooth(.38f, 1.04f, current.sun);
+            if (shaft)
+            {
+                float power = matchingSun * golden * (1f - Smooth(.34f, .78f, clouds))
+                    * Mathf.Clamp01(FogMultiplier) * (1f - lightning);
+                shaft.gameObject.SetActive(power > .002f);
+                shaft.SetPositionAndRotation(shaftSource - sunDirection * 13f,
+                    Quaternion.FromToRotation(Vector3.up, sunDirection));
+                runtimeShaft.SetColor("_Color", new Color(shaftTint.r, shaftTint.g,
+                    shaftTint.b, shaftTint.a * power));
+            }
             float keyPower = (1.62f + 1.32f * day + .45f * midday - .7f * night) * current.sun
                 * (1.08f + .35f * day + golden * (1.12f + .81f * day)) + lightning * 1.2f;
             if (SunLight)
@@ -512,7 +534,7 @@ namespace CoastalSanctuary.Runtime
                 if (skyMat.HasProperty("_MoonDir"))
                     skyMat.SetVector("_MoonDir", lunar.normalized);
                 if (skyMat.HasProperty(SunDir))
-                    skyMat.SetVector(SunDir, new Vector4(sunDirection.x, sunDirection.y, sunDirection.z, 0f));
+                    skyMat.SetVector(SunDir, solar.normalized);
                 if (skyMat.HasProperty("_Day"))
                     skyMat.SetFloat("_Day", day);
                 if (skyMat.HasProperty("_Night"))
@@ -551,7 +573,9 @@ namespace CoastalSanctuary.Runtime
             float lanternAmount = LanternSchedule(hour);
             Shader.SetGlobalFloat("_SanctuarySolarBounce", .45f * matchingSun * Mathf.Clamp01(1f - lightning));
             Shader.SetGlobalFloat("_SanctuaryLampPower", lanternAmount);
-            Shader.SetGlobalFloat("_SanctuaryRain", current.rain);
+            // WHY: Surface ripples need a stronger response at drizzle intensity than falling rain.
+            float rippleStrength = current.rain * (1f + .75f * (1f - current.rain));
+            Shader.SetGlobalFloat("_SanctuaryRain", rippleStrength);
 
             if (Lanterns != null && lanternStrength != null)
             {
@@ -583,18 +607,41 @@ namespace CoastalSanctuary.Runtime
             {
                 grading.postExposure.Override(
                     .02f - night * .14f - current.storm * .14f);
-                grading.contrast.Override(5f + twilight * 3f - clouds * 3f);
+                grading.contrast.Override(5f + twilight * 3f - clouds * 3f + rippleStrength * 4f);
                 grading.saturation.Override(
                     4f + current.warmth * 6f - clouds * 5f);
                 grading.colorFilter.Override(Color.Lerp(
                     Color.white, temperature, thermal * .12f));
             }
 
-            Shader.SetGlobalFloat("_SanctuaryWetness", current.wet);
+            Shader.SetGlobalFloat("_SanctuaryWetness", Mathf.Lerp(current.wet, 1f, rippleStrength));
             Shader.SetGlobalFloat("_SanctuaryWind", current.wind);
             Shader.SetGlobalFloat("_SanctuarySnow", current.snow);
             Shader.SetGlobalFloat("_SanctuaryNight", night);
             Shader.SetGlobalFloat("_SanctuaryCloud", clouds);
+        }
+
+        private void CreateSunshaft()
+        {
+            if (!TryGetLandmark("ObservatorySpire", out var tower) ||
+                !TryGetLandmark("CafePergola", out var cafe)) return;
+            Shader shader = SunshaftMaterial ? SunshaftMaterial.shader : Shader.Find("CoastalSanctuary/GodRay");
+            if (!shader || !shader.isSupported) return;
+            runtimeShaft = SunshaftMaterial ? new Material(SunshaftMaterial) : new Material(shader);
+            runtimeShaft.hideFlags = HideFlags.DontSave;
+            shaftTint = runtimeShaft.GetColor("_Color");
+            shaftSource = Vector3.Lerp(cafe.position, tower.position, .5f);
+            GameObject volume = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            volume.name = "Afterlight • Observatory Sunbeam";
+            var box = volume.GetComponent<BoxCollider>();
+            box.enabled = false;
+            Destroy(box);
+            shaft = volume.transform;
+            shaft.SetParent(transform, false);
+            shaft.localScale = new Vector3(7f, 26f, 7f);
+            var renderer = volume.GetComponent<MeshRenderer>();
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.sharedMaterial = runtimeShaft;
         }
 
         private Material MakeParticleMaterial(bool leaf)
@@ -756,13 +803,13 @@ namespace CoastalSanctuary.Runtime
             if (FollowTarget) effectsRoot.position = FollowTarget.position;
             else if (Camera.main) effectsRoot.position = Camera.main.transform.position;
 
-            Material rainMat = new Material(softMaterial) { hideFlags = HideFlags.DontSave };
-            if (rainMat.HasProperty("_SoftStreak")) rainMat.SetFloat("_SoftStreak", 1f);
-            if (rainMat.HasProperty("_BaseMap")) rainMat.SetTexture("_BaseMap", Texture2D.whiteTexture);
+            rainMaterial = new Material(softMaterial) { hideFlags = HideFlags.DontSave };
+            rainMaterial.SetFloat("_SoftStreak", 1f);
+            rainMaterial.SetTexture("_BaseMap", Texture2D.whiteTexture);
             rain = MakeSystem("01 • Rain Streaks", effectsRoot,
                 Vector3.up * 10f, new Vector3(26f, 4f, 26f),
                 2400, 1.0f, .009f,
-                new Color(.76f, .86f, .98f, .30f), rainMat);
+                new Color(.76f, .86f, .98f, .30f), rainMaterial);
             var rainRenderer = rain.GetComponent<ParticleSystemRenderer>();
             rainRenderer.renderMode = ParticleSystemRenderMode.Stretch;
             rainRenderer.lengthScale = 3.6f;
@@ -788,11 +835,20 @@ namespace CoastalSanctuary.Runtime
             spin.z = new ParticleSystem.MinMaxCurve(-2.6f, 2.6f);
             Turbulence(petals, .76f, .31f);
 
+            fireflyMaterial = new Material(softMaterial) { hideFlags = HideFlags.DontSave };
+            fireflyMaterial.SetFloat("_DstBlend", (float)BlendMode.One);
+            fireflyMaterial.SetColor(BaseColor, new Color(2.8f, 1.65f, .38f, .85f));
             fireflies = MakeSystem("04 • Starlight Fireflies", effectsRoot,
-                Vector3.up * .65f, new Vector3(24f, 5f, 24f),
-                230, 6f, .115f, new Color(1f, .86f, .42f, .95f), softMaterial);
-            Turbulence(fireflies, .37f, .48f);
-            Velocity(fireflies, .06f, .14f, .03f);
+                Vector3.zero, new Vector3(21f, 2.4f, 21f),
+                180, 7f, .092f, Color.white, fireflyMaterial);
+            fireflies.GetComponent<ParticleSystemRenderer>().maxParticleSize = .012f;
+            var pulse = fireflies.sizeOverLifetime;
+            pulse.enabled = true;
+            pulse.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                new Keyframe(0f, .2f), new Keyframe(.24f, 1f), new Keyframe(.45f, .35f),
+                new Keyframe(.71f, .95f), new Keyframe(1f, .2f)));
+            Turbulence(fireflies, .22f, .36f);
+            Velocity(fireflies, .06f, .09f, .03f);
 
             int count = WaterfallAnchors == null ? 0 : WaterfallAnchors.Length;
             falls = new ParticleSystem[count * 2];
@@ -836,7 +892,11 @@ namespace CoastalSanctuary.Runtime
             Rate(rain, current.rain * 1800f * density);
             Rate(snow, current.snow * 87f * density);
             Rate(petals, current.petals * 38f * density);
-            Rate(fireflies, (NightAmount * 15f + current.glow * 19f) * density);
+            Vector3 center = effectsRoot.position;
+            float hub = 1f - Smooth(22f, 35f, new Vector2(center.x, center.z).magnitude);
+            float dusk = (1f - Daylight) * (1f - current.rain) * (1f - current.snow);
+            fireflies.transform.position = new Vector3(center.x, 1.6f, center.z);
+            Rate(fireflies, hub * dusk * (14f + current.glow * 9f) * density);
 
             Velocity(rain, wind * 2.2f, -14f - current.storm * 4f, wind * .43f);
             Velocity(snow, wind * .76f, -1.24f, wind * .28f);
@@ -870,6 +930,10 @@ namespace CoastalSanctuary.Runtime
                     if (ps) Destroy(ps.gameObject);
 
             if (effectsRoot) Destroy(effectsRoot.gameObject);
+            if (shaft) Destroy(shaft.gameObject);
+            if (runtimeShaft) Destroy(runtimeShaft);
+            if (fireflyMaterial) Destroy(fireflyMaterial);
+            if (rainMaterial) Destroy(rainMaterial);
             if (runtimeSky) Destroy(runtimeSky);
             if (softMaterial) Destroy(softMaterial);
             if (petalMaterial) Destroy(petalMaterial);

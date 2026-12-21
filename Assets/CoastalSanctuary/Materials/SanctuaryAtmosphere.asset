@@ -297,13 +297,13 @@ MonoBehaviour:
     m_Value: 0.82
   intensity:
     m_OverrideState: 1
-    m_Value: 0.17496295
+    m_Value: 0.1843874
   scatter:
     m_OverrideState: 1
     m_Value: 0.54
   tint:
     m_OverrideState: 1
-    m_Value: {r: 1, g: 0.8959259, b: 0.75348145, a: 1}
+    m_Value: {r: 1, g: 0.8829673, b: 0.7327477, a: 1}
   dirtTexture:
     m_OverrideState: 0
     m_Value: {fileID: 0}
@@ -426,7 +426,7 @@ MonoBehaviour:
     m_Value: 0.02
   contrast:
     m_OverrideState: 1
-    m_Value: 4.0846224
+    m_Value: 4.7914553
   colorFilter:
     m_OverrideState: 1
     m_Value: {r: 1, g: 0.996544, b: 0.993664, a: 1}

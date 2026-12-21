@@ -236,7 +236,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
             float lighting,
             float visibility)
         {
-            float3 peachFloor = float3(0.68, 0.34, 0.31);
+            float3 peachFloor = float3(0.94, 0.76, 0.79);
 
             float3 warmShadow = max(
                 _ShadowColor.rgb,
@@ -318,7 +318,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 0.78 + 0.22 * sin(uv.x * 93.0 + uv.y * 8.0);
 
             float lightGate =
-                smoothstep(-0.28, 0.38, dot(N, L));
+                lerp(0.44, 1.0, smoothstep(-0.28, 0.38, dot(N, L)));
 
             float3 highlightTint =
                 _HairSpecColor.rgb
@@ -329,8 +329,11 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
             ribbon *= lerp(0.46, 1.0, crown) * breaks;
 
-            return highlightTint * ribbon
-                * lightGate * lerp(0.16, 1.0, visibility);
+            // WHY: A broad overhead reflection keeps a continuous strand band when the sun is behind the hair.
+            float3 skyHalf = SafeDirection(V + headUp * 0.65, V);
+            float skyBand = StrandLobe(strand, N, skyHalf, shift, 64.0);
+            return highlightTint * (ribbon * lightGate * lerp(0.4, 1.0, visibility)
+                + skyBand * crown * breaks * 0.48);
         }
 
         float StarShape(float2 p, float radius)
@@ -640,14 +643,16 @@ Shader "CoastalSanctuary/GenshinCharacter"
             float backlight = pow(saturate(dot(-L, V)), 3.0);
             float clearSky = (1.0 - saturate(_SanctuaryNight)) * (1.0 - smoothstep(0.44, 0.97, _SanctuaryCloud));
             float lowSun = 1.0 - smoothstep(0.38, 0.73, L.y);
-            float sunEdge = backlight * lowSun * sunPower * clearSky * lerp(0.24, 1.0, visibility);
+            float sunEdge = (0.34 + 0.66 * backlight) * lowSun * sunPower * clearSky * lerp(0.55, 1.0, visibility);
             float rimUp = smoothstep(-0.25, 0.65, N.y);
             float warmSide = smoothstep(-0.45, 0.75, NoL + 0.25 * N.y);
-            float3 rimTint = lerp(_RimColor.rgb, float3(1.0, 0.56, 0.23), sunEdge);
+            float3 rimTint = lerp(_RimColor.rgb, float3(1.0, 0.60, 0.21), lowSun * clearSky);
             float3 rimLight = rimTint * _RimStrength * rim * (0.32 + 0.68 * rimUp) * (0.48 + 0.52 * halfLambert);
 
             float mode = _SurfaceMode;
             float skinWeight = mode < 0.5 ? 1.0 : 0.0;
+            float3 skyFill = lerp(float3(0.59, 0.52, 0.65), float3(0.78, 0.78, 0.92), wrap);
+            skyFill *= 1.0 - 0.17 * saturate(_SanctuaryNight);
 
             float3 color = 0.0;
 
@@ -665,7 +670,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 float3 transmission = float3(0.20, 0.046, 0.023)
                     * saturate(backWrap + 0.42 * (1.0 - abs(NoL))) * sunPower
                     * lerp(0.28, 1.0, faceVis);
-                float3 skinIllumination = transmission + float3(0.64, 0.60, 0.62) + ambient * 0.48
+                float3 skinIllumination = transmission + float3(0.80, 0.77, 0.81) + ambient * 0.48
                     + directColor * (0.42 * faceLight * faceVis);
                 float blush = (1.0 - saturate(abs(NoL) * 1.65)) * (1.0 - NoV * 0.55);
                 color = skin * skinIllumination
@@ -698,11 +703,9 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
                 float hairLum = dot(albedo, float3(0.299, 0.587, 0.114));
                 float silver = smoothstep(0.32, 0.78, hairLum);
-                float paleDamp = lerp(0.59, 0.29, silver);
-                float3 lavender = lerp(float3(0.45,0.38,0.67), float3(0.76,0.78,0.99), wrap);
-                shadowTint = lerp(shadowTint, lavender, silver * (1.0 - lit) * 0.76);
+                float paleDamp = lerp(0.60, 0.42, silver);
 
-                color = albedo * shadowTint * illumination * lerp(1.0, 0.81, silver);
+                color = albedo * max(shadowTint * illumination, skyFill * 0.83);
 
                 color += HairHighlights(
                     albedo,
@@ -713,7 +716,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                     headUp,
                     input.uv,
                     visibility
-                ) * directColor * paleDamp;
+                ) * (directColor * 0.68 + 0.48) * paleDamp;
 
                 float crown =
                     smoothstep(-0.30, 0.65, dot(N, headUp));
@@ -723,7 +726,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
                 color += (rimLight * 0.52
                     + rimTint * crispRim
-                    * _RimStrength * (0.34 + crown * 0.52)) * lerp(1.0, 0.26, smoothstep(0.45, 0.86, hairLum));
+                    * _RimStrength * (0.34 + crown * 0.52)) * lerp(1.0, 0.52, silver);
 
                 float fibre = exp2(-68.0 * Sq(dot(strand, H) + 0.18));
                 color += float3(0.095, 0.086, 0.135) * fibre * wrap * silver * visibility;
@@ -731,13 +734,13 @@ Shader "CoastalSanctuary/GenshinCharacter"
             else if (mode < 2.5)
             {
                 float softLight =
-                    0.78 + 0.22 * halfLambert;
+                    0.95 + 0.12 * halfLambert;
 
                 float3 eyeIllumination =
                     lerp(
                         float3(1.0, 1.0, 1.0),
                         illumination,
-                        0.32
+                        0.13
                     );
 
                 float luminance =
@@ -748,19 +751,15 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
                 color = vivid * softLight * eyeIllumination;
 
-                color *= lerp(
-                    lerp(_ShadowColor.rgb, float3(1,1,1), 0.65),
-                    float3(1,1,1),
-                    visibility
-                );
-
                 float eyeMask =
                     smoothstep(0.018, 0.14, luminance);
 
                 float iris = eyeMask * (1.0 - smoothstep(0.50, 0.82, luminance));
                 float upperLid = smoothstep(-0.15, 0.38, dot(N, headUp));
                 float lensEdge = pow(1.0 - NoV, 2.0);
-                color *= 1.0 - iris * (0.28 * upperLid + 0.42 * lensEdge);
+                float sapphire = smoothstep(0.03, 0.28, albedo.b - albedo.r);
+                color *= 1.0 - iris * (0.19 * upperLid + 0.32 * lensEdge);
+                color += float3(0.015, 0.13, 0.26) * sapphire * iris * (1.0 - upperLid * 0.65);
                 color += sqrt(saturate(vivid)) * float3(0.065, 0.19, 0.24)
                     * iris * (1.0 - upperLid) * (1.0 - lensEdge);
                 color += EyeCatchlights(
@@ -798,11 +797,9 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
                 float clothLum = dot(albedo, float3(0.299, 0.587, 0.114));
                 float ivory = smoothstep(0.35, 0.82, clothLum);
-                float clothPaleDamp = lerp(1.0, 0.26, ivory);
-                float3 skyFold = lerp(float3(0.34,0.44,0.74), float3(0.58,0.74,0.98), wrap);
-                clothRamp = lerp(clothRamp, skyFold, ivory * (1.0 - lit) * 0.74);
+                float clothPaleDamp = lerp(1.0, 0.48, ivory);
 
-                color = albedo * clothRamp * illumination * lerp(1.0, 0.71, ivory);
+                color = albedo * max(clothRamp * illumination, skyFill * lerp(0.76, 0.95, ivory));
 
                 float velvet =
                     pow(1.0 - NoV, 1.65)
@@ -829,7 +826,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 // WHY: Alicia_body shares exposed arms and blue cloth in a single cloth-mode atlas.
                 skinWeight = smoothstep(0.56, 0.90, albedo.r) * smoothstep(0.04, 0.14, albedo.r - albedo.b)
                     * smoothstep(0.24, 0.48, albedo.g) * (1.0 - smoothstep(0.14, 0.26, abs(albedo.g - albedo.b)));
-                float3 wrappedSkin = albedo * (float3(0.52, 0.39, 0.34) + ambient * 0.46
+                float3 wrappedSkin = albedo * (float3(0.75, 0.62, 0.65) + ambient * 0.46
                     + directColor * (0.39 * halfLambert * lerp(0.72, 1.0, visibility)));
                 color = lerp(color, wrappedSkin, skinWeight);
             }
@@ -885,21 +882,21 @@ Shader "CoastalSanctuary/GenshinCharacter"
             float crease = saturate(1.0 - ao);
             float underFold = saturate(-dot(N, headUp));
             float cavity = saturate(crease * (fabricOrHair ? 1.18 : 0.94) + underFold * crease * 0.42);
-            cavity *= 1.0 - 0.68 * skinWeight;
-            color *= lerp(float3(1,1,1), float3(0.33, 0.28, 0.40), cavity);
+            cavity *= (1.0 - 0.68 * skinWeight) * (mode < 3.5 ? 0.40 : 1.0);
+            color *= lerp(float3(1,1,1), float3(0.43, 0.36, 0.56), cavity);
             float ink = smoothstep(0.97 - 0.065 * _OutlineWidth, 1.0, 1.0 - NoV);
             color *= lerp(float3(1,1,1), _OutlineColor.rgb, ink * saturate(_OutlineWidth) * 0.39 * (1.0 - 0.76 * skinWeight));
             color += emission;
             if (fabricOrHair)
-                color = CompressPeak(color, 0.38, 0.69);
+                color = CompressPeak(color, 0.64, 1.20);
             else if (mode < 0.5)
-                color = CompressPeak(color, 0.46, 0.82);
+                color = CompressPeak(color, 0.70, 1.13);
 
             else
                 color = CompressPeak(color, 0.62, 1.22);
             // WHY: The grazing sun lights the silhouette independently of the dark cel outline.
-            float edge = rim * sunEdge * (0.32 + 0.68 * rimUp) * (0.45 + 0.55 * warmSide);
-            color += float3(1.0, 0.59, 0.25) * edge * _RimStrength * (fabricOrHair ? 1.55 : 0.62);
+            float edge = smoothstep(0.13, 0.56, rim) * sunEdge * (0.46 + 0.54 * rimUp) * (0.52 + 0.48 * warmSide);
+            color += float3(1.0, 0.63, 0.25) * edge * _RimStrength * (fabricOrHair ? 2.05 : 0.90);
             return half4(max(color, 0.0), 1.0);
         }
 
@@ -915,6 +912,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma require cubearray
             #pragma multi_compile_instancing
             #pragma vertex CharacterVertex
             #pragma fragment CharacterFragment
@@ -932,6 +930,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma require cubearray
             #pragma multi_compile_instancing
             #pragma vertex CharacterVertex
             #pragma fragment CharacterDepth
@@ -950,6 +949,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma require cubearray
             #pragma multi_compile_instancing
             #pragma vertex CharacterVertex
             #pragma fragment CharacterDepth

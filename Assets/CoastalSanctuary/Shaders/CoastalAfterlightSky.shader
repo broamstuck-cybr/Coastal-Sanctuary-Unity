@@ -12,6 +12,7 @@ Shader "CoastalSanctuary/AfterlightSky"
     }
     HLSLINCLUDE
         #pragma target 4.5
+        #pragma require cubearray
         #pragma vertex vert
         #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
         #include "Packages/com.unity.render-pipelines.high-definition/Runtime/ShaderLibrary/ShaderVariables.hlsl"
@@ -71,20 +72,23 @@ Shader "CoastalSanctuary/AfterlightSky"
             float dusk = saturate(_Dusk);
             float overcast = smoothstep(0.53, 1.26, _CloudCover);
             float blue = (1.0 - day) * (1.0 - night);
+            float dawn = 1.0 - smoothstep(-0.33, 0.33, sun.x);
+            float3 afterglow = lerp(float3(1.24, 0.52, 0.19), float3(1.02, 0.47, 0.46), dawn);
 
             float glow = pow(saturate(dot(SafeNormalize(float3(sun.xz, 0)).xy, d.xz)), 6.0);
             float forward = pow(max(dot(d, sun), 0.0), 11.0);
             float air = exp(-(5.6 + 4.5 * blue) * h);
 
             float3 horizon = lerp(float3(0.96, 0.40, 0.235), float3(1.17, 1.08, 0.91), day);
+            horizon = lerp(horizon, afterglow, dusk * (0.21 + 0.52 * glow));
             horizon = lerp(horizon, float3(0.069, 0.108, 0.209), night);
 
             float3 zenith = lerp(float3(0.008, 0.032, 0.155), float3(0.047, 0.149, 0.292), day);
             zenith = lerp(zenith, float3(0.004, 0.009, 0.041), night);
 
             float3 col = lerp(zenith, horizon, air);
-            col += (1.0 - night) * float3(0.88, 0.423, 0.147) * glow * exp(-7.0 * h);
-            col += blue * float3(0.28, 0.049, 0.079) * exp(-Sq((h - 0.11) * 11.0));
+            col += (1.0 - night) * afterglow * glow * exp(-7.0 * h) * (0.4 + 0.48 * dusk);
+            col += blue * float3(0.22, 0.065, 0.165) * exp(-Sq((h - 0.16) * 9.0));
             col += (1.0 - night) * float3(0.68, 0.416, 0.24) * forward * (0.059 + 0.65 * day);
 
             float envelope = smoothstep(0.025, 0.106, h) * (1.0 - smoothstep(0.55, 1.02, h));
@@ -113,7 +117,7 @@ Shader "CoastalSanctuary/AfterlightSky"
                 float3 low = lerp(float3(0.027, 0.034, 0.108), float3(0.165, 0.255, 0.438), day);
                 float3 high = lerp(float3(0.264, 0.132, 0.204), float3(0.97, 0.84, 0.792), day);
                 high = lerp(high, float3(1.18, 0.94, 0.768), day * glow);
-                high = lerp(high, float3(0.683, 0.246, 0.163), dusk * glow);
+                high = lerp(high, afterglow * 0.76, dusk * glow);
                 low = lerp(low, float3(0.009, 0.016, 0.052), night);
                 high = lerp(high, float3(0.064, 0.109, 0.235), night);
 
@@ -127,13 +131,22 @@ Shader "CoastalSanctuary/AfterlightSky"
                 col += float3(0.55, 0.338, 0.16) * forward * (1.0 - sheet) * (0.16 + 0.27 * day) * (1.0 - night);
             }
 
-            // Delicate twilight stars
-            float2 skyUV = float2(atan2(d.z, d.x), asin(clamp(d.y, -1.0, 1.0)));
-            float2 stCell = floor(skyUV * 92.0);
-            float seed = SkyHash(stCell + 3.71);
-            float2 local = frac(skyUV * 92.0) - 0.5;
-            float starL = smoothstep(0.968, 1.0, seed) * exp(-dot(local, local) * 85.0) * 1.4;
-            col += float3(0.78, 0.88, 1.0) * starL * (1.0 - day * 0.78) * smoothstep(0.14, 0.38, h) * (1.0 - rim);
+            float starlight = (night + 0.28 * blue) * (1.0 - overcast);
+            if (starlight > 0.001)
+            {
+                // WHY: Project the hemisphere continuously across the azimuth seam and zenith.
+                float2 starUV = d.xz * (135.0 / (1.0 + h));
+                float2 cell = floor(starUV);
+                float seed = SkyHash(cell + 3.71);
+                float2 offset = float2(SkyHash(cell), SkyHash(cell + 8.15)) - 0.5;
+                float2 local = frac(starUV) - 0.5 - offset * 0.49;
+                float twinkle = 1.0 + 0.16 * sin(_Time.y * (1.2 + offset.x) + seed * 370.0);
+                float stars = smoothstep(0.967, 1.0, seed) * exp(-dot(local, local) * 91.0) * twinkle;
+                float moonDisc = 1.0 - smoothstep(0.016, 0.019, moonAngle);
+                float moonGlow = 3.4 * moonDisc + 0.44 * exp(-moonAngle * 14.0);
+                float3 skyLights = float3(0.78, 0.88, 1.0) * (stars * 1.8 + moonGlow);
+                col += skyLights * starlight * smoothstep(0.06, 0.25, h) * (1.0 - rim);
+            }
 
             float midday = smoothstep(0.38, 0.74, sun.y);
             float3 discCol = lerp(float3(1.34, 0.584, 0.211), float3(1.21, 1.045, 0.962), midday);
@@ -141,7 +154,7 @@ Shader "CoastalSanctuary/AfterlightSky"
                              + 1.26 * exp(-sunAngle * 19.0)
                              + 6.5 * (1.0 - smoothstep(0.018, 0.021, sunAngle));
             float sunVeil = exp(-sunAngle * 5.2) * (0.31 + day * 1.12);
-            col += (1.0 - night) * (1.0 - 0.82 * rim)
+            col += smoothstep(-0.045, 0.06, sun.y) * (1.0 - 0.82 * rim)
                 * (discCol * discEnergy * 2.25 + float3(1.07, 0.84, 0.52) * sunVeil);
             col += float3(0.54, 0.44, 0.28) * air * day * (1.0 - 0.8 * rim);
 

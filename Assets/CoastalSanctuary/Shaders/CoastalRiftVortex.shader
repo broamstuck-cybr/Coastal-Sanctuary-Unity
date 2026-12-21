@@ -16,6 +16,7 @@ Shader "CoastalSanctuary/RiftVortex"
             Tags { "LightMode"="ForwardOnly" }
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma require cubearray
             #pragma vertex vert
             #pragma fragment frag
             #include "CoastalHDRP.hlsl"

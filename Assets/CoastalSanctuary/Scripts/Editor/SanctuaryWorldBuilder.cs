@@ -230,6 +230,7 @@ namespace CoastalSanctuary.Editor
             {
                 BuildOriginalDistricts(root, materials);
                 BuildIslandColliders(root, meta);
+                BuildOffshoreArenas(root, meta, materials);
 
                 TerrainRefs landscape = BuildTerrain(
                     root, terrainShader, textures);
@@ -341,7 +342,7 @@ namespace CoastalSanctuary.Editor
                 string[] english =
                 {
                     "Plaza Fountain", "Winter Garden", "Café Pergola",
-                    "Rift Arena", "Astral Crown", "Lantern Quay",
+                    "North Rift Gate", "Astral Crown", "Lantern Quay",
                     "East Overlook", "West Overlook", "North Ridge",
                     "Observatory Spire", "Artisan Forge", "Harbor Pergola"
                 };
@@ -349,7 +350,7 @@ namespace CoastalSanctuary.Editor
                 string[] vietnamese =
                 {
                     "Đài phun nước", "Vườn mùa đông", "Quán cà phê",
-                    "Đấu trường Khe Nứt", "Vương miện Tinh Tú",
+                    "Cổng Khe Nứt phía Bắc", "Vương miện Tinh Tú",
                     "Bến Đèn Lồng", "Đồi phía Đông", "Đồi phía Tây",
                     "Sống núi phía Bắc", "Tháp quan sát",
                     "Lò rèn nghệ nhân", "Nhà nghỉ ven cảng"
@@ -373,6 +374,8 @@ namespace CoastalSanctuary.Editor
                 weather.SunLight = sun;
                 weather.GlobalVolume = volume;
                 weather.SkyMaterial = skyMat;
+                weather.SunshaftMaterial = AssetDatabase.LoadAssetAtPath<Material>(MaterialsPath + "/AfterlightGodRay.mat");
+                weather.ParticleMaterialTemplate = AssetDatabase.LoadAssetAtPath<Material>(MaterialsPath + "/LivingPetalSoft.mat");
                 weather.WaterMaterials = water.Materials;
                 weather.WaterRenderers = water.Renderers;
                 weather.WaterfallAnchors = water.WaterfallAnchors;
@@ -742,6 +745,19 @@ namespace CoastalSanctuary.Editor
             }
 
             return -1;
+        }
+
+        private static void BuildOffshoreArenas(Transform root, WorldMetaJson meta, Material[] materials)
+        {
+            Mesh deck = MeshAsset("OffshoreInlaidStone");
+            OffshoreArena.Sculpt(deck);
+            EditorUtility.SetDirty(deck);
+            Material[] surface = { materials[0], materials[1], materials[3] };
+            OffshoreArena.Build(root, OffshoreArena.Crown, meta.landmarks.astralCrown.ToUnity(), deck, surface);
+            OffshoreArena.Build(root, OffshoreArena.Quay, meta.landmarks.lanternQuay.ToUnity(), deck, surface);
+            foreach (Transform district in root.Find("OriginalSanctuary"))
+                if (district.name.StartsWith("Offshore_", StringComparison.Ordinal))
+                    RecordPrefabChanges(district);
         }
 
         private static void BuildIslandColliders(

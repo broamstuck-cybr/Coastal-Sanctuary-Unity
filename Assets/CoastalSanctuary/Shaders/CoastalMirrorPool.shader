@@ -40,6 +40,7 @@ Shader "CoastalSanctuary/MirrorPool"
             HLSLPROGRAM
 
             #pragma target 4.5
+            #pragma require cubearray
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma multi_compile_instancing
