@@ -172,7 +172,7 @@ MonoBehaviour:
     m_Value: 0
   intensity:
     m_OverrideState: 1
-    m_Value: 1.12
+    m_Value: 0.82
   directLightingStrength:
     m_OverrideState: 1
     m_Value: 0.34
@@ -294,16 +294,16 @@ MonoBehaviour:
     m_Value: 0
   threshold:
     m_OverrideState: 1
-    m_Value: 1.05
+    m_Value: 0.82
   intensity:
     m_OverrideState: 1
-    m_Value: 0.24
+    m_Value: 0.17496295
   scatter:
     m_OverrideState: 1
-    m_Value: 0.58
+    m_Value: 0.54
   tint:
     m_OverrideState: 1
-    m_Value: {r: 1, g: 0.8666667, b: 0.69803923, a: 1}
+    m_Value: {r: 1, g: 0.8959259, b: 0.75348145, a: 1}
   dirtTexture:
     m_OverrideState: 0
     m_Value: {fileID: 0}
@@ -392,7 +392,7 @@ MonoBehaviour:
     m_Value: {x: 0.5, y: 0.5}
   intensity:
     m_OverrideState: 1
-    m_Value: 0.18
+    m_Value: 0.12
   smoothness:
     m_OverrideState: 1
     m_Value: 0.46
@@ -423,19 +423,19 @@ MonoBehaviour:
   active: 1
   postExposure:
     m_OverrideState: 1
-    m_Value: -0.18
+    m_Value: 0.02
   contrast:
     m_OverrideState: 1
-    m_Value: 24
+    m_Value: 4.0846224
   colorFilter:
-    m_OverrideState: 0
-    m_Value: {r: 1, g: 1, b: 1, a: 1}
+    m_OverrideState: 1
+    m_Value: {r: 1, g: 0.996544, b: 0.993664, a: 1}
   hueShift:
     m_OverrideState: 0
     m_Value: 0
   saturation:
     m_OverrideState: 1
-    m_Value: 22
+    m_Value: 2.5839999
 --- !u!114 &-420369252509763377
 MonoBehaviour:
   m_ObjectHideFlags: 1
@@ -451,10 +451,10 @@ MonoBehaviour:
   active: 1
   shadows:
     m_OverrideState: 1
-    m_Value: {r: 0.36078432, g: 0.47843137, b: 0.65882355, a: 1}
+    m_Value: {r: 0.4745098, g: 0.5019608, b: 0.54509807, a: 1}
   highlights:
     m_OverrideState: 1
-    m_Value: {r: 1, g: 0.8627451, b: 0.65882355, a: 1}
+    m_Value: {r: 0.56078434, g: 0.52156866, b: 0.4745098, a: 1}
   balance:
     m_OverrideState: 1
     m_Value: -8
@@ -508,7 +508,7 @@ MonoBehaviour:
     m_Value: 0.13
   opacity:
     m_OverrideState: 1
-    m_Value: 0.68
+    m_Value: 0.46
   distanceScaleFactor:
     m_OverrideState: 0
     m_Value: 0.5
@@ -619,7 +619,7 @@ MonoBehaviour:
   interCascadeBorders: 1
   maxShadowDistance:
     m_OverrideState: 1
-    m_Value: 120
+    m_Value: 85
   directionalTransmissionMultiplier:
     m_OverrideState: 0
     m_Value: 1
@@ -695,13 +695,13 @@ MonoBehaviour:
     m_Value: 92
   meanFreePath:
     m_OverrideState: 1
-    m_Value: 260
+    m_Value: 275
   enableVolumetricFog:
     m_OverrideState: 1
     m_Value: 1
   albedo:
     m_OverrideState: 1
-    m_Value: {r: 0.86, g: 0.89, b: 0.95, a: 1}
+    m_Value: {r: 0.90691197, g: 0.91104, b: 0.92275196, a: 1}
   globalLightProbeDimmer:
     m_OverrideState: 0
     m_Value: 1

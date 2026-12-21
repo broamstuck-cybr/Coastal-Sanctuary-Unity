@@ -2,12 +2,12 @@ Shader "CoastalSanctuary/AfterlightSky"
 {
     Properties
     {
-        _SunDir ("Sun Direction", Vector) = (0.38, 0.21, 0.90, 0)
+        _SunDir ("Sun Direction", Vector) = (0.729, 0.470, 1, 0)
         _MoonDir ("Moon Direction", Vector) = (-0.52, 0.34, 0.78, 0)
-        _Day ("Day Factor", Range(0,1)) = 0.78
-        _Night ("Night Factor", Range(0,1)) = 0.08
-        _Dusk ("Dusk Factor", Range(0,1)) = 0.65
-        _CloudCover ("Cloud Cover", Range(0,1.4)) = 0.56
+        _Day ("Day Factor", Range(0,1)) = 0.944
+        _Night ("Night Factor", Range(0,1)) = 0
+        _Dusk ("Dusk Factor", Range(0,1)) = 0.305
+        _CloudCover ("Cloud Cover", Range(0,1.4)) = 0.48
         _Exposure ("Exposure", Range(0.2,2.5)) = 1.0
     }
     HLSLINCLUDE
@@ -72,62 +72,59 @@ Shader "CoastalSanctuary/AfterlightSky"
             float overcast = smoothstep(0.53, 1.26, _CloudCover);
             float blue = (1.0 - day) * (1.0 - night);
 
-            float2 sunXZ = length(sun.xz) > 0.001 ? normalize(sun.xz) : float2(0.0, 1.0);
-            float2 dXZ = length(d.xz) > 0.001 ? normalize(d.xz) : float2(0.0, 1.0);
-            float glow = pow(max(0.0, dot(sunXZ, dXZ)), 6.0);
+            float glow = pow(saturate(dot(SafeNormalize(float3(sun.xz, 0)).xy, d.xz)), 6.0);
             float forward = pow(max(dot(d, sun), 0.0), 11.0);
             float air = exp(-(5.6 + 4.5 * blue) * h);
 
-            float3 horizon = lerp(float3(1.18, 0.64, 0.42), float3(1.42, 1.28, 1.10), day);
-            horizon = lerp(horizon, float3(1.15, 0.78, 0.60), dusk * 0.42 * (1.0 - night));
-            horizon = lerp(horizon, float3(0.085, 0.135, 0.255), night);
+            float3 horizon = lerp(float3(0.96, 0.40, 0.235), float3(1.17, 1.08, 0.91), day);
+            horizon = lerp(horizon, float3(0.069, 0.108, 0.209), night);
 
-            float3 zenith = lerp(float3(0.055, 0.135, 0.34), float3(0.24, 0.47, 0.80), day);
-            zenith = lerp(zenith, float3(0.012, 0.024, 0.075), night);
+            float3 zenith = lerp(float3(0.008, 0.032, 0.155), float3(0.047, 0.149, 0.292), day);
+            zenith = lerp(zenith, float3(0.004, 0.009, 0.041), night);
 
             float3 col = lerp(zenith, horizon, air);
-            col += (1.0 - night) * float3(0.88, 0.45, 0.18) * glow * exp(-6.2 * h);
-            col += blue * float3(0.28, 0.075, 0.10) * exp(-pow(abs(h - 0.11) * 11.0, 2.0));
-            col += (1.0 - night) * float3(0.72, 0.48, 0.28) * forward * (0.14 + 0.68 * day);
+            col += (1.0 - night) * float3(0.88, 0.423, 0.147) * glow * exp(-7.0 * h);
+            col += blue * float3(0.28, 0.049, 0.079) * exp(-Sq((h - 0.11) * 11.0));
+            col += (1.0 - night) * float3(0.68, 0.416, 0.24) * forward * (0.059 + 0.65 * day);
 
-            // Volumetric layered twilight clouds with warm backlit silver-lining
-            float envelope = smoothstep(0.015, 0.095, h) * (1.0 - smoothstep(0.58, 1.02, h));
+            float envelope = smoothstep(0.025, 0.106, h) * (1.0 - smoothstep(0.55, 1.02, h));
             float rim = 0.0;
             if (envelope > 0.001)
             {
-                float2 lightDir = normalize(lerp(sunXZ, normalize(moon.xz + 0.0001), night));
-                float2 st = d.xz / (h + 0.056) * float2(1.04, 1.31) + float2(0.003, -0.002) * _Time.y;
-                float humidity = (_CloudCover - 0.48) * 0.48;
+                // WHY: The cloud field was authored in the source world's negative-Z sky.
+                float2 lightDir = SafeNormalize(float3(lerp(sun.xz, moon.xz, night), 0)).xy * float2(1, -1);
+                float2 st = d.xz / (h + 0.056) * float2(1.04, -1.31) + float2(0.003, -0.002) * _Time.y;
+                float humidity = (_CloudCover - 0.48) * 0.50;
                 float2 curl = float2(SkyClouds(st * 1.32 + 0.75), SkyClouds(st * 1.6 + 2.67));
                 st += 0.235 * curl;
                 float n = SkyClouds(st) + 0.122 * SkyNoise(st * 2.3) + humidity + 0.042 * SkyClouds(st * 16.0);
-                float sheet = smoothstep(0.52, 0.74, n);
+                float sheet = smoothstep(0.57, 0.746, n);
                 float veil = SkyClouds(st * float2(0.53, 1.26) + float2(0.23, -0.34) + _Time.y * 0.001);
-                float cirrus = smoothstep(0.49, 0.74, veil + humidity);
+                float cirrus = smoothstep(0.54, 0.76, veil + humidity);
 
                 float nearLight = SkyClouds(st + lightDir * 0.077) + humidity;
                 float farLight = SkyClouds(st + lightDir * 0.277) + humidity;
                 float slope = clamp(5.6 * (n - nearLight - 0.073), -1.0, 1.0);
                 float access = clamp(0.84 - 0.42 * sheet - 0.26 * smoothstep(0.43, 0.75, farLight), 0.19, 0.82);
-                float scatter = saturate(0.5 + 0.36 * slope) * access;
+                float scatter = smoothstep(0.20, 0.77, (1.0 + slope) * access);
                 float opacity = sheet * envelope;
-                float lining = exp(-abs(n - 0.63) * 20.0) * max(0.0, slope) * exp(-max(0.0, farLight - 0.5) * 9.0);
+                float lining = exp(-abs(n - 0.639) * 22.0) * max(0.0, slope) * exp(-max(0.0, farLight - 0.5) * 9.0);
 
-                float3 low = lerp(float3(0.14, 0.18, 0.32), float3(0.46, 0.54, 0.72), day);
-                float3 high = lerp(float3(0.68, 0.42, 0.46), float3(1.38, 1.24, 1.10), day);
-                high = lerp(high, float3(1.48, 1.26, 1.04), day * glow);
-                high = lerp(high, float3(1.12, 0.64, 0.42), dusk * glow);
-                low = lerp(low, float3(0.025, 0.038, 0.095), night);
-                high = lerp(high, float3(0.11, 0.175, 0.34), night);
+                float3 low = lerp(float3(0.027, 0.034, 0.108), float3(0.165, 0.255, 0.438), day);
+                float3 high = lerp(float3(0.264, 0.132, 0.204), float3(0.97, 0.84, 0.792), day);
+                high = lerp(high, float3(1.18, 0.94, 0.768), day * glow);
+                high = lerp(high, float3(0.683, 0.246, 0.163), dusk * glow);
+                low = lerp(low, float3(0.009, 0.016, 0.052), night);
+                high = lerp(high, float3(0.064, 0.109, 0.235), night);
 
-                float3 puff = lerp(low, high, 0.16 + 0.58 * scatter + 0.26 * (1.0 - sheet));
-                puff += lerp(float3(1.0, 0.58, 0.30), float3(0.34, 0.58, 1.0), night) * lining
-                      * (0.12 + 0.62 * day + 1.55 * forward * (1.0 - night));
+                float3 puff = lerp(low, high, 0.085 + 0.57 * scatter + 0.26 * (1.0 - sheet));
+                puff += lerp(float3(1.0, 0.534, 0.265), float3(0.324, 0.58, 1.0), night) * lining
+                      * (0.07 + 0.56 * day + 1.72 * forward * (1.0 - night) + 0.39 * night * exp(-3.0 * moonAngle));
 
-                col = lerp(col, high, 0.26 * cirrus * envelope);
-                rim = opacity * 0.91;
+                col = lerp(col, high, 0.225 * cirrus * envelope);
+                rim = opacity * 0.936;
                 col = lerp(col, puff, rim);
-                col += float3(0.58, 0.38, 0.19) * forward * (1.0 - sheet) * (0.18 + 0.30 * day) * (1.0 - night);
+                col += float3(0.55, 0.338, 0.16) * forward * (1.0 - sheet) * (0.16 + 0.27 * day) * (1.0 - night);
             }
 
             // Delicate twilight stars
@@ -138,18 +135,16 @@ Shader "CoastalSanctuary/AfterlightSky"
             float starL = smoothstep(0.968, 1.0, seed) * exp(-dot(local, local) * 85.0) * 1.4;
             col += float3(0.78, 0.88, 1.0) * starL * (1.0 - day * 0.78) * smoothstep(0.14, 0.38, h) * (1.0 - rim);
 
-            // Blazing golden sun disc & soft atmospheric sun veil (matches final_hub.png / s1_02)
-            float3 discCol = lerp(float3(1.34, 0.64, 0.26), float3(1.18, 1.02, 0.90), day);
-            float discEnergy = 0.28 * exp(-sunAngle * 5.0)
-                             + 1.05 * exp(-sunAngle * 18.0)
-                             + 4.2 * (1.0 - smoothstep(0.017, 0.022, sunAngle));
-            float g = 0.72;
-            float phase = (1.0 - g * g) * pow(max(1.0 + g * g - 2.0 * g * dot(d, sun), 0.04), -1.5);
-            float sunVeil = exp(-sunAngle * 3.1) * (0.22 + day * 0.64)
-                + phase * (0.032 + 0.065 * dusk) * exp(-1.6 * h) * (1.0 - 0.8 * overcast);
-            col += (1.0 - night) * (1.0 - 0.76 * rim) * (discCol * discEnergy * 1.65 + float3(1.06, 0.84, 0.56) * sunVeil);
+            float midday = smoothstep(0.38, 0.74, sun.y);
+            float3 discCol = lerp(float3(1.34, 0.584, 0.211), float3(1.21, 1.045, 0.962), midday);
+            float discEnergy = 0.32 * exp(-sunAngle * 5.0)
+                             + 1.26 * exp(-sunAngle * 19.0)
+                             + 6.5 * (1.0 - smoothstep(0.018, 0.021, sunAngle));
+            float sunVeil = exp(-sunAngle * 5.2) * (0.31 + day * 1.12);
+            col += (1.0 - night) * (1.0 - 0.82 * rim)
+                * (discCol * discEnergy * 2.25 + float3(1.07, 0.84, 0.52) * sunVeil);
+            col += float3(0.54, 0.44, 0.28) * air * day * (1.0 - 0.8 * rim);
 
-            // Delicate twilight comet arcing above the Rift Gate (matches s1_02_rift_gate.png)
             float3 cometHead = normalize(float3(-0.18, 0.44, 0.88));
             float2 cDelta = (d.xy - cometHead.xy);
             if (d.z > 0.35)
@@ -160,7 +155,7 @@ Shader "CoastalSanctuary/AfterlightSky"
                 float headGlow = exp(-length(cDelta) * 185.0) * 2.6;
                 float tail = smoothstep(0.0, 0.02, proj) * exp(-proj * 4.5) * exp(-perp * (220.0 + proj * 90.0));
                 float3 tailTint = lerp(float3(0.45, 0.88, 1.0), float3(0.82, 0.62, 1.0), saturate(proj * 3.0));
-                col += (headGlow * float3(0.95, 0.98, 1.0) + tail * tailTint * 1.35) * (1.0 - rim * 0.6);
+                col += (headGlow * float3(0.95, 0.98, 1.0) + tail * tailTint * 1.35) * (1.0 - rim * 0.6) * (1.0 - day);
             }
 
             if (overcast > 0.0)
@@ -172,7 +167,8 @@ Shader "CoastalSanctuary/AfterlightSky"
             float groundBlend = 1.0 - smoothstep(-0.08, 0.02, d.y);
             col = lerp(col, horizon * 0.48, groundBlend);
 
-            return float4(max(col * _Exposure, 0.0) * 1450.0, 1.0);
+            // WHY: Keep the cubemap scene-linear. The screen pass applies HDRP exposure once.
+            return float4(max(col * _Exposure, 0.0) * 1100.0, 1.0);
         }
 
         float4 skyScreen(float4 pixel : SV_POSITION) : SV_Target

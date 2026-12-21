@@ -2,7 +2,7 @@ Shader "CoastalSanctuary/MirrorPool"
 {
     Properties
     {
-        _ReflectionTex ("Planar Reflection Tex", 2D) = "black" {}
+        [NoScaleOffset] _DirectAtlas ("Direct GI Atlas", 2D) = "white" {}
         _CoastNormal ("Ripple Normal", 2D) = "bump" {}
         _ShallowColor ("Shallow Turquoise", Color) = (0.09, 0.44, 0.52, 1)
         _DeepColor ("Deep Sapphire", Color) = (0.025, 0.15, 0.26, 1)
@@ -46,20 +46,22 @@ Shader "CoastalSanctuary/MirrorPool"
 
             #include "CoastalHDRP.hlsl"
 
-            TEXTURE2D(_ReflectionTex);
-            SAMPLER(sampler_ReflectionTex);
+            TEXTURE2D(_SanctuaryReflectionTex);
+            SAMPLER(sampler_SanctuaryReflectionTex);
+            float4x4 _SanctuaryReflectionVP;
+            TEXTURE2D(_DirectAtlas);
+            SAMPLER(sampler_DirectAtlas);
 
             TEXTURE2D(_CoastNormal);
             SAMPLER(sampler_CoastNormal);
             float _SanctuaryWind;
-            float _SanctuaryWetness;
+            float _SanctuaryRain;
+            float _SanctuaryNight;
             float _SanctuaryReflectionAvailable;
             float4 _SanctuaryBossLeftFoot;
             float4 _SanctuaryBossRightFoot;
 
             CBUFFER_START(UnityPerMaterial)
-                float4 _ReflectionTex_ST;
-                float4 _ReflectionTex_TexelSize;
                 float4 _CoastNormal_ST;
                 float4 _ShallowColor;
                 float4 _DeepColor;
@@ -124,27 +126,6 @@ Shader "CoastalSanctuary/MirrorPool"
                 return lerp(0.5, ValueNoise(p), attenuation);
             }
 
-            float FoamNoise(float2 p)
-            {
-                float value = FilteredNoise(p) * 0.5714286;
-
-                p = float2(
-                    p.x * 1.60 - p.y * 1.20,
-                    p.x * 1.20 + p.y * 1.60
-                ) + float2(17.13, 9.71);
-
-                value += FilteredNoise(p) * 0.2857143;
-
-                p = float2(
-                    p.x * 1.60 - p.y * 1.20,
-                    p.x * 1.20 + p.y * 1.60
-                ) + float2(5.37, 23.19);
-
-                value += FilteredNoise(p) * 0.1428571;
-
-                return value;
-            }
-
             float2 SampleRipple(float2 uv)
             {
                 float4 packedNormal = SAMPLE_TEXTURE2D(
@@ -156,54 +137,19 @@ Shader "CoastalSanctuary/MirrorPool"
                 return UnpackNormal(packedNormal).xy;
             }
 
-            float2 PoolRipples(float2 worldXZ, float time)
+            float2 PoolRipples(float2 worldXZ, float time, out float swell)
             {
-                float2 baseUV = worldXZ * _CoastNormal_ST.xy;
+                float2 drift = float2(0.076, -0.05) * time;
+                swell = FilteredNoise(worldXZ * 1.08 + drift);
+                float wave = dot(worldXZ, float2(2.3, 5.8)) + 0.9 * time + 5.0 * swell;
+                float crossWave = dot(worldXZ, float2(-8.1, 2.5)) - 0.72 * time + 3.0 * swell;
+                float2 ripple = float2(cos(wave) + 0.37 * cos(crossWave),
+                                       sin(crossWave) + 0.48 * sin(wave));
+                ripple += 0.45 * (float2(FilteredNoise(worldXZ * 21.0 - drift),
+                                         FilteredNoise(worldXZ.yx * 27.0 + drift)) - 0.5);
+                ripple *= 1.0 - smoothstep(0.35, 2.6, max(fwidth(wave), fwidth(crossWave)));
 
-                float2 uvA = baseUV * 0.185
-                           + _CoastNormal_ST.zw
-                           + float2(0.031, 0.019) * time;
-
-                float2 rotatedUV = float2(
-                    baseUV.x * 0.80 - baseUV.y * 0.60,
-                    baseUV.x * 0.60 + baseUV.y * 0.80
-                );
-
-                float2 uvB = rotatedUV * 0.347
-                           + _CoastNormal_ST.zw
-                           + float2(0.371, 0.683)
-                           + float2(-0.024, 0.037) * time;
-
-                float2 rippleA = SampleRipple(uvA);
-                float2 rippleB = SampleRipple(uvB);
-
-                rippleB = float2(
-                    rippleB.x * 0.80 + rippleB.y * 0.60,
-                   -rippleB.x * 0.60 + rippleB.y * 0.80
-                );
-
-                // WHY: The coast normal also drives cliff rock. Keep only its fine grain.
-                float2 ripple = rippleA * 0.082 + rippleB * 0.043;
-
-                float2 waveDirectionA = float2(0.8944272, 0.4472136);
-                float2 waveDirectionB = float2(-0.3511234, 0.9363292);
-
-                float drift = FilteredNoise(worldXZ * 0.67 + time * float2(0.098, -0.063));
-                float phaseA = dot(worldXZ, waveDirectionA) * 5.15
-                             + time * 1.73 + drift * 4.2;
-
-                float phaseB = dot(worldXZ, waveDirectionB) * 8.42
-                             - time * 2.31 - drift * 2.7;
-
-                ripple += waveDirectionA * (sin(phaseA) * 0.087);
-                ripple += waveDirectionB * (sin(phaseB) * 0.054);
-
-                float wind = 0.78 + 0.62 * saturate(_SanctuaryWind * 0.57);
-                float filter = 1.0 - smoothstep(0.35, 2.6, fwidth(phaseB));
-                ripple = ripple * wind * filter;
-
-                // Animated concentric raindrop splash ripples when raining
-                float rainAmt = smoothstep(0.45, 0.92, _SanctuaryWetness);
+                float rainAmt = saturate(_SanctuaryRain);
                 if (rainAmt > 0.01)
                 {
                     float2 rGrad = 0.0;
@@ -224,7 +170,7 @@ Shader "CoastalSanctuary/MirrorPool"
                         rGrad += (d / max(dist, 0.01)) * (ring * env * 0.24);
                     }
                     float distFade = 1.0 - smoothstep(0.4, 2.0, fwidth(worldXZ.x * 2.5));
-                    ripple += rGrad * rainAmt * distFade;
+                    ripple += rGrad * (6.0 * rainAmt * distFade);
                 }
                 return ripple;
             }
@@ -244,478 +190,147 @@ Shader "CoastalSanctuary/MirrorPool"
                 return float3(delta * slope / max(radius, 0.01), crest) * (aa * envelope);
             }
 
-            float PoolEdgeDistance(float2 uv)
+            float FocusWater(float2 st, float time)
             {
-                return max(0.0, 0.5 - length(uv - 0.5));
+                float3 phase = float3(dot(st, float2(13,23)), dot(st, float2(-27,8)), dot(st, float2(9,-17)))
+                             + float3(1.41,-1.84,1.26) * time + 4.1 * FilteredNoise(st * 2.7 + time * 0.061);
+                float3 c = cos(phase) * float3(0.46,0.51,0.31);
+                float xx = dot(c, float3(0.26,0.92,0.22));
+                float zz = dot(c, float3(0.74,0.08,0.78));
+                float xz = dot(c, float3(0.44,-0.27,-0.41));
+                float jacobian = (1.0 - 1.38 * xx) * (1.0 - 1.38 * zz) - 1.91 * xz * xz;
+                float filaments = clamp(0.31 / (0.09 + abs(jacobian)), 0.16, 2.7);
+                float3 width = fwidth(phase);
+                return lerp(filaments, 0.42, smoothstep(0.65, 2.6, Max3(width.x, width.y, width.z)));
             }
 
-            float3 SamplePlanarReflection(
-                float2 screenUV,
-                float2 ripple,
-                float edgeMask,
-                float NoV
-            )
+            float3 MosaicBed(float2 p, float3 viewDir, float3 normalWS, float time, float swell,
+                             float2 sunXZ, float power)
             {
-                float2 borderDistance = min(screenUV, 1.0 - screenUV);
+                // WHY: Web tessera and the deck chart use X and negative Unity Z.
+                float3 ray = refract(-viewDir, normalWS, 1.0 / 1.333);
+                float path = 0.024 / max(0.01, -ray.y);
+                float2 st = p + float2(ray.x, -ray.z) * path;
+                float2 tile = float2(st.x - st.y, st.x + st.y) * (0.707107 * 4.4);
+                float2 seam = abs(frac(tile) - 0.5);
+                float2 width = fwidth(tile);
+                float footprint = max(width.x, width.y);
+                float aa = min(0.14, footprint * 0.5);
+                float grout = smoothstep(0.451 - aa, 0.490 + aa, max(seam.x, seam.y));
+                float grit = Hash21(floor(tile));
+                float radius = length(st);
+                float disk = abs(radius - 5.44);
+                float petal = abs(disk - 0.79 * pow(abs(cos(12.0 * atan2(st.y, st.x + 1e-6))), 0.74));
+                float band = min(abs(disk - 0.99), min(abs(radius - 7.48), abs(radius - 3.59)));
+                float trim = 1.0 - smoothstep(0.014, 0.034 + aa * 0.19, min(petal, band));
+                float detail = 1.0 - smoothstep(0.38, 1.0, footprint);
+                float3 deep = lerp(float3(0.015,0.081,0.103), _DeepColor.rgb, 0.16);
+                float3 aqua = lerp(float3(0.031,0.155,0.149), _ShallowColor.rgb, 0.16);
+                float3 pigment = lerp(deep, aqua, 0.46 * lerp(0.5, grit, detail) + 0.54 * swell);
+                pigment = lerp(pigment, float3(0.43,0.246,0.075), trim * (0.32 + 0.31 * grit) * detail);
+                pigment *= (0.79 + 0.32 * FilteredNoise(st * 6.0 + swell)) * (1.0 - 0.49 * grout * detail);
 
-                float borderMask = smoothstep(
-                    0.0,
-                    0.045,
-                    min(borderDistance.x, borderDistance.y)
-                );
-
-                float3 rippleWS = float3(ripple.x, 0.0, ripple.y);
-
-                float2 rippleVS = mul(
-                    (float3x3)GetWorldToViewMatrix(),
-                    rippleWS
-                ).xy;
-
-                rippleVS.x *= _ScreenSize.y / _ScreenSize.x;
-                #if UNITY_UV_STARTS_AT_TOP
-                    rippleVS.y = -rippleVS.y;
-                #endif
-
-                float2 distortion = rippleVS
-                                  * _Distortion
-                                  * lerp(0.42, 1.0, NoV)
-                                  * borderMask
-                                  * edgeMask;
-
-                float2 reflectionUV = (screenUV + distortion)
-                                    * _ReflectionTex_ST.xy
-                                    + _ReflectionTex_ST.zw;
-
-                float2 inset = min(
-                    abs(_ReflectionTex_TexelSize.xy) * 0.5,
-                    float2(0.499, 0.499)
-                );
-
-                reflectionUV = clamp(reflectionUV, inset, 1.0 - inset);
-
-                return SAMPLE_TEXTURE2D_LOD(
-                    _ReflectionTex,
-                    sampler_ReflectionTex,
-                    reflectionUV,
-                    0.12 + 0.24 * (1.0 - edgeMask)
-                ).rgb;
+                float2 atlasUV = (st + float2(32,38)) / float2(64,128);
+                atlasUV.y = 0.5 - atlasUV.y;
+                float skyAccess = SAMPLE_TEXTURE2D(_DirectAtlas, sampler_DirectAtlas, atlasUV).r;
+                float shafts = FocusWater(st + sunXZ * path, time) * power * skyAccess;
+                float3 ambient = lerp(float3(0.59,0.93,0.95), float3(0.09,0.11,0.17), saturate(_SanctuaryNight));
+                float3 bed = pigment * (ambient + shafts * float3(0.68,1.08,1.12));
+                float3 transmission = exp(-float3(8.9,3.6,2.47) * path);
+                return lerp(float3(0.013,0.075,0.114), bed, transmission);
             }
 
-            float3 WaterSpecular(
-                float3 normalWS,
-                float3 viewDirectionWS,
-                float fresnel,
-                float edgeMask
-            )
+            float2 StoneRipple(float2 p, float time)
             {
-                CoastalLight mainLight = CoastalSun();
-
-                float3 lightDirectionWS = mainLight.direction;
-                float3 halfDirection = SafeNormalize(
-                    lightDirectionWS + viewDirectionWS
-                );
-
-                float NoL = saturate(dot(normalWS, lightDirectionWS));
-                float NoH = saturate(dot(normalWS, halfDirection));
-
-                float3 normalDx = ddx(normalWS);
-                float3 normalDy = ddy(normalWS);
-
-                float variance = dot(normalDx, normalDx)
-                               + dot(normalDy, normalDy);
-
-                float exponent = 768.0 / (1.0 + 512.0 * variance);
-
-                float sparkle = pow(NoH, max(32.0, exponent))
-                              * (exponent / 768.0);
-
-                float softGlint = pow(NoH, 72.0);
-
-                float lightVisibility = mainLight.distanceAttenuation
-                                      * mainLight.shadowAttenuation;
-
-                float intensity = sparkle * 1.18 + softGlint * 0.095;
-
-                return mainLight.color
-                     * intensity
-                     * NoL
-                     * lightVisibility
-                     * lerp(0.38, 1.0, fresnel)
-                     * edgeMask;
+                // WHY: The four diagonal paths in tide.ts share five staggered stone footprints.
+                float2 axis = float2(p.x + p.y, p.x - p.y) * 0.707107;
+                float2 local = abs(axis.x) > abs(axis.y) ? axis : float2(axis.y, -axis.x);
+                local *= sign(local.x);
+                float index = clamp(round((local.x - 3.74) / 0.984), 0.0, 4.0);
+                local -= float2(3.74 + 0.984 * index, 0.23 * fmod(index, 2.0));
+                float distanceToEdge = length(max(abs(local) - float2(0.409, 0.625), 0.0));
+                float phase = distanceToEdge * 31.0 - time * 4.2;
+                float envelope = (1.0 - smoothstep(0.04, 0.48, distanceToEdge))
+                               * (1.0 - smoothstep(1.2, 3.1, fwidth(phase)));
+                return 0.48 * envelope * float2(cos(phase), sin(phase));
             }
 
             float4 ShadeMirrorPool(Varyings input)
             {
-                float time = _Time.y * _WaveSpeed;
-
-                float3 viewDirectionWS = CoastalViewDir(
-                    input.positionWS
-                );
-
-                float edgeDistance = PoolEdgeDistance(input.uv);
-                float edgeWidth = max(fwidth(edgeDistance), 0.0001);
-
-                float edgeMask = smoothstep(
-                    0.0,
-                    0.042 + edgeWidth,
-                    edgeDistance
-                );
-
-                float basinDepth = smoothstep(
-                    0.0,
-                    0.36,
-                    edgeDistance
-                );
-
-                float2 ripple = PoolRipples(input.positionWS.xz, time);
-                float3 wake = 0;
+                float time = _Time.y * _WaveSpeed * (1.0 + _SanctuaryWind);
+                float3 viewDir = CoastalViewDir(input.positionWS);
+                float2 p = float2(input.positionWS.x, -input.positionWS.z);
+                float swell;
+                float2 slope = PoolRipples(p, time, swell) + StoneRipple(p, time);
+                float3 wake = 0.0;
                 UNITY_BRANCH
-                if (_SanctuaryBossLeftFoot.w > 0.0)
+                if (_SanctuaryBossLeftFoot.w > 0.0 || _SanctuaryBossRightFoot.w > 0.0)
                 {
                     wake = FootWake(input.positionWS, _SanctuaryBossLeftFoot, 0.0)
                          + FootWake(input.positionWS, _SanctuaryBossRightFoot, 1.7);
-                    ripple += wake.xy * 0.31;
+                    slope += float2(wake.x, -wake.y) * 3.1;
                 }
+                float3 normalWS = normalize(float3(slope.x * 0.010, 1.0, -slope.y * 0.010));
+                float fresnel = 0.022 + 0.978 * pow(1.0 - saturate(dot(normalWS, viewDir)), 5.0);
+                CoastalLight sun = CoastalSun(input.positionHCS.xy, input.positionWS, float3(0,1,0));
+                float power = saturate(sun.color.r / 9.4) * sun.shadowAttenuation;
+                float3 lake = MosaicBed(p, viewDir, normalWS, time, swell, float2(sun.direction.x, -sun.direction.z), power);
+                lake *= 1.0 + 0.42 * smoothstep(8.01, 8.26, length(p));
 
-                float3 baseNormalWS = SafeNormalize(input.normalWS);
-
-                if (dot(baseNormalWS, viewDirectionWS) < 0.0)
-                {
-                    baseNormalWS = -baseNormalWS;
-                }
-
-                float3 rippleWS = float3(ripple.x, 0.0, ripple.y);
-
-                rippleWS -= baseNormalWS * dot(baseNormalWS, rippleWS);
-
-                float3 normalWS = SafeNormalize(
-                    baseNormalWS
-                    + rippleWS * lerp(0.022, 0.087, edgeMask)
-                );
-
-                float NoV = saturate(dot(normalWS, viewDirectionWS));
-
-                float fresnel = 0.022 + 0.978 * pow(1.0 - NoV, 5.0);
-
-                float3 reflection = SamplePlanarReflection(
-                    GetNormalizedScreenSpaceUV(input.positionHCS),
-                    ripple,
-                    edgeMask,
-                    NoV
-                );
-
-                float3 waterBody = lerp(
-                    _ShallowColor.rgb,
-                    _DeepColor.rgb,
-                    basinDepth * 0.68
-                );
-
-                CoastalLight mainLight = CoastalSun();
-
-                float diffuse = saturate(
-                    dot(normalWS, mainLight.direction)
-                );
-
-                waterBody *= 0.72
-                           + 0.28 * diffuse
-                           * mainLight.color
-                           * mainLight.distanceAttenuation;
-
-                float horizon = pow(1.0 - NoV, 5.0);
-
-                float3 horizonScattering = _PoolHorizonTint.rgb
-                                         * horizon
-                                         * 0.085;
-
-                float reflectionWeight = lerp(0.42, 0.90, sqrt(fresnel)) * _SanctuaryReflectionAvailable;
-
-                float3 color = lerp(
-                    CoastalFog(waterBody, input.positionHCS, input.positionWS),
-                    reflection,
-                    reflectionWeight
-                );
-
-                color += horizonScattering;
-                color += float3(0.056, 0.126, 0.153) * saturate(wake.z) * edgeMask;
-
-                color += WaterSpecular(
-                    normalWS,
-                    viewDirectionWS,
-                    fresnel,
-                    edgeMask
-                );
-
-                float edgeDarkening = lerp(0.72, 1.0, edgeMask);
-
-                color *= edgeDarkening;
-
-                float alpha = lerp(0.965, 0.995, fresnel);
-                alpha *= lerp(0.96, 1.0, edgeMask);
-
-                return float4(max(color, 0.0), saturate(alpha));
+                float4 clipPos = mul(_SanctuaryReflectionVP, float4(input.positionWS, 1.0));
+                float2 uv = clipPos.xy * (0.5 / max(clipPos.w, 0.001)) + 0.5;
+                float2 edge = min(uv, 1.0 - uv);
+                float valid = smoothstep(0.0, 0.016, min(edge.x, edge.y)) * step(0.001, clipPos.w)
+                            * _SanctuaryReflectionAvailable;
+                float fade = 1.0 - smoothstep(8.0, 26.0, distance(_WorldSpaceCameraPos, input.positionWS));
+                uv += float2(slope.x, slope.y * 1.73) * (_Distortion * (0.072 + 0.071 * fade));
+                float3 reflection = SAMPLE_TEXTURE2D_LOD(_SanctuaryReflectionTex, sampler_SanctuaryReflectionTex,
+                                                         clamp(uv, 0.002, 0.998), 0.11 + 0.33 * swell).rgb;
+                float3 fallback = lerp(lake, _PoolHorizonTint.rgb, fresnel * 0.25);
+                reflection = lerp(fallback, reflection, valid);
+                float3 color = lerp(CoastalFog(lake, input.positionHCS, input.positionWS),
+                                    reflection, lerp(0.12, 0.985, fresnel));
+                float spec = pow(saturate(dot(reflect(-viewDir, normalWS), sun.direction)), 620.0);
+                color += sun.color * (0.21 * spec * sun.shadowAttenuation);
+                color += float3(0.056,0.126,0.153) * saturate(wake.z);
+                return float4(max(color, 0.0), 1.0);
             }
 
             float4 ShadeWaterfall(Varyings input)
             {
-                float2 uv = input.uv;
-                float time = _Time.y * _WaveSpeed;
-
-                float height = saturate(uv.y);
-                float fallDistance = 1.0 - height;
-
-                float2 normalUVA = float2(
-                    uv.x * 2.35,
-                    uv.y * 0.72 + time * 0.67
-                );
-
-                float2 normalUVB = float2(
-                    uv.x * 4.75 + 0.37,
-                    uv.y * 1.31 + time * 1.03
-                );
-
-                normalUVA = normalUVA * _CoastNormal_ST.xy
-                          + _CoastNormal_ST.zw;
-
-                normalUVB = normalUVB * _CoastNormal_ST.xy
-                          + _CoastNormal_ST.zw;
-
-                float2 ripple = SampleRipple(normalUVA) * 0.62
-                              + SampleRipple(normalUVB) * 0.38;
-
-                float turbulence = FoamNoise(
-                    float2(
-                        uv.x * 5.8 + time * 0.13,
-                        uv.y * 2.7 + time * 0.91
-                    )
-                );
-
-                float lateralFlow = (turbulence - 0.5)
-                                  * lerp(0.013, 0.057, fallDistance);
-
-                lateralFlow += ripple.x
-                             * _Distortion
-                             * lerp(0.35, 1.15, fallDistance);
-
-                float flowX = uv.x + lateralFlow;
-
-                float flowY = 1.0 - sqrt(
-                    max(0.001, fallDistance + 0.035)
-                );
-
-                float broadStreaks = FilteredNoise(
-                    float2(
-                        flowX * 17.0,
-                        flowY * 3.8 + time * 2.35
-                    )
-                );
-
-                float fineStreaks = FilteredNoise(
-                    float2(
-                        flowX * 53.0 + broadStreaks * 0.85,
-                        flowY * 8.4 + time * 4.85
-                    )
-                );
-
-                float microStreaks = FilteredNoise(
-                    float2(
-                        flowX * 113.0 + turbulence * 1.35,
-                        flowY * 15.0 + time * 7.15
-                    )
-                );
-
-                float streakField = broadStreaks * 0.48
-                                  + fineStreaks * 0.35
-                                  + microStreaks * 0.17;
-
-                float streakWidth = max(fwidth(streakField), 0.012);
-
-                float streakFoam = smoothstep(
-                    0.54 - streakWidth,
-                    0.77 + streakWidth,
-                    streakField + ripple.y * 0.055
-                );
-
-                float edgeNoise = FilteredNoise(
-                    float2(
-                        uv.x * 8.0 + 13.7,
-                        uv.y * 11.0 + time * 2.8
-                    )
-                );
-
-                float sideDistance = min(uv.x, 1.0 - uv.x);
-
-                float sideWidth = 0.065
-                                + 0.032 * turbulence
-                                + 0.025 * fallDistance;
-
-                float sideMask = smoothstep(
-                    0.0,
-                    sideWidth + fwidth(uv.x),
-                    sideDistance
-                );
-
-                float brokenEdge = smoothstep(
-                    0.0,
-                    0.045,
-                    sideDistance
-                    - (edgeNoise - 0.5) * 0.043
-                );
-
-                sideMask *= brokenEdge;
-
-                float core = 1.0 - smoothstep(
-                    0.08,
-                    0.52,
-                    abs(flowX - 0.5)
-                );
-
-                float crestNoise = FoamNoise(
-                    float2(
-                        uv.x * 18.0 + time * 0.34,
-                        uv.y * 29.0 + time * 2.1
-                    )
-                );
-
-                float crestDepth = 0.085 + crestNoise * 0.115;
-
-                float crest = 1.0 - smoothstep(
-                    0.0,
-                    crestDepth,
-                    fallDistance
-                );
-
-                float crestFoam = crest
-                                * lerp(0.72, 1.0, crestNoise);
-
-                float splashNoise = FoamNoise(
-                    float2(
-                        uv.x * 15.0 + ripple.x * 1.4,
-                        uv.y * 23.0 + time * 3.6
-                    )
-                );
-
-                float sprayNoise = FoamNoise(
-                    float2(
-                        uv.x * 31.0 - time * 0.72,
-                        uv.y * 37.0 - time * 1.65
-                    )
-                );
-
-                float splashHeight = 0.105
-                                   + splashNoise * 0.175
-                                   + turbulence * 0.045;
-
-                float splash = 1.0 - smoothstep(
-                    0.0,
-                    splashHeight,
-                    height
-                );
-
-                float splashFoam = splash
-                                 * lerp(0.62, 1.0, sprayNoise);
-
-                float mist = (1.0 - smoothstep(
-                    0.015,
-                    0.34,
-                    height
-                )) * smoothstep(0.28, 0.78, sprayNoise);
-
-                float aeration = saturate(
-                    streakFoam * 0.72
-                    + crestFoam
-                    + splashFoam
-                    + mist * 0.32
-                );
-
-                float3 sapphire = lerp(
-                    _DeepColor.rgb,
-                    float3(0.018, 0.145, 0.315),
-                    0.66
-                );
-
-                float3 cyan = lerp(
-                    _ShallowColor.rgb,
-                    float3(0.055, 0.665, 0.795),
-                    0.76
-                );
-
-                float3 waterColor = lerp(
-                    sapphire,
-                    cyan,
-                    saturate(
-                        core * 0.58
-                        + broadStreaks * 0.28
-                        + turbulence * 0.18
-                    )
-                );
-
-                float3 foamColor = float3(0.855, 0.975, 1.0);
-
-                float3 color = lerp(
-                    waterColor,
-                    foamColor,
-                    aeration
-                );
-
-                float coreGlow = core
-                               * (0.25 + 0.75 * streakField)
-                               * (1.0 - aeration * 0.58);
-
-                color += float3(0.035, 0.345, 0.485) * coreGlow;
-
-                color += float3(0.18, 0.35, 0.42)
-                       * streakFoam
-                       * 0.55;
-
-                color += float3(0.27, 0.42, 0.48)
-                       * crestFoam;
-
-                color += float3(0.38, 0.57, 0.64)
-                       * splashFoam;
-
-                color += float3(0.12, 0.23, 0.27)
-                       * mist;
-
-                float3 viewDirectionWS = CoastalViewDir(
-                    input.positionWS
-                );
-
+                float height = saturate(input.uv.y);
+                float drop = 1.0 - height;
+                // WHY: A 4.77 m fall accelerates under gravity, stretching the same streaks toward impact.
+                float age = (sqrt(1.69 + 93.59 * drop) - 1.3) / 9.81 - _Time.y * _WaveSpeed;
+                float u = input.positionWS.x;
+                float2 ripple = SampleRipple(float2(u * 0.62, age) * _CoastNormal_ST.xy + _CoastNormal_ST.zw);
+                u += 0.017 * sin(21.0 * u + 13.0 * age) + _Distortion * ripple.x;
+                float ribbon = FilteredNoise(float2(u * 5.4, age * 3.2));
+                float film = FilteredNoise(float2(u * 23.0, age * 9.0 + ribbon));
+                float strand = FilteredNoise(float2(97.0 * u + film * 1.3, age * 21.0));
+                float spray = 0.86 * pow(drop, 6.0) + 0.50 * pow(height, 10.0)
+                            + 0.44 * ribbon + 0.29 * film + 0.18 * strand;
+                float foam = smoothstep(0.515, 0.902, spray);
+                float night = saturate(_SanctuaryNight);
+                float3 deep = lerp(float3(0.008,0.083,0.123), _DeepColor.rgb, 0.15);
+                float3 aqua = lerp(float3(0.14,0.43,0.51), _ShallowColor.rgb, 0.15);
+                float3 water = lerp(deep, aqua, 0.28 * film + 0.52 * ribbon + 0.2 * strand);
+                float3 viewDir = CoastalViewDir(input.positionWS);
                 float3 normalWS = SafeNormalize(input.normalWS);
-
-                float grazing = 1.0 - saturate(
-                    abs(dot(normalWS, viewDirectionWS))
-                );
-
-                color += float3(0.035, 0.105, 0.135)
-                       * grazing
-                       * grazing;
-
-                float alpha = 0.47
-                            + core * 0.19
-                            + streakField * 0.18
-                            + aeration * 0.26
-                            + mist * 0.12;
-
-                float verticalAA = max(fwidth(uv.y), 0.0001);
-
-                float topFade = smoothstep(
-                    0.0,
-                    0.012 + verticalAA,
-                    fallDistance
-                );
-
-                float bottomFade = smoothstep(
-                    0.0,
-                    0.035 + verticalAA,
-                    height
-                );
-
-                alpha = saturate(alpha)
-                      * sideMask
-                      * topFade
-                      * bottomFade;
-
-                return float4(max(color, 0.0), saturate(alpha));
+                float sheen = pow(1.0 - saturate(abs(dot(normalWS, viewDir))), 3.0);
+                float3 jet = SafeNormalize(normalWS + (float3(strand, film, ribbon) - 0.5) * float3(0.45,0.51,0.22));
+                CoastalLight sun = CoastalSun();
+                float lit = smoothstep(-0.45, 0.62, dot(jet, sun.direction) + film - 0.5);
+                float fleck = pow(saturate(dot(jet, SafeNormalize(sun.direction + viewDir))), 92.0);
+                water *= lerp(float3(0.49,0.62,0.85), float3(1.0,1.09,1.05), lit);
+                float3 mist = lerp(float3(0.51,1.06,1.34), float3(0.22,0.54,0.78), night);
+                float3 color = lerp(water, mist, foam) + 0.41 * sheen * float3(0.57,0.83,0.98);
+                color += float3(0.18,0.32,0.36) * pow(film, 9.0);
+                color += float3(0.74,0.79,0.85) * (0.44 * fleck + 0.22 * lit * strand * strand) * (0.42 + 0.58 * film);
+                color *= lerp(1.18, 0.44, night);
+                float side = min(input.uv.x, 1.0 - input.uv.x);
+                float alpha = smoothstep(0.0, 0.036 + fwidth(input.uv.x), side + 0.015 * (ribbon - 0.5));
+                return float4(max(color, 0.0), alpha);
             }
 
             Varyings Vert(Attributes input)

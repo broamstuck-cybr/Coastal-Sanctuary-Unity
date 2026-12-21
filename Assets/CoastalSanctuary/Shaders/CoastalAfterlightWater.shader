@@ -350,22 +350,16 @@ Shader "CoastalSanctuary/AfterlightWater"
                 float NoV = saturate(dot(N, V));
 
                 float fresnel =
-                    0.025 + 0.975
-                    * pow(1.0 - NoV, max(_FresnelPower, 0.1));
+                    0.024 + 0.976
+                    * pow(1.0 - NoV, max(_FresnelPower + 0.8, 0.1));
 
                 float3 R = reflect(-V, N);
 
-                float3 sunDirection = _SunDir.xyz;
-
-                float sunLength =
-                    dot(sunDirection, sunDirection);
-
-                sunDirection =
-                    sunLength > 0.0001
-                    ? sunDirection * rsqrt(max(sunLength, 0.0001))
-                    : normalize(float3(0.42, 0.24, 0.87));
-
                 CoastalLight mainLight = CoastalSun(input.positionCS.xy, positionWS, N);
+                float3 sunDirection = _DirectionalLightCount > 0 ? mainLight.direction : SafeNormalize(_SunDir.xyz);
+                float night = saturate(_SanctuaryNight);
+                float sunPower = _DirectionalLightCount > 0 ? saturate(Max3(mainLight.color.r,
+                    mainLight.color.g, mainLight.color.b) / 9.4) : 1.0;
 
                 float shadow =
                     lerp(0.38, 1.0, mainLight.shadowAttenuation);
@@ -388,8 +382,8 @@ Shader "CoastalSanctuary/AfterlightWater"
 
                 float3 waterColor =
                     lerp(
-                        _ShallowColor.rgb,
-                        _DeepColor.rgb,
+                        lerp(float3(0.0338, 0.162, 0.191), _ShallowColor.rgb, 0.20),
+                        lerp(float3(0.0218, 0.131, 0.1645), _DeepColor.rgb, 0.20),
                         waterBlend
                     );
 
@@ -397,9 +391,9 @@ Shader "CoastalSanctuary/AfterlightWater"
                     saturate(dot(N, sunDirection));
 
                 float shelf = exp2(-approximateDepth * 1.15);
-                waterColor += float3(0.004, 0.085, 0.076) * shelf * broadVariation;
+                waterColor += float3(0.009, 0.212, 0.171) * shelf * broadVariation * (1.0 - 0.77 * night);
                 waterColor *= (0.79 + 0.21 * sunlight * shadow)
-                            * lerp(float3(1.0, 1.0, 1.0), float3(0.22, 0.32, 0.56), saturate(_SanctuaryNight));
+                            * lerp(float3(1.0, 1.0, 1.0), float3(0.37, 0.53, 0.75), night);
 
                 float horizon =
                     pow(1.0 - saturate(abs(R.y)), 3.4);
@@ -447,14 +441,9 @@ Shader "CoastalSanctuary/AfterlightWater"
                 float reflectedSun =
                     saturate(dot(R, sunDirection));
 
-                float sharpExponent =
-                    lerp(135.0, 640.0, detailFade);
-
-                float sharpSun =
-                    pow(reflectedSun, sharpExponent);
-
-                float broadSun =
-                    pow(reflectedSun, 42.0);
+                float sharpExponent = lerp(135.0, 930.0, detailFade);
+                float sharpSun = pow(reflectedSun, sharpExponent);
+                float broadSun = pow(reflectedSun, 92.0) + 0.31 * pow(reflectedSun, 14.0);
 
                 float glitter =
                     WaterNoise(
@@ -473,14 +462,16 @@ Shader "CoastalSanctuary/AfterlightWater"
                     pow(1.0 - NoV, 1.65);
 
                 float specular =
-                    sharpSun * (0.82 + shimmer * 0.58)
+                    sharpSun * (0.22 + shimmer * 0.60)
                     + broadSun * 0.22
-                    + sunPath * grazing * shimmer * 0.26;
+                    + sunPath * grazing * shimmer * 0.16;
 
-                color += _SunSpecColor.rgb
+                float3 glintTint = lerp(_SunSpecColor.rgb, float3(0.68, 1.03, 1.80), night);
+                color += glintTint
                     * specular
                     * sheen
                     * shadow
+                    * sunPower
                     * smoothstep(-0.12, 0.16, sunDirection.y);
 
                 float2 foamWarp =

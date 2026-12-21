@@ -88,8 +88,14 @@ namespace CoastalSanctuary.Runtime
             new WeatherPreset(.62f, 1.38f, .86f, .78f,  0f,   0f, 1f, 0f,   .75f, -.52f, .30f)
         };
 
+        public const float BakedSunHour = 16.5f;
+        public const float PlazaHour = BakedSunHour;
+        public const float FixedExposure = 10.05f;
+
         [Header("Afterlight — Time and Weather")]
-        [Range(0f, 24f)] public float TimeOfDay = 17.5f;
+        [Range(0f, 24f)] public float TimeOfDay = PlazaHour;
+        [Tooltip("Sunset offset in degrees. Zero restores the original Web azimuth.")]
+        [Range(-12f, 12f)] public float SunsetAzimuthOffset = 7.5f;
         [Range(0, 9)] public int WeatherIndex;
         public string[] WeatherNames =
         {
@@ -117,7 +123,7 @@ namespace CoastalSanctuary.Runtime
         [Header("Atmosphere")]
         [Range(0f, 2f)] public float ParticleDensity = 1f;
         [Range(0f, 2f)] public float FogMultiplier = 1f;
-        public Color LanternColor = new Color(1f, .57f, .22f);
+        public Color LanternColor = new Color32(255, 190, 107, 255);
         public Material ParticleMaterialTemplate;
 
         public string CurrentWeatherName
@@ -136,7 +142,7 @@ namespace CoastalSanctuary.Runtime
 
         private WeatherPreset current;
         private float displayedHour;
-        private float[] lanternStrength;
+        [SerializeField, HideInInspector] private float[] lanternStrength;
         private Material[] runtimeWater;
         private Material runtimeSky;
         private VolumeProfile runtimeProfile;
@@ -389,30 +395,41 @@ namespace CoastalSanctuary.Runtime
             return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(low, high, value));
         }
 
+        private static float LanternSchedule(float hour)
+        {
+            if (hour < 5f) return Mathf.Lerp(1.22f, 1f, Smooth(0f, 5f, hour));
+            if (hour < 7f) return Mathf.Lerp(1f, .25f, Smooth(5f, 7f, hour));
+            if (hour < 12f) return Mathf.Lerp(.25f, .045f, Smooth(7f, 12f, hour));
+            if (hour < 16.5f) return Mathf.Lerp(.045f, .2f, Smooth(12f, 16.5f, hour));
+            if (hour < 18.5f) return Mathf.Lerp(.2f, 1f, Smooth(16.5f, 18.5f, hour));
+            return Mathf.Lerp(1f, 1.22f, Smooth(18.5f, 20f, hour));
+        }
+
         private void ApplyEnvironment()
         {
             float hour = displayedHour;
-            float phase = (hour - 6f) * Mathf.PI / 12f;
-            float altitude = Mathf.Sin(phase);
-            float day = Smooth(-.17f, .29f, altitude);
-            float night = 1f - Smooth(-.23f, .08f, altitude);
-            float twilight = 1f - Smooth(.03f, .53f, Mathf.Abs(altitude));
+            const float radians = Mathf.PI / 12f;
+            float phase = (hour - 12f) * radians;
+            float altitude = Mathf.Cos(phase);
+            float east = Mathf.Sin(phase) / Mathf.Sin(6.5f * radians);
+            float sunset = Mathf.Cos(6.5f * radians);
+            float gold = Mathf.Cos(4.5f * radians);
+            float day = Smooth(sunset, gold, altitude);
+            float night = Smooth(-sunset, .92f, -altitude);
+            float midday = Smooth(gold, 1f, altitude);
+            float twilight = Smooth(16.25f, 17.75f, hour) - Smooth(18.25f, 19.75f, hour);
             float evening = Smooth(11f, 16f, hour);
             float clouds = Mathf.Clamp01(current.cloud * .79f);
 
             Daylight = day;
             NightAmount = night;
 
-            Color dusk = Color.Lerp(
-                new Color(1f, .72f, .47f),
-                new Color(1f, .51f, .235f), evening);
-
-            Color sunColor = Color.Lerp(
-                new Color(1f, .94f, .82f), dusk, twilight);
-            sunColor = Color.Lerp(sunColor, new Color(.76f, .84f, 1f),
-                clouds * .55f);
-            sunColor = Color.Lerp(sunColor,
-                new Color(.39f, .57f, 1f), night);
+            Color moon = new Color(.51f, .66f, 1f);
+            Color sunColor = Color.Lerp(new Color32(255, 209, 152, 255),
+                new Color(1f, .97f, .92f), midday);
+            sunColor = Color.Lerp(sunColor, moon, night);
+            sunColor = Color.Lerp(sunColor, new Color(.86f, .90f, 1f),
+                Smooth(.55f, 1.2f, current.cloud) * .55f);
 
             Color sky = Color.Lerp(
                 new Color(.043f, .073f, .18f),
@@ -440,21 +457,25 @@ namespace CoastalSanctuary.Runtime
             sky = Color.Lerp(sky, temperature, thermal * .13f);
             sunColor = Color.Lerp(sunColor, temperature, thermal * .35f);
 
-            Vector3 sunDirection = Vector3.up;
+            // WHY: sky-clock.ts uses north = -Z, reversed once by the UniGLTF importer.
+            Vector3 solar = new Vector3(.76f * east,
+                .343f + .29f * (altitude - sunset) + .51f * midday, 1f);
+            // WHY: From (-5.2, 2, -10.4) the spire blocks 35.31 degrees up to its eastern edge at 41.6.
+            float matchingSun = 1f - Smooth(.08f, 2.53f, Mathf.Abs(hour - BakedSunHour));
+            solar = Quaternion.AngleAxis(SunsetAzimuthOffset * matchingSun, Vector3.up) * solar;
+            Vector3 lunar = new Vector3(-.91f * east, .18f - .58f * altitude, 1f);
+            Vector3 sunDirection = Vector3.Lerp(solar, lunar, night).normalized;
+            float golden = (1f - midday * .57f) * (1f - night) * Smooth(.38f, 1.04f, current.sun);
+            float keyPower = (1.62f + 1.32f * day + .45f * midday - .7f * night) * current.sun
+                * (1.08f + .35f * day + golden * (1.12f + .81f * day)) + lightning * 1.2f;
             if (SunLight)
             {
-                float pitch = 10f + Mathf.Abs(altitude) * 48f;
-                // WHY: Pour golden sunlight diagonally through the West tall arched windows at 17:15 (Afterlight look).
-                float yaw = 122f + (hour - 17.2f) * 10f;
-                SunLight.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
+                SunLight.transform.rotation = Quaternion.LookRotation(-sunDirection, Vector3.up);
                 SunLight.color = Color.Lerp(sunColor, Color.white, lightning);
-                SunLight.intensity =
-                    Mathf.Lerp(1800f, 24000f, day) *
-                    current.sun * (1f - twilight * .08f) + lightning * 14000f;
-                SunLight.shadowStrength = Mathf.Lerp(.68f, .94f, day)
-                                          * (1f - clouds * .20f);
+                SunLight.useColorTemperature = false;
+                SunLight.intensity = keyPower * (1.2f * Mathf.Pow(2f, FixedExposure));
+                SunLight.shadowStrength = Mathf.Lerp(.72f, .98f, day) * (1f - clouds * .10f);
                 RenderSettings.sun = SunLight;
-                sunDirection = -SunLight.transform.forward;
             }
 
             if (fog != null)
@@ -463,7 +484,7 @@ namespace CoastalSanctuary.Runtime
                 float density = (.45f + current.mist * .55f + night * .18f) * FogMultiplier;
                 fog.enabled.Override(density > 0f);
                 fog.colorMode.Override(FogColorMode.SkyColor);
-                fog.meanFreePath.Override(340f / Mathf.Max(.001f, density));
+                fog.meanFreePath.Override(Mathf.Lerp(340f, 275f, matchingSun) / Mathf.Max(.001f, density));
                 fog.albedo.Override(Color.Lerp(new Color(.96f, .93f, .9f),
                     new Color(.82f, .88f, .96f), clouds));
             }
@@ -488,8 +509,10 @@ namespace CoastalSanctuary.Runtime
                     skyMat.SetFloat(Atmosphere,
                         .83f + twilight * .41f + clouds * .39f);
 
-                if (skyMat.HasProperty("_SunDir"))
-                    skyMat.SetVector("_SunDir", new Vector4(sunDirection.x, sunDirection.y, sunDirection.z, 0f));
+                if (skyMat.HasProperty("_MoonDir"))
+                    skyMat.SetVector("_MoonDir", lunar.normalized);
+                if (skyMat.HasProperty(SunDir))
+                    skyMat.SetVector(SunDir, new Vector4(sunDirection.x, sunDirection.y, sunDirection.z, 0f));
                 if (skyMat.HasProperty("_Day"))
                     skyMat.SetFloat("_Day", day);
                 if (skyMat.HasProperty("_Night"))
@@ -497,7 +520,7 @@ namespace CoastalSanctuary.Runtime
                 if (skyMat.HasProperty("_Dusk"))
                     skyMat.SetFloat("_Dusk", twilight);
                 if (skyMat.HasProperty("_CloudCover"))
-                    skyMat.SetFloat("_CloudCover", Mathf.Clamp(current.cloud * 0.9f + 0.18f, 0.25f, 1.25f));
+                    skyMat.SetFloat("_CloudCover", current.cloud);
             }
 
             Material[] waters = runtimeWater ?? WaterMaterials;
@@ -525,9 +548,10 @@ namespace CoastalSanctuary.Runtime
                 }
             }
 
-            float lanternAmount = Mathf.Clamp01(
-                .1f + night * .95f + twilight * .79f +
-                current.cloud * .12f + current.glow * .20f);
+            float lanternAmount = LanternSchedule(hour);
+            Shader.SetGlobalFloat("_SanctuarySolarBounce", .45f * matchingSun * Mathf.Clamp01(1f - lightning));
+            Shader.SetGlobalFloat("_SanctuaryLampPower", lanternAmount);
+            Shader.SetGlobalFloat("_SanctuaryRain", current.rain);
 
             if (Lanterns != null && lanternStrength != null)
             {
@@ -546,10 +570,10 @@ namespace CoastalSanctuary.Runtime
 
             if (bloom != null)
             {
-                bloom.threshold.Override(1.22f);
-                bloom.scatter.Override(.62f);
+                bloom.threshold.Override(.82f);
+                bloom.scatter.Override(.54f);
                 bloom.intensity.Override(
-                    .22f + twilight * .04f + night * .06f +
+                    .16f + twilight * .04f + night * .06f +
                     current.glow * .08f);
                 bloom.tint.Override(Color.Lerp(
                     new Color(1f, .90f, .76f), new Color(1f, .80f, .60f), twilight * .55f));
@@ -559,9 +583,9 @@ namespace CoastalSanctuary.Runtime
             {
                 grading.postExposure.Override(
                     .02f - night * .14f - current.storm * .14f);
-                grading.contrast.Override(16f + twilight * 3f - clouds * 3f);
+                grading.contrast.Override(5f + twilight * 3f - clouds * 3f);
                 grading.saturation.Override(
-                    12f + current.warmth * 6f - clouds * 5f);
+                    4f + current.warmth * 6f - clouds * 5f);
                 grading.colorFilter.Override(Color.Lerp(
                     Color.white, temperature, thermal * .12f));
             }
@@ -778,20 +802,20 @@ namespace CoastalSanctuary.Runtime
                 Transform anchor = WaterfallAnchors[i];
 
                 ParticleSystem curtain = MakeSystem(
-                    "Waterfall • Silk Cascade", anchor, Vector3.zero,
+                    "Waterfall • Silk Cascade", anchor, new Vector3(0f, -1.07f, -3.26f),
                     new Vector3(1.65f, .09f, .18f),
-                    185, .94f, .135f,
+                    85, .58f, .092f,
                     new Color(.61f, .90f, 1f, .72f), softMaterial);
-                Velocity(curtain, 0f, -3.75f, -.25f);
+                Velocity(curtain, 0f, -6.4f, -1.15f);
                 var cr = curtain.GetComponent<ParticleSystemRenderer>();
                 cr.renderMode = ParticleSystemRenderMode.Stretch;
                 cr.velocityScale = .22f;
                 cr.lengthScale = 2.8f;
-                Rate(curtain, 165f);
+                Rate(curtain, 85f);
 
                 ParticleSystem spray = MakeSystem(
                     "Waterfall • Pearl Mist", anchor,
-                    new Vector3(0f, -3.08f, -.32f),
+                    new Vector3(0f, -4.69f, -3.98f),
                     new Vector3(1.95f, .13f, .65f),
                     105, .96f, .34f,
                     new Color(.79f, .95f, 1f, .55f), softMaterial);

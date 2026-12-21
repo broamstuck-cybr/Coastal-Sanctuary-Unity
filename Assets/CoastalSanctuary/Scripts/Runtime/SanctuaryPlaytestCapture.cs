@@ -5,8 +5,8 @@ using UnityEngine;
 
 namespace CoastalSanctuary.Runtime
 {
-    // Activates when launched with "-playtestCapture <dir>" to capture live Play Mode cinematic Afterlight vistas,
-    // animated Alicia VRM hero poses, Boss 2204 combat, rain reflections, and ALL 100% Google Flow Fantasy UI screens.
+    // Activates when launched with "-playtestCapture <dir>" to capture live Play Mode shots of the ORIGINAL Coastal Sanctuary world,
+    // matched hero composition vs the original Web reference, animated Alicia VRM, Boss 2204, rain reflections & 100% Google Flow UI.
     public class SanctuaryPlaytestCapture : MonoBehaviour
     {
         private string outputDir;
@@ -51,53 +51,61 @@ namespace CoastalSanctuary.Runtime
             if (combat != null)
                 combat.SetMode(GameScreenMode.Play);
 
-            // Wait for AliciaAnimator & SpringBones to settle nicely out of bind pose
-            for (int i = 0; i < 35; i++) yield return null;
+            for (int i = 0; i < 30; i++) yield return null;
 
-            // --- PART A: Pure Cinema Afterlight Environment Shots (HUD Hidden, Live Play Mode!) ---
+            // --- PART A: Original World Hero Composition & Lighting Shots (HUD Hidden, Live Play Mode!) ---
             if (cam != null)
             {
                 if (rig != null) rig.enabled = false;
                 SetHudVisible(false);
-                if (weather != null) { weather.AutoCycleTime = false; weather.SetWeather(1); weather.SetTime(17.15f); }
+                if (weather != null) { weather.AutoCycleTime = false; weather.SetWeather(0); weather.SetTime(SanctuaryWeatherManager.BakedSunHour); }
 
-                // 01: Iconic diagonal Afterlight vaulted skylight + golden shafts + turquoise pool mirror + NW Observatory & bay
-                cam.transform.position = new Vector3(7.6f, 2.55f, 8.2f);
-                cam.transform.LookAt(new Vector3(-4.2f, 2.1f, -3.5f));
+                // 00 & 01: Exact hero shot matching original Web reference (pool foreground-left, Rift/waterfall left, Observatory & sunset center, 2-story Café right!)
+                // True Unity coords (zFlip=-1): rift=(0,5.2,+26), spire=(22,14.2,+28), cafe=(21.9,0,-0.7), plaza=(0,0,0)
+                if (combat != null)
+                {
+                    combat.TeleportTo(new Vector3(-2.4f, 0.05f, -7.2f), 34f);
+                }
+                cam.transform.position = new Vector3(-5.2f, 2.0f, -10.4f);
+                cam.transform.LookAt(new Vector3(11.8f, 3.6f, 11.2f));
                 cam.fieldOfView = 52f;
-                for (int i = 0; i < 14; i++) yield return null;
+                for (int i = 0; i < 16; i++) yield return null;
                 yield return new WaitForEndOfFrame();
+                CaptureFile("00-reference-angle-match.png");
                 CaptureFile("01-afterlight-plaza-mirror.png");
 
-                // 02: Warm amber East Café arcade + walnut/marble bar + glowing lanterns reflecting on wet slate mortar joints
-                cam.transform.position = new Vector3(-5.8f, 2.15f, 6.8f);
-                cam.transform.LookAt(new Vector3(10.6f, 1.9f, -1.2f));
+                // 02: Coastal Café close-up (wet granite specular broken by mortar seams, hanging lanterns, coffee sign, shelves & heron)
+                cam.transform.position = new Vector3(9.2f, 2.35f, -7.8f);
+                cam.transform.LookAt(new Vector3(21.9f, 2.9f, -0.7f));
                 cam.fieldOfView = 50f;
                 for (int i = 0; i < 12; i++) yield return null;
                 yield return new WaitForEndOfFrame();
                 CaptureFile("02-afterlight-cafe-pbr.png");
 
-                // 03: Wide elevated panoramic 260m Coastal Bay vista (vaulted hall, exterior terrace, observatory spire, town, sea cliffs)
-                cam.transform.position = new Vector3(-28f, 22f, 38f);
-                cam.transform.LookAt(new Vector3(4f, 3.0f, -18f));
-                cam.fieldOfView = 52f;
+                // 03: Wide elevated panoramic vista of the whole Coastal Sanctuary world
+                cam.transform.position = new Vector3(-34f, 24f, -38f);
+                cam.transform.LookAt(new Vector3(6f, 5.0f, 10f));
+                cam.fieldOfView = 54f;
                 for (int i = 0; i < 12; i++) yield return null;
                 yield return new WaitForEndOfFrame();
                 CaptureFile("03-afterlight-coastal-vista.png");
 
                 // 09: Twilight Rain wet reflections + warm lantern streaks + fine raindrops
                 if (weather != null) { weather.SetWeather(3); weather.SetTime(18.6f); }
-                cam.transform.position = new Vector3(-5.2f, 2.1f, 7.6f);
-                cam.transform.LookAt(new Vector3(3.4f, 1.4f, -3.2f));
+                cam.transform.position = new Vector3(-5.2f, 2.0f, -10.4f);
+                cam.transform.LookAt(new Vector3(11.8f, 3.6f, 11.2f));
                 cam.fieldOfView = 52f;
                 for (int i = 0; i < 18; i++) yield return null;
                 yield return new WaitForEndOfFrame();
                 CaptureFile("09-afterlight-rain-wet.png");
 
-                // Restore clear golden-hour weather & live camera rig for HUD/gameplay shots
-                if (weather != null) { weather.SetWeather(0); weather.SetTime(17.25f); }
+                // Restore golden-hour hero framing + live HUD
+                if (weather != null) { weather.SetWeather(0); weather.SetTime(16.5f); }
                 SetHudVisible(true);
-                if (rig != null) rig.enabled = true;
+                if (combat != null) combat.TeleportTo(new Vector3(-2.4f, 0.05f, -7.2f), 34f);
+                cam.transform.position = new Vector3(-5.2f, 2.0f, -10.4f);
+                cam.transform.LookAt(new Vector3(11.8f, 3.6f, 11.2f));
+                cam.fieldOfView = 52f;
                 for (int i = 0; i < 14; i++) yield return null;
             }
 
@@ -126,10 +134,9 @@ namespace CoastalSanctuary.Runtime
                 for (int i = 0; i < 8; i++) yield return null;
             }
 
-            // 05: Crisp front close-up of Alicia VRM in natural mocap idle stance inside the golden-hour colonnade
+            // 05: Crisp front close-up of Alicia VRM in golden-hour plaza
             if (combat != null && cam != null)
             {
-                if (rig != null) rig.enabled = false;
                 Vector3 basePos = combat.transform.position;
                 Vector3 fwd = combat.transform.forward;
                 Vector3 right = combat.transform.right;
@@ -142,7 +149,7 @@ namespace CoastalSanctuary.Runtime
                 CaptureFile("05-playmode-alicia-closeup.png");
             }
 
-            // 07: Live Boss 2204 battle clearly framing Boss 2204, Alicia, AND the new Google Flow Boss HP Banner!
+            // 07: Live Boss 2204 battle clearly framing Boss 2204, Alicia & Google Flow Boss HP Banner
             if (boss != null && cam != null && combat != null)
             {
                 boss.StartMode(GameModeType.WorldBoss, 0, 0, StageDifficulty.Normal, 1);
@@ -151,11 +158,10 @@ namespace CoastalSanctuary.Runtime
                 boss.ApplyPlayerAttack(combat.transform.position + combat.transform.forward * 2f, 8f, 120f, false, true);
 
                 Vector3 heroPos = combat.transform.position;
-                // Find the spawned Boss 2204 transform so we frame both hero & boss reliably!
                 var bossObj = GameObject.Find("Abyssal Rift Warden");
                 Vector3 targetPos = bossObj != null ? bossObj.transform.position : heroPos + combat.transform.forward * 6.5f;
                 Vector3 midPoint = Vector3.Lerp(heroPos, targetPos, 0.55f) + Vector3.up * 1.6f;
-                Vector3 dir = (targetPos - heroPos);
+                Vector3 dir = targetPos - heroPos;
                 dir.y = 0f;
                 if (dir.sqrMagnitude < 0.01f) dir = Vector3.forward;
                 dir.Normalize();

@@ -94,7 +94,7 @@ namespace CoastalSanctuary.Editor
                 Scene scene = EditorSceneManager.NewScene(
                     NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-                var world = AfterlightVerticalSliceBuilder.Build(waterMaterial);
+                var world = SanctuaryWorldBuilder.BuildSanctuaryWorld(waterMaterial, characterShader);
 
                 if (world.HeroSpawn == null)
                     throw new InvalidOperationException("The world has no hero spawn.");

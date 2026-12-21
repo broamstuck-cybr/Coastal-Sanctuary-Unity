@@ -62,6 +62,8 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
         TEXTURE2D(_EmissionMap);
         SAMPLER(sampler_EmissionMap);
+        float _SanctuaryNight;
+        float _SanctuaryCloud;
 
         CBUFFER_START(UnityPerMaterial)
             float4 _BaseMap_ST;
@@ -105,8 +107,10 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
         half4 SampleCharacterBase(float2 uv)
         {
-            return SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uv)
-                * _BaseColor;
+            half4 texel = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uv) * _BaseColor;
+            // WHY: Reclassifying a converted VRM as opaque resets its cutout. Reject low-alpha fringe in all passes.
+            clip(texel.a - (_Cutoff > 0.0 ? max(_Cutoff, 0.12) : 0.0));
+            return texel;
         }
 
         float AnimeStep(float value, float threshold, float feather)
@@ -159,7 +163,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
         {
             UNITY_SETUP_INSTANCE_ID(input);
             UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-            clip(SampleCharacterBase(input.uv).a - _Cutoff);
+            SampleCharacterBase(input.uv);
             float signN = IS_FRONT_VFACE(face, 1.0, -1.0);
             float roughness = _SurfaceMode > 3.5 ? _MetalRoughness : 0.62;
             return CoastalNormalBuffer(signN * input.normalWS, roughness);
@@ -223,7 +227,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
             return AnimeStep(
                 lighting,
                 _ShadowThreshold - 0.045,
-                max(_ShadowSmooth, 0.115)
+                max(_ShadowSmooth, 0.16)
             );
         }
 
@@ -544,7 +548,6 @@ Shader "CoastalSanctuary/GenshinCharacter"
             UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
             half4 baseSample = SampleCharacterBase(input.uv);
-            clip(baseSample.a - _Cutoff);
 
             float3 albedo = max(baseSample.rgb, 0.0);
 
@@ -633,17 +636,18 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 + directColor * lit * (0.24 + 0.36 * saturate(NoL));
             float3 shadowTint = lerp(_ShadowColor.rgb, float3(1,1,1), lit);
 
-            float rim =
-                pow(saturate(1.0 - NoV), max(_RimPower, 0.1));
-
-            float rimDirectional =
-                0.48 + 0.52 * saturate(NoL * 0.5 + 0.5);
-
-            float3 rimLight =
-                _RimColor.rgb * _RimStrength
-                * rim * rimDirectional;
+            float rim = pow(saturate(1.0 - NoV), max(_RimPower, 0.1));
+            float backlight = pow(saturate(dot(-L, V)), 3.0);
+            float clearSky = (1.0 - saturate(_SanctuaryNight)) * (1.0 - smoothstep(0.44, 0.97, _SanctuaryCloud));
+            float lowSun = 1.0 - smoothstep(0.38, 0.73, L.y);
+            float sunEdge = backlight * lowSun * sunPower * clearSky * lerp(0.24, 1.0, visibility);
+            float rimUp = smoothstep(-0.25, 0.65, N.y);
+            float warmSide = smoothstep(-0.45, 0.75, NoL + 0.25 * N.y);
+            float3 rimTint = lerp(_RimColor.rgb, float3(1.0, 0.56, 0.23), sunEdge);
+            float3 rimLight = rimTint * _RimStrength * rim * (0.32 + 0.68 * rimUp) * (0.48 + 0.52 * halfLambert);
 
             float mode = _SurfaceMode;
+            float skinWeight = mode < 0.5 ? 1.0 : 0.0;
 
             float3 color = 0.0;
 
@@ -653,11 +657,11 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 float faceLight =
                     FaceLighting(N, L, headForward, headUp, headRight);
 
-                float faceVis = lerp(0.64, 1.0, visibility);
+                float faceVis = lerp(0.78, 1.0, visibility);
                 float3 skin =
                     SkinDiffuse(albedo, faceLight, faceVis);
 
-                float backWrap = pow(saturate(dot(-L, V)), 3.0) * (1.0 - NoV);
+                float backWrap = backlight * (1.0 - NoV);
                 float3 transmission = float3(0.20, 0.046, 0.023)
                     * saturate(backWrap + 0.42 * (1.0 - abs(NoL))) * sunPower
                     * lerp(0.28, 1.0, faceVis);
@@ -670,8 +674,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 float softRim =
                     pow(saturate(1.0 - NoV), _RimPower * 0.78);
 
-                color += _RimColor.rgb * softRim
-                    * _RimStrength * 0.64;
+                color += rimTint * softRim * _RimStrength * 0.40;
 
                 color += albedo * float3(0.035, 0.012, 0.008)
                     * (1.0 - faceLight);
@@ -719,11 +722,9 @@ Shader "CoastalSanctuary/GenshinCharacter"
                     smoothstep(0.10, 0.64, rim);
 
                 color += (rimLight * 0.52
-                    + _RimColor.rgb * crispRim
+                    + rimTint * crispRim
                     * _RimStrength * (0.34 + crown * 0.52)) * lerp(1.0, 0.26, smoothstep(0.45, 0.86, hairLum));
 
-                float halo = pow(saturate(1.0 - NoV), 3.0) * saturate(-dot(V, L));
-                color += _HairSpecColor.rgb * halo * sunPower * visibility * 0.11;
                 float fibre = exp2(-68.0 * Sq(dot(strand, H) + 0.18));
                 color += float3(0.095, 0.086, 0.135) * fibre * wrap * silver * visibility;
             }
@@ -809,7 +810,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
                 float3 sheenTint =
                     lerp(
-                        _RimColor.rgb,
+                        rimTint,
                         sqrt(saturate(albedo)),
                         0.36
                     );
@@ -824,6 +825,13 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 color += SilkGlint(input.uv, N, H)
                     * float3(0.88, 0.94, 1.0)
                     * visibility * directColor * 0.48 * clothPaleDamp;
+
+                // WHY: Alicia_body shares exposed arms and blue cloth in a single cloth-mode atlas.
+                skinWeight = smoothstep(0.56, 0.90, albedo.r) * smoothstep(0.04, 0.14, albedo.r - albedo.b)
+                    * smoothstep(0.24, 0.48, albedo.g) * (1.0 - smoothstep(0.14, 0.26, abs(albedo.g - albedo.b)));
+                float3 wrappedSkin = albedo * (float3(0.52, 0.39, 0.34) + ambient * 0.46
+                    + directColor * (0.39 * halfLambert * lerp(0.72, 1.0, visibility)));
+                color = lerp(color, wrappedSkin, skinWeight);
             }
             else
             {
@@ -877,9 +885,10 @@ Shader "CoastalSanctuary/GenshinCharacter"
             float crease = saturate(1.0 - ao);
             float underFold = saturate(-dot(N, headUp));
             float cavity = saturate(crease * (fabricOrHair ? 1.18 : 0.94) + underFold * crease * 0.42);
+            cavity *= 1.0 - 0.68 * skinWeight;
             color *= lerp(float3(1,1,1), float3(0.33, 0.28, 0.40), cavity);
             float ink = smoothstep(0.97 - 0.065 * _OutlineWidth, 1.0, 1.0 - NoV);
-            color *= lerp(float3(1,1,1), _OutlineColor.rgb, ink * saturate(_OutlineWidth) * 0.39);
+            color *= lerp(float3(1,1,1), _OutlineColor.rgb, ink * saturate(_OutlineWidth) * 0.39 * (1.0 - 0.76 * skinWeight));
             color += emission;
             if (fabricOrHair)
                 color = CompressPeak(color, 0.38, 0.69);
@@ -888,6 +897,9 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
             else
                 color = CompressPeak(color, 0.62, 1.22);
+            // WHY: The grazing sun lights the silhouette independently of the dark cel outline.
+            float edge = rim * sunEdge * (0.32 + 0.68 * rimUp) * (0.45 + 0.55 * warmSide);
+            color += float3(1.0, 0.59, 0.25) * edge * _RimStrength * (fabricOrHair ? 1.55 : 0.62);
             return half4(max(color, 0.0), 1.0);
         }
 

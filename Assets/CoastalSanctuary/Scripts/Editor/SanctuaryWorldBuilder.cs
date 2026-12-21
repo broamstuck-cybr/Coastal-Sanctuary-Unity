@@ -252,13 +252,6 @@ namespace CoastalSanctuary.Editor
                 Light[] lights = BuildLandmarkLights(root, meta);
 
                 Material skyMat = MaterialAsset("CoastalAfterlightSky", RequireShader("CoastalSanctuary/AfterlightSky"));
-                skyMat.SetVector("_SunDir", -sun.transform.forward);
-                skyMat.SetFloat("_Day", 0.72f);
-                skyMat.SetFloat("_Night", 0.06f);
-                skyMat.SetFloat("_Dusk", 0.65f);
-                skyMat.SetFloat("_CloudCover", 0.56f);
-                skyMat.SetFloat("_Exposure", 1.0f);
-                EditorUtility.SetDirty(skyMat);
                 Volume volume = BuildVolume(root, skyMat);
 
                 Transform markers = Node(root, "Landmarks");
@@ -386,11 +379,15 @@ namespace CoastalSanctuary.Editor
                 weather.LandmarkAnchors = anchors;
                 weather.Landmarks = landmarks;
                 weather.Lanterns = lights;
-                weather.LanternColor = new Color(1f, 0.54f, 0.22f);
-                weather.TimeOfDay = 16.8f;
+                weather.LanternColor = Hex("#FFBE6B");
+                weather.TimeOfDay = SanctuaryWeatherManager.PlazaHour;
                 weather.WeatherIndex = 0;
                 weather.AutoCycleTime = false;
 
+                weather.ApplyPreview();
+                EditorUtility.SetDirty(skyMat);
+                foreach (Material waterMaterial in water.Materials)
+                    EditorUtility.SetDirty(waterMaterial);
                 EditorUtility.SetDirty(weather);
                 AssetDatabase.SaveAssets();
 
@@ -513,7 +510,7 @@ namespace CoastalSanctuary.Editor
 
             int anisotropy = atlas ? 1 : 8;
 
-            bool preserveAlpha = keepAlpha || name.EndsWith("_mask", StringComparison.Ordinal);
+            bool preserveAlpha = atlas || keepAlpha || name.EndsWith("_mask", StringComparison.Ordinal);
             bool forceNoAlpha = srgb && !normal && !atlas && !keepAlpha;
             bool dirty =
                 importer.textureType != type ||
@@ -586,10 +583,10 @@ namespace CoastalSanctuary.Editor
                     material.SetFloat("_MatKind", i);
                     material.SetFloat("_ZFlip", zFlip);
                     material.SetFloat("_HasGI", 1f);
-                    material.SetFloat("_LampPower", 1.55f);
+                    material.SetFloat("_LampPower", 1f);
                     material.SetFloat("_BounceGain", 1.48f);
-                    material.SetFloat("_Wetness", i == 6 ? 0.78f : 0.12f);
-                    material.SetFloat("_WindStrength", i == 5 ? 0.45f : 0f);
+                    material.SetFloat("_Wetness", i == 6 ? 1f : 0.12f);
+                    material.SetFloat("_WindStrength", i == 5 ? 0.55f : 0f);
                     material.SetFloat("_Cull", i == 5 ? 0f : 2f);
 
                     material.SetTexture("_DirectAtlas", textures.DirectAtlas);
@@ -601,13 +598,7 @@ namespace CoastalSanctuary.Editor
                     material.SetTexture("_DetailWood", textures.DetailWood);
                     material.SetTexture("_DetailAlloy", textures.DetailAlloy);
                     material.SetTexture("_DetailSalt", textures.DetailSalt);
-                    if (i == 5)
-                    {
-                        material.SetTexture("_LeafAtlas", textures.LeafAtlas);
-                        material.SetFloat("_WindStrength", 0.55f);
-                    }
-                    if (i == 3)
-                        material.SetFloat("_LampPower", 1.15f);
+                    if (i == 5) material.SetTexture("_LeafAtlas", textures.LeafAtlas);
                     if (i == 0) textures.Stone.Bind(material, "_Scan");
                     if (i == 2)
                     {
@@ -1818,8 +1809,8 @@ namespace CoastalSanctuary.Editor
             cafeLight.range = 8.5f;
             cafeLight.shadows = LightShadows.None;
             var hdCafe = cafeFillGo.AddComponent<HDAdditionalLightData>();
-            hdCafe.intensity = 950f;
-            hdCafe.lightUnit = LightUnit.Lumen;
+            cafeLight.lightUnit = LightUnit.Candela;
+            cafeLight.intensity = 950f;
             hdCafe.volumetricDimmer = 0.15f;
 
             Transform garden = Node(root, "WinterGardenRockery");
@@ -1950,8 +1941,8 @@ namespace CoastalSanctuary.Editor
         {
             Shader vortexShader = RequireShader("CoastalSanctuary/RiftVortex");
             Material mat = MaterialAsset("RiftVortexPortal", vortexShader);
-            mat.SetFloat("_Intensity", 1.18f);
-            mat.SetFloat("_Speed", 0.24f);
+            mat.SetFloat("_Intensity", 1.32f);
+            mat.SetFloat("_Speed", 0.215f);
             EditorUtility.SetDirty(mat);
 
             // Build subdivided circular disc mesh (radius 4.12m) matching tidelights atmosphere.ts
@@ -2051,7 +2042,8 @@ namespace CoastalSanctuary.Editor
             Material poolMaterial = MaterialAsset("PlazaMirrorPool", shader);
             poolMaterial.SetFloat("_Mode", 0f);
             poolMaterial.SetTexture("_CoastNormal", textures.CoastNormal);
-            poolMaterial.SetFloat("_Distortion", 0.012f);
+            poolMaterial.SetTexture("_DirectAtlas", textures.DirectAtlas);
+            poolMaterial.SetFloat("_Distortion", 0.010f);
             poolMaterial.SetFloat("_WaveSpeed", 0.42f);
             poolMaterial.SetColor(
                 "_ShallowColor", new Color(0.065f, 0.285f, 0.31f));
@@ -2065,8 +2057,8 @@ namespace CoastalSanctuary.Editor
             MeshRenderer poolRenderer = RenderMesh(
                 waterRoot, "Plaza Mirror Pool", disc, poolMaterial);
 
-            poolRenderer.transform.localPosition = new Vector3(0f, 0.03f, 0f);
-            poolRenderer.transform.localScale = new Vector3(15.6f, 1f, 15.6f);
+            poolRenderer.transform.localPosition = new Vector3(0f, 0.018f, 0f);
+            poolRenderer.transform.localScale = new Vector3(16.5f, 1f, 16.5f);
             poolRenderer.shadowCastingMode = ShadowCastingMode.Off;
             poolRenderer.receiveShadows = false;
 
@@ -2074,7 +2066,7 @@ namespace CoastalSanctuary.Editor
                 poolRenderer.gameObject.AddComponent<PlanarMirrorReflection>();
 
             reflection.TargetRenderer = poolRenderer;
-            reflection.TextureResolution = 432;
+            reflection.TextureResolution = 720;
             reflection.ClipPlaneOffset = 0.04f;
 
             Material cascadeMaterial = MaterialAsset(
@@ -2082,7 +2074,7 @@ namespace CoastalSanctuary.Editor
 
             cascadeMaterial.SetFloat("_Mode", 1f);
             cascadeMaterial.SetTexture("_CoastNormal", textures.CoastNormal);
-            cascadeMaterial.SetFloat("_WaveSpeed", 1.08f);
+            cascadeMaterial.SetFloat("_WaveSpeed", 1f);
             cascadeMaterial.SetFloat("_Distortion", 0.026f);
             cascadeMaterial.SetColor(
                 "_ShallowColor", new Color(0.16f, 0.52f, 0.57f));
@@ -2106,10 +2098,7 @@ namespace CoastalSanctuary.Editor
                     waterfall, cascadeMaterial);
 
                 renderer.transform.localPosition =
-                    new Vector3(side * 7.2f, 1.4f, 19.9f);
-
-                renderer.transform.localRotation =
-                    Quaternion.Euler(0f, side * -11f, 0f);
+                    new Vector3(side * 7.2f, 0.19f, 19.87f);
 
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
@@ -2118,7 +2107,7 @@ namespace CoastalSanctuary.Editor
 
                 anchors[i] = Node(
                     renderer.transform, "WaterfallMist",
-                    new Vector3(0f, -1.36f, -0.72f));
+                    new Vector3(0f, 4.77f, 3.58f));
             }
 
             return new WaterRefs
@@ -2178,9 +2167,8 @@ namespace CoastalSanctuary.Editor
         private static Mesh CreateWaterfallMesh()
         {
             const int columns = 32;
-            const int rows = 24;
-            const float width = 3.65f;
-            const float height = 3.15f;
+            const int rows = 48;
+            const float height = 4.77f;
 
             int stride = columns + 1;
             int count = stride * (rows + 1);
@@ -2194,28 +2182,25 @@ namespace CoastalSanctuary.Editor
             for (int y = 0; y <= rows; y++)
             {
                 float v = y / (float)rows;
-                float descent = 1f - v;
+                // WHY: Sample in flight time so the bend at the rock lip has enough geometry.
+                float age = (1f - v) * (Mathf.Sqrt(1.69f + 93.59f) - 1.3f) / 9.81f;
+                float descent = Mathf.Clamp01((1.3f + 4.905f * age) * age / height);
+                float impact = Mathf.Pow(descent, 6f);
+                float radius = 1.29f - .15f * Mathf.Sin(descent * Mathf.PI) + .17f * impact;
+                float centerZ = 3.58f * Mathf.Exp(-age * 4.9f) - .19f * descent;
 
                 for (int x = 0; x <= columns; x++)
                 {
                     float u = x / (float)columns;
                     float lateral = u * 2f - 1f;
-                    float bow = (1f - lateral * lateral) * 0.37f;
-
-                    float px = lateral * width * 0.5f *
-                               (1f + 0.15f * descent * descent);
-
-                    float py = v * height - 1.42f +
-                               0.045f * Mathf.Cos(lateral * Mathf.PI) * v;
-
-                    float pz = -bow -
-                               0.44f * Mathf.Sqrt(descent) -
-                               0.18f * descent * descent;
+                    float px = lateral * radius;
+                    float py = height * (1f - descent);
+                    float pz = centerZ - (.165f + .31f * impact) * Mathf.Sqrt(1f - lateral * lateral);
 
                     int vertex = y * stride + x;
 
                     vertices[vertex] = new Vector3(px, py, pz);
-                    uv[vertex] = new Vector2(u, v);
+                    uv[vertex] = new Vector2(u, 1f - descent);
 
                     if (x == columns || y == rows)
                         continue;
@@ -2342,13 +2327,9 @@ namespace CoastalSanctuary.Editor
             Transform transform = Node(
                 root, "Afterlight Sun", new Vector3(43f, 25f, 25f));
 
-            transform.localRotation = Quaternion.Euler(21f, -118f, 0f);
-
             HDAdditionalLightData additional = transform.gameObject.AddHDLight(LightType.Directional);
             Light sun = transform.GetComponent<Light>();
             sun.lightUnit = LightUnit.Lux;
-            sun.color = Hex("#FFC88A");
-            sun.intensity = 5800f;
             sun.shadows = LightShadows.Soft;
             sun.shadowStrength = 0.90f;
             sun.shadowBias = 0.025f;
@@ -2360,7 +2341,7 @@ namespace CoastalSanctuary.Editor
             additional.useContactShadow.useOverride = true;
             additional.useContactShadow.@override = true;
             additional.affectsVolumetric = true;
-            additional.volumetricDimmer = 0.85f;
+            additional.volumetricDimmer = 0.55f;
             RenderSettings.sun = sun;
             return sun;
         }
@@ -2379,8 +2360,9 @@ namespace CoastalSanctuary.Editor
                 data.affectsVolumetric = false;
                 Light light = lamp.GetComponent<Light>();
                 light.lightUnit = LightUnit.Candela;
+                light.useColorTemperature = false;
                 light.color = color;
-                light.intensity = Mathf.Clamp(intensity, 0f, 12f) * 480f;
+                light.intensity = Mathf.Clamp(intensity, 0f, 12f) * 960f;
                 light.range = range;
                 light.shadows = LightShadows.None;
                 light.lightmapBakeType = LightmapBakeType.Realtime;
@@ -2396,15 +2378,16 @@ namespace CoastalSanctuary.Editor
             Point("OffshoreBossLight", meta.landmarks.astralCrown.ToUnity() + Vector3.up * 6.5f,
                 new Color(0.19f, 0.73f, 1f), 11.8f, 21f);
 
-            var amber = new Color(1f, 0.61f, 0.30f);
+            var amber = Hex("#FFBE6B");
             var lanterns = new List<Light>
             {
                 Point("ForgeFire", meta.landmarks.forge.ToUnity() + Vector3.up * 2.3f, amber, 11.5f, 14f),
                 Point("PergolaWarm", meta.landmarks.pergola.ToUnity() + Vector3.up * 3f, amber, 9.4f, 14f),
-                Point("CafeWarm", meta.landmarks.cafe.ToUnity() + Vector3.up * 2.8f, amber, 10.6f, 14f)
+                Point("CafeWarm", meta.landmarks.cafe.ToUnity() + Vector3.up * 2.8f, amber, 10.6f, 10f),
+                Point("CafeUpper", meta.landmarks.cafe.ToUnity() + new Vector3(-1f, 5.8f, 1.9f), amber, 6.8f, 6f)
             };
 
-            // WHY: Light the four plaza posts and two low cafe pendants without spawning the whole string.
+            // WHY: The atlas contains the lamp pools. Only nearby sources need punctual highlights.
             if (meta.lamps != null)
             {
                 foreach (Vec3Json lamp in meta.lamps)
@@ -2450,7 +2433,7 @@ namespace CoastalSanctuary.Editor
 
             Exposure exposure = VolumeComponentAsset<Exposure>(profile);
             exposure.mode.Override(ExposureMode.Fixed);
-            exposure.fixedExposure.Override(10.05f);
+            exposure.fixedExposure.Override(SanctuaryWeatherManager.FixedExposure);
 
             Fog fog = VolumeComponentAsset<Fog>(profile);
             fog.enabled.Override(true);
@@ -2465,12 +2448,12 @@ namespace CoastalSanctuary.Editor
             fog.quality.Override((int)ScalableSettingLevelParameter.Level.Low);
 
             HDShadowSettings shadows = VolumeComponentAsset<HDShadowSettings>(profile);
-            shadows.maxShadowDistance.Override(120f);
+            shadows.maxShadowDistance.Override(85f);
             shadows.cascadeShadowSplitCount.Override(4);
             ContactShadows contact = VolumeComponentAsset<ContactShadows>(profile);
             contact.enable.Override(true);
             contact.length.Override(0.13f);
-            contact.opacity.Override(0.68f);
+            contact.opacity.Override(0.46f);
             contact.maxDistance.Override(25f);
             contact.quality.Override((int)ScalableSettingLevelParameter.Level.Low);
 
@@ -2481,7 +2464,7 @@ namespace CoastalSanctuary.Editor
 
             ScreenSpaceAmbientOcclusion ao = VolumeComponentAsset<ScreenSpaceAmbientOcclusion>(profile);
             ao.rayTracing.Override(false);
-            ao.intensity.Override(1.12f);
+            ao.intensity.Override(0.82f);
             ao.directLightingStrength.Override(0.34f);
             ao.radius.Override(0.55f);
             ao.quality.Override((int)ScalableSettingLevelParameter.Level.Low);
@@ -2490,27 +2473,18 @@ namespace CoastalSanctuary.Editor
             tone.mode.Override(TonemappingMode.ACES);
 
             Bloom bloom = VolumeComponentAsset<Bloom>(profile);
-            bloom.threshold.Override(1.05f);
-            bloom.intensity.Override(0.24f);
             bloom.quality.Override((int)ScalableSettingLevelParameter.Level.Low);
-            bloom.scatter.Override(0.58f);
-            bloom.tint.Override(Hex("#FFDDB2"));
 
             SplitToning split = VolumeComponentAsset<SplitToning>(profile);
-            split.shadows.Override(Hex("#5C7AA8"));
-            split.highlights.Override(Hex("#FFDCA8"));
+            split.shadows.Override(Hex("#79808B"));
+            split.highlights.Override(Hex("#8F8579"));
             split.balance.Override(-8f);
 
             Vignette vignette = VolumeComponentAsset<Vignette>(profile);
-            vignette.intensity.Override(0.18f);
+            vignette.intensity.Override(0.12f);
             vignette.smoothness.Override(0.46f);
 
-            ColorAdjustments color =
-                VolumeComponentAsset<ColorAdjustments>(profile);
-
-            color.postExposure.Override(-0.18f);
-            color.contrast.Override(24f);
-            color.saturation.Override(22f);
+            VolumeComponentAsset<ColorAdjustments>(profile);
 
             foreach (VolumeComponent component in profile.components)
                 EditorUtility.SetDirty(component);

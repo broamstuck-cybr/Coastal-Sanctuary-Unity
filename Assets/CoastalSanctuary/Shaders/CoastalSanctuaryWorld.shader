@@ -59,6 +59,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
         CBUFFER_START(UnityPerMaterial)
             float4 _BaseColor;
+            float4 _DirectAtlas_TexelSize;
             float _MatKind;
             float _HasGI;
             float _HasPBR;
@@ -74,12 +75,15 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
         SAMPLER(sampler_SanctuaryReflectionTex);
         float _SanctuaryReflectionAvailable;
         float _SanctuaryWetness;
+        float _SanctuaryNight;
+        float _SanctuaryRain;
+        float _SanctuaryLampPower;
+        float _SanctuarySolarBounce;
+        float4x4 _SanctuaryReflectionVP;
 
         TEXTURE2D(_DirectAtlas);
-        SAMPLER(sampler_DirectAtlas);
 
         TEXTURE2D(_IndirectAtlas);
-        SAMPLER(sampler_IndirectAtlas);
 
         TEXTURE2D(_CoastAlbedo);
         SAMPLER(sampler_CoastAlbedo);
@@ -103,9 +107,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
         SAMPLER(sampler_LeafAtlas);
 
         static const float3 CS_INDIGO = float3(0.01096, 0.02217, 0.05951);
-        static const float3 CS_AMBER = float3(1.00000, 0.29614, 0.04519);
-        static const float3 CS_SUN = float3(1.00000, 0.52300, 0.23500);
-
+        static const float3 CS_AMBER = float3(1.0, 0.39, 0.105);
         static const float2x2 CS_MINERAL_ROTATION = float2x2(
              0.951, 0.309,
             -0.309, 0.951
@@ -160,16 +162,38 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             return value;
         }
 
-        float3 CS_DecodeHDR(float3 x)
+        // WHY: transport.ts expands the lamp and bounce channels before bilinear filtering.
+        void CS_ReadField(float2 uv, out float4 incident, out float4 energy)
         {
-            float3 xx = x * x;
-            return min(xx / max(1.0 - xx, 0.015), 4.0);
+            float2 size = _DirectAtlas_TexelSize.zw;
+            float2 pixel = clamp(uv * size - 0.5, 0.0, size - 1.0);
+            float2 f = frac(pixel);
+            incident = energy = 0.0;
+            [unroll]
+            for (int k = 0; k < 4; k++)
+            {
+                int2 corner = int2(k & 1, k >> 1);
+                int2 at = min(int2(pixel) + corner, int2(size) - 1);
+                float2 w = lerp(1.0 - f, f, float2(corner));
+                float4 d = LOAD_TEXTURE2D(_DirectAtlas, at);
+                float4 b = LOAD_TEXTURE2D(_IndirectAtlas, at);
+                d.g = d.g * d.g / max(1.0 - d.g * d.g, 0.001);
+                incident += d * (w.x * w.y);
+                energy += (b * b / max(1.0 - b * b, 0.001)) * (w.x * w.y);
+            }
         }
 
-        float CS_DecodeHDR1(float x)
+        float2 CS_CafeLocal(float3 wp)
         {
-            float xx = x * x;
-            return min(xx / max(1.0 - xx, 0.015), 4.0);
+            float2 p = float2(wp.x, wp.z * _ZFlip) - float2(21.9, 0.7);
+            return mul(float2x2(0.29628, 0.95510, -0.95510, 0.29628), p);
+        }
+
+        float CS_CafeCover(float3 wp)
+        {
+            float2 m = float2(5.87, 3.85) - abs(CS_CafeLocal(wp) + float2(1.92, 0));
+            return smoothstep(-0.42, 0.65, min(m.x, m.y)) * (1.0 - smoothstep(6.35, 7.1, wp.y))
+                 * smoothstep(-0.38, 0.03, wp.y);
         }
 
         float3 CS_ProjectionSign()
@@ -359,7 +383,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 grain = lerp(grain, 2.1 * SAMPLE_TEXTURE2D_GRAD(_BarkAlbedo, s_trilinear_repeat_sampler, uv, dx, dy).rgb, bark);
                 normalTS = lerp(normalTS, UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_BarkNormal, s_trilinear_repeat_sampler, uv, dx, dy)), bark);
                 mask = lerp(mask, SAMPLE_TEXTURE2D_GRAD(_BarkMask, s_trilinear_repeat_sampler, uv, dx, dy), bark);
-                surface.coat *= 0.22 * (1.0 - bark);
+                surface.coat *= 1.0 - bark;
             }
 
             float rock = 1.0 - surface.puddle;
@@ -369,8 +393,9 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             surface.normalWS = CS_PerturbNormal(surface.normalWS, projection.tangent, projection.bitangent,
                 normalTS.xy * grainWeight * (kind == 6 ? 1.05 : 0.68));
             surface.occlusion *= lerp(1.0, mask.g, 0.58 * grainWeight);
-            float rough = lerp(surface.roughness, 1.0 - mask.a, 0.48);
-            surface.roughness = lerp(surface.roughness, max(rough, 0.67), grainWeight);
+            float scanWeight = grainWeight * (kind == 2 ? 0.22 : 0.36);
+            surface.roughness = lerp(surface.roughness, 1.0 - mask.a, scanWeight);
+            surface.roughness = lerp(surface.roughness, 0.94, surface.mortar);
         }
 
         struct CS_CliffSample
@@ -800,7 +825,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             surface.f0 = float3(0.035, 0.034, 0.032);
 
-            surface.roughness = max(surface.roughness, 0.68);
+            surface.coat = damp * 0.42;
+            surface.coatRoughness = 0.22;
         }
 
         void CS_ApplyBronze(
@@ -812,6 +838,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float edgeWear
         )
         {
+            float3 pigment = surface.albedo;
             float2 uv = projection.uv;
 
             float brushNoise = CS_Noise(uv * float2(97.0, 2.7));
@@ -894,7 +921,13 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             surface.roughness = lerp(surface.roughness, 0.73, oxidation);
             surface.roughness -= edgeWear * 0.073;
 
-            surface.anisotropy = 0.71 * (1.0 - oxidation) * detailFade;
+            // WHY: The bronze batch also contains dark cables, painted signs and tinted bottles.
+            float brass = smoothstep(0.12, 0.52, pigment.r) * smoothstep(0.05, 0.22, pigment.r - pigment.b);
+            surface.albedo = lerp(pigment, surface.albedo, brass);
+            surface.f0 = lerp(float3(0.035, 0.036, 0.04), surface.f0, brass);
+            surface.metallic *= brass;
+            surface.roughness = lerp(0.51 - 0.18 * pigment.g, surface.roughness, brass);
+            surface.anisotropy = 0.71 * brass * (1.0 - oxidation) * detailFade;
             surface.occlusion = saturate(1.0 - recess * 0.29);
         }
 
@@ -987,28 +1020,19 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
         )
         {
             float3 geometricNormal = surface.normalWS;
-            float2 slabSize = float2(1.18, 0.79);
-            float2 grid = projection.uv / slabSize;
-
-            float row = floor(grid.y);
-            grid.x += frac(row * 0.5) * 0.5;
-
+            float2 slabSize = float2(1.32, 0.83);
+            float2 deck = float2(wp.x, wp.z * _ZFlip);
+            float2 grid = deck / slabSize;
+            grid.x += frac(floor(grid.y) * 0.5);
             float2 cell = floor(grid);
             float2 local = frac(grid);
-            float2 boundary = min(local, 1.0 - local) * slabSize;
-
+            float slabSeed = CS_Hash21(cell);
+            float2 boundary = min(local, 1.0 - local) * slabSize - 0.006 * slabSeed;
             float2 footprint = abs(projection.dx) + abs(projection.dy);
-            float2 aa = max(footprint * 0.57, float2(0.00035, 0.00035));
-
-            float jointHalfWidth = 0.0085;
-
-            float2 inside = smoothstep(
-                jointHalfWidth - aa,
-                jointHalfWidth + aa,
-                boundary
-            );
-
-            float slab = inside.x * inside.y;
+            float aa = clamp(0.55 * max(footprint.x, footprint.y), 0.00035, 0.052);
+            float jointHalfWidth = 0.0075;
+            float2 inside = smoothstep(0.003 - aa, 0.012 + aa, boundary);
+            float slab = smoothstep(0.14, 0.88, min(inside.x, inside.y));
             float mortar = 1.0 - slab;
 
             float2 bevel = 1.0 - smoothstep(
@@ -1024,10 +1048,9 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 local.y < 0.5 ? -1.0 : 1.0
             );
 
-            float2 bevelSlope = bevel * bevelDirection * 0.37;
+            float2 bevelSlope = bevel * bevelDirection * float2(-0.37, 0.37) * slab;
             float bevelAmount = max(bevel.x, bevel.y);
 
-            float slabSeed = CS_Hash21(cell);
             float slabTone = CS_Hash21(cell + float2(31.7, 19.1));
             float stoneNoise = CS_FBM(projection.uv * 0.73);
 
@@ -1045,29 +1068,17 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             paving *= 1.0 + bevelAmount * 0.095;
 
 
-            float2 poolUV = mul(CS_MINERAL_ROTATION, wp.xz) * float2(0.29, 0.88);
-            float2 distortion = float2(
-                CS_Noise(poolUV * 1.71 + float2(1.91, 4.73)),
-                CS_Noise(poolUV * 1.87 + float2(8.17, 2.43))
-            ) - 0.5;
-
-            float poolField = CS_FBM(poolUV + distortion * 0.72);
-            poolField = poolField * 0.76
-                + CS_Noise(wp.xz * 1.39 + distortion * 0.43) * 0.17
-                + stoneNoise * 0.07;
-
-
-            float wet = saturate(max(_Wetness, _SanctuaryWetness));
-            float threshold = lerp(0.82, 0.603, wet);
-            float innerSlab = smoothstep(0.86, 1.0, slab) * (1.0 - bevelAmount);
-            float poolMask = smoothstep(threshold - 0.023, threshold + 0.027,
-                poolField + (slabSeed - 0.5) * 0.047);
-            poolMask *= smoothstep(0.92, 0.99, geometricNormal.y) * innerSlab;
-            poolMask *= smoothstep(0.08, 0.45, wet);
-
-            float damp = saturate(
-                wet * (0.32 + 0.56 * poolField) + poolMask * 0.54
-            ) * slab;
+            float2 fieldUV = deck * 0.71;
+            float poolField = 0.50 * CS_Noise(fieldUV) + 0.26 * CS_Noise(fieldUV * 2.34)
+                + 0.14 * CS_Noise(fieldUV * 5.24) + 0.065 * CS_Noise(fieldUV * 11.1)
+                + 0.035 * CS_Noise(fieldUV * 21.0);
+            float radius = length(deck);
+            float splash = 1.0 - smoothstep(0.02, 0.89, abs(radius - 8.34));
+            float exposed = (1.0 - CS_CafeCover(wp)) * (1.0 - smoothstep(22.0, 23.9, radius));
+            float wet = saturate(_Wetness * _SanctuaryWetness) * exposed * smoothstep(0.346, 0.576, poolField);
+            float damp = max(splash, wet) * smoothstep(0.80, 0.97, geometricNormal.y) * slab;
+            float polish = smoothstep(0.49, 0.63, poolField);
+            float poolMask = damp * (1.0 - bevelAmount);
 
             paving *= lerp(
                 float3(1.0, 1.0, 1.0),
@@ -1097,7 +1108,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             ) * 0.0024 * poolMask * detailFade;
 
             // Procedural concentric raindrop splash ripples on wet puddles (anti-aliased via detailFade)
-            float rainAmt = smoothstep(0.45, 0.92, wet) * poolMask * detailFade;
+            float rainAmt = saturate(_SanctuaryRain) * poolMask * detailFade;
             if (rainAmt > 0.01)
             {
                 float2 rGrad = 0.0;
@@ -1133,7 +1144,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
 
             float dryRoughness = 0.80 + (0.5 - detail.variation) * 0.16;
-            float wetRoughness = lerp(max(dryRoughness - damp * 0.09, 0.68), 0.082, poolMask);
+            float film = lerp(0.245 + 0.105 * detail.variation, 0.098 + 0.043 * detail.variation, polish);
+            float wetRoughness = lerp(dryRoughness, film, damp) + 0.09 * bevelAmount;
             surface.roughness = lerp(0.94, wetRoughness, slab);
             surface.f0 = lerp(
                 float3(0.020, 0.020, 0.020),
@@ -1155,7 +1167,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             surface.mortar = mortar;
 
             surface.coat = poolMask;
-            surface.coatRoughness = lerp(0.68, 0.08, poolMask);
+            surface.coatRoughness = lerp(0.68, film, poolMask);
         }
 
         void CS_ApplyEmissive(
@@ -1167,7 +1179,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
         {
             float3 albedo = surface.albedo;
             // Authoring stores warm amber lanterns with r >= b and Rift crystals with b > r.
-            float warm = smoothstep(-0.02, 0.16, albedo.r - albedo.b);
+            float warm = smoothstep(0.02, 0.26, 1.0 - albedo.b / max(albedo.r, 0.001));
 
             float2 weaveUV = projection.uv * float2(139.0, 117.0);
             float2 weaveFootprint = (
@@ -1190,33 +1202,17 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             );
 
             float crystalTexture = 0.68 + crystalNoise * 0.54;
-            // Warm honey-amber silk lanterns vs deep burnt copper-amber spire/cafe windows (matches s1_02 & final_hub)
-            float isHighWindow = smoothstep(3.6, 5.2, wp.y);
-            float3 lantern = lerp(float3(0.96, 0.44, 0.10), float3(0.78, 0.24, 0.045), isHighWindow * 0.78);
-            float3 crystal = float3(0.06, 0.66, 0.98);
-
-            float3 tint = albedo / max(
-                max(albedo.r, max(albedo.g, albedo.b)),
-                0.001
-            );
-
-            float3 glowColor = lerp(crystal, lantern, warm);
-            glowColor = lerp(glowColor, glowColor * tint, 0.29);
-
-            float textureValue = lerp(
-                crystalTexture,
-                lanternTexture,
-                warm
-            );
-
-            float power = _LampPower * lerp(1.15, lerp(0.82, 0.46, isHighWindow), warm);
-
-            surface.emission = glowColor * power * textureValue;
-            surface.albedo = lerp(
-                float3(0.032, 0.164, 0.213),
-                float3(0.425, 0.183, 0.048),
-                warm
-            ) * textureValue;
+            // WHY: Keep the mesh diffuser gradients and transoms authored in quarters.ts.
+            float spire = smoothstep(7.0, 8.1, wp.y) * warm;
+            float shade = 0.54 + 0.46 * smoothstep(0.27, 0.71, CS_Noise(wp.xy * 0.66 + wp.z * 0.11));
+            float3 source = lerp(float3(1.51, 1.82, 2.36), float3(2.83, 1.69, 1.14)
+                * _LampPower * _SanctuaryLampPower, warm);
+            float3 glow = albedo * source * lerp(crystalTexture, lanternTexture * shade, warm);
+            float core = warm * smoothstep(0.74, 1.0, albedo.r * shade);
+            glow *= 1.0 + 0.75 * core * (1.0 - saturate(_SanctuaryLampPower));
+            glow /= 1.0 + 0.32 * max(0.0, Max3(glow.r, glow.g, glow.b) - 1.25);
+            surface.emission = glow * lerp(float3(1,1,1), float3(0.91,0.68,0.52), spire);
+            surface.albedo = albedo * lerp(0.43, 0.11, warm);
 
             surface.normalWS = CS_PerturbNormal(
                 surface.normalWS,
@@ -1335,7 +1331,10 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 green
             );
 
-            surface.transmission *= lerp(0.58, 0.94, variation);
+            float copper = smoothstep(0.12, 0.34, surface.albedo.r - surface.albedo.g)
+                         * smoothstep(0.012, 0.085, surface.albedo.g - surface.albedo.b);
+            surface.transmission = lerp(surface.transmission, surface.albedo * float3(1.18, 1.26, 0.61), copper);
+            surface.transmission *= lerp(0.30, 0.48, variation);
             surface.foliage = 1.0;
             surface.f0 = float3(0.034, 0.038, 0.029);
             surface.roughness = lerp(0.58, 0.39, variation);
@@ -1582,7 +1581,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float2 screenUV,
             float3 indirectAtlas,
             float3 directAtlas,
-            float3 mainLightDirection
+            CoastalLight mainLight,
+            float openSky
         )
         {
             float3 n = surface.normalWS;
@@ -1594,7 +1594,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             float3 probe = SampleSkyTexture(reflectionWS, roughness * 6.0, 0).rgb * GetCurrentExposureMultiplier();
             float3 dusk = CS_DuskSky(reflectionWS, roughness);
-            float3 environment = max(probe, dusk * 0.82);
+            float3 environment = max(probe, dusk * 0.82) * lerp(0.31 + 0.69 * openSky, 1.0, CS_Pow5(1.0 - NoV));
 
 
             if (surface.puddle > 0.001)
@@ -1603,7 +1603,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 environment += surface.puddle * (ssr.rgb - environment * ssr.a);
             }
             float sunAlignment = saturate(
-                dot(reflectionWS, mainLightDirection)
+                dot(reflectionWS, mainLight.direction)
             );
 
             float sunExponent = lerp(
@@ -1614,32 +1614,11 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             float sunset = pow(sunAlignment, sunExponent);
 
-            // Mirror-sharp golden-white sun path across wet puddles (matches final_hub.png / s1_03)
-            float puddleGlint = pow(sunAlignment, 72.0) * 3.4 * surface.puddle * (1.0 - surface.mortar);
-
-            environment += CS_SUN * (sunset * (0.18 + 0.48 * surface.puddle) + puddleGlint);
-
-            float3 baked = indirectAtlas * _BounceGain + directAtlas * 0.38;
-
-            float warmEnergy = max(
-                baked.r - baked.b * 0.68,
-                0.0
-            );
-
-            float warmPool = warmEnergy / (1.0 + warmEnergy * 0.58);
-
-            float reflectiveMask = saturate(
-                surface.puddle
-                + surface.glass * 0.71
-                + surface.metallic * 0.32
-                + surface.coat * 0.23
-            );
-
-            environment += CS_AMBER
-                * warmPool
-                * reflectiveMask
-                * (0.55 + 1.85 * surface.puddle)
-                * _LampPower;
+            float glint = sunset * (0.018 + 0.05 * surface.puddle)
+                + pow(sunAlignment, 72.0) * 0.30 * surface.puddle;
+            environment += mainLight.color * (glint * mainLight.shadowAttenuation);
+            environment += (indirectAtlas * _BounceGain + directAtlas)
+                         * (0.16 + 0.46 * (1.0 - abs(reflectionWS.y))) * (1.0 - 0.62 * roughness);
 
             float3 grazingFresnel = max(
                 float3(1.0 - roughness, 1.0 - roughness, 1.0 - roughness),
@@ -1689,12 +1668,12 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 && abs(wp.y) < 0.09 && n.y > 0.90)
             {
                 float pool = surface.puddle;
-                float4 clipPos = ComputeScreenPos(CoastalWorldToHClip(wp));
-                float2 uv = clipPos.xy / max(clipPos.w, 0.001);
+                float4 clipPos = mul(_SanctuaryReflectionVP, float4(wp, 1.0));
+                float2 uv = clipPos.xy * (0.5 / max(clipPos.w, 0.001)) + 0.5;
                 float2 ripple = TransformWorldToViewDir(n - float3(0,1,0)).xy;
                 uv += ripple * lerp(0.048, 0.019, pool);
                 float blur = (1.0 - pool) * (0.004 + 0.009 * (1.0 - NoV));
-                float lod = lerp(2.0, 0.35, pool);
+                float lod = clamp(roughness * 5.0, 0.35, 2.5);
                 float3 mirror = SAMPLE_TEXTURE2D_LOD(_SanctuaryReflectionTex,
                     sampler_SanctuaryReflectionTex, saturate(uv), lod).rgb;
                 if (pool < 0.93)
@@ -1707,8 +1686,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 float edge = smoothstep(0.0, 0.045, min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y)));
                 float amber = saturate(mirror.r - mirror.b);
                 float grazing = CS_Pow5(1.0 - NoV);
-                float weight = edge * surface.puddle * (1.0 - surface.mortar);
-                float reflectivity = 0.055 + 0.23 * pool + 0.46 * grazing + 0.12 * amber;
+                float weight = step(0.001, clipPos.w) * edge * surface.puddle * (1.0 - surface.mortar);
+                float reflectivity = 0.025 + 0.065 * pool + 0.46 * grazing + 0.12 * amber;
                 specular = lerp(specular, min(mirror, 4.0) * reflectivity, weight * 0.87);
             }
             return specular * (1.0 - surface.mortar);
@@ -1718,38 +1697,21 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             CS_Surface surface,
             float3 indirectAtlas,
             float3 directAtlas,
-            float hasGI
+            float openSky,
+            float cafe
         )
         {
             float3 n = surface.normalWS;
-            float skyVisibility = saturate(n.y * 0.5 + 0.5);
-
             float3 sh = max(EvaluateAmbientProbe(n) * GetCurrentExposureMultiplier(), 0.0);
-
-            float3 twilight = float3(0.042, 0.072, 0.135) * lerp(0.85, 1.80, skyVisibility);
-            float3 ambient = max(sh * float3(0.76, 0.85, 1.02) * 0.58, twilight);
-
-            float3 indirect = indirectAtlas * _BounceGain;
-            float3 direct = directAtlas;
-
-            float warm = saturate(
-                (indirect.r - indirect.b) * 2.3
-            );
-
-            float3 warmTint = lerp(
-                float3(1.0, 1.0, 1.0),
-                float3(1.105, 0.964, 0.834),
-                warm
-            );
-
-            indirect *= warmTint;
-
-            float3 bakedIrradiance = indirect + direct;
-            float3 irradiance = lerp(
-                ambient * 1.12,
-                bakedIrradiance + ambient * 0.58,
-                hasGI
-            );
+            float3 gain = lerp(float3(1,1,1), float3(0.34,0.44,0.68), _SanctuaryNight);
+            float3 ambient = max(sh * float3(0.36,0.44,0.51), float3(0.055,0.081,0.114) * gain);
+            float crevice = 1.0 - smoothstep(0.05, 0.74, openSky);
+            float3 skyReturn = float3(0.077,0.124,0.185) * gain * openSky * (1.0 - 0.31 * crevice);
+            float3 bounce = indirectAtlas * _BounceGain * gain;
+            bounce *= lerp(float3(1,1,1), float3(1.15,0.94,0.75), (1.0 - _SanctuaryNight) * (1.0 - 0.48 * crevice));
+            float timber = cafe * (0.81 - 0.19 * n.y) * (0.14 + 0.09 * _SanctuaryLampPower);
+            bounce += float3(1.0,0.63,0.38) * timber * crevice / (1.0 + 2.8 * dot(bounce, float3(0.3,0.55,0.15)));
+            float3 irradiance = ambient * (0.14 + 0.86 * openSky) + skyReturn + bounce + directAtlas;
 
             float3 dielectricEnergy = (1.0 - surface.f0)
                 * (1.0 - surface.metallic);
@@ -1801,16 +1763,22 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             output.normalWS = TransformObjectToWorldNormal(input.normalOS);
             output.sampleUV = input.uv;
             output.uv1 = input.uv1;
-            output.color = dot(input.color.rgb, input.color.rgb) > 0.0001
-                ? input.color
-                : float4(1.0, 1.0, 1.0, 1.0);
+            output.color = input.color;
             return output;
         }
 
 
         bool CS_Paving(int kind, float3 wp, float3 n)
         {
-            return kind == 6 || (kind == 0 && abs(wp.y) < 0.08 && n.y > 0.95);
+            return kind == 6 && abs(wp.y) < 0.07 && n.y > 0.97;
+        }
+
+        void CS_ShadowFragment(CS_Varyings input, FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC)
+        {
+            UNITY_SETUP_INSTANCE_ID(input);
+            CS_ApplyCull(IS_FRONT_VFACE(face, true, false));
+            if (abs(_MatKind - 5.0) < 0.5)
+                clip(SAMPLE_TEXTURE2D(_LeafAtlas, sampler_LeafAtlas, input.sampleUV).a - 0.34);
         }
 
         float4 CS_DepthFragment(CS_Varyings input,
@@ -1822,7 +1790,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             CS_ApplyCull(front);
             int kind = (int)round(_MatKind);
             if (kind == 5)
-                clip(SAMPLE_TEXTURE2D(_LeafAtlas, sampler_LeafAtlas, input.sampleUV).a - 0.30);
+                clip(SAMPLE_TEXTURE2D(_LeafAtlas, sampler_LeafAtlas, input.sampleUV).a - 0.34);
 
             float3 n = SafeNormalize(input.normalWS) * (front ? 1.0 : -1.0);
             float3 wp = input.positionWS;
@@ -1832,7 +1800,9 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             {
                 CS_Surface slab = CS_DefaultSurface(n);
                 CS_Projection axes = CS_DominantProjection(wp, n, dx, dy);
-                CS_ApplyTiles(slab, axes, (CS_Detail)0, wp, 1.0);
+                CS_Detail detail = (CS_Detail)0;
+                detail.variation = 0.5;
+                CS_ApplyTiles(slab, axes, detail, wp, 1.0);
                 return CoastalNormalBuffer(slab.normalWS, slab.roughness);
             }
             return CoastalNormalBuffer(n, kind == 1 ? 0.31 : 0.77);
@@ -1913,7 +1883,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             else if (kind == 5)
             {
                 half4 leafTex = SAMPLE_TEXTURE2D(_LeafAtlas, sampler_LeafAtlas, input.sampleUV);
-                clip(leafTex.a - 0.30);
+                clip(leafTex.a - 0.34);
                 surface.albedo *= lerp(float3(0.72, 0.68, 0.70), float3(1.34, 1.24, 1.12), leafTex.r);
                 CS_ApplyFoliage(
                     surface,
@@ -1972,7 +1942,6 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                         detail,
                         wp,
                         detailFade,
-
                         edgeWear
                     );
                 }
@@ -1981,66 +1950,62 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             if (kind == 0 || kind == 2 || kind == 6)
                 CS_ApplyScan(surface, projection, kind);
 
+            // WHY: The three canvas parasols share Mat_Stone_0 with the marble counter.
+            if (kind == 0 && wp.y >= 5.66 && wp.y <= 6.21)
+            {
+                float2 local = CS_CafeLocal(wp) - float2(-5.10, 1.56);
+                local.x -= clamp(round(local.x / 3.14), 0.0, 2.0) * 3.14;
+                if (dot(local, local) < 2.14)
+                {
+                    float stripe = smoothstep(-0.16, 0.16, cos(8.0 * atan2(local.y, local.x + 0.0001)));
+                    surface.albedo = input.color.rgb * lerp(0.76, 1.0, stripe);
+                    surface.normalWS = geometricNormal;
+                    surface.roughness = 0.84;
+                    surface.occlusion = 1.0;
+                }
+            }
+
             surface.normalWS = SafeNormalize(surface.normalWS);
-            surface.roughness = clamp(surface.roughness, 0.08, 1.0);
+            float3 nx = ddx(surface.normalWS);
+            float3 ny = ddy(surface.normalWS);
+            float variance = min(0.09, 0.26 * (dot(nx, nx) + dot(ny, ny)));
+            surface.roughness = clamp(sqrt(surface.roughness * surface.roughness + variance), 0.09, 1.0);
             surface.metallic = saturate(surface.metallic);
             surface.occlusion = saturate(surface.occlusion);
             surface.f0 = saturate(surface.f0);
             surface.albedo = max(surface.albedo, 0.0);
 
-            // WHY: direct_raw stores (openSky, lampPool, momentU, momentV) in transport.ts layout,
-            // not RGB color. Sampling TEXCOORD0 or treating B/A as color caused purple stripes.
+            CoastalLight mainLight = CoastalSun(input.positionCS.xy, wp, geometricNormal);
             float2 uv1 = input.uv1;
-            bool hasChart = (uv1.x >= 0.0 && uv1.y >= 0.0 && uv1.x <= 1.0 && uv1.y <= 1.0);
-            bool isDeck = (abs(wp.y) < 0.08 && geometricNormal.y > 0.95);
-            bool useAtlas = (_HasGI > 0.5) && (hasChart || isDeck);
+            bool hasChart = all(uv1 > 0.0) && all(uv1 <= 1.0);
+            bool isDeck = CS_Paving(kind, wp, geometricNormal);
+            bool useAtlas = _HasGI > 0.5 && (hasChart || isDeck);
 
             float3 directAtlas = 0.0;
             float3 indirectAtlas = 0.0;
-            float hasGI = useAtlas ? 1.0 : 0.0;
-            float openSky = 0.78;
-
+            float cafe = CS_CafeCover(wp);
+            float openSky = saturate(0.56 + 0.4 * geometricNormal.y) * (1.0 - 0.77 * cafe);
             UNITY_BRANCH
             if (useAtlas)
             {
-                float2 threeDeckUV = float2(0.0, 0.5) +
-                    (float2(wp.x, wp.z * _ZFlip) + float2(32.0, 38.0)) / float2(64.0, 128.0);
-                float2 threeChartUV = float2(saturate(uv1.x), saturate(uv1.y) * 0.5);
-                float2 sampleUV = isDeck ? saturate(threeDeckUV) : threeChartUV;
-                float2 atlasUV = float2(sampleUV.x, 1.0 - sampleUV.y);
-
-                float4 directEncoded = SAMPLE_TEXTURE2D(
-                    _DirectAtlas,
-                    sampler_DirectAtlas,
-                    atlasUV
-                );
-
-                float4 indirectEncoded = SAMPLE_TEXTURE2D(
-                    _IndirectAtlas,
-                    sampler_IndirectAtlas,
-                    atlasUV
-                );
-
-                openSky = saturate(directEncoded.r);
-                float lampPool = CS_DecodeHDR1(saturate(directEncoded.g));
-                float3 bounceRGB = CS_DecodeHDR(saturate(indirectEncoded.rgb));
-                float solarBounce = CS_DecodeHDR1(saturate(indirectEncoded.a));
-
-                directAtlas = CS_AMBER * min(lampPool, 1.75) * _LampPower * 0.72;
-                indirectAtlas = (bounceRGB + CS_SUN * solarBounce * 0.35) * lerp(0.45, 1.0, openSky);
+                // WHY: UniGLTF already reverses chart V. Only the world-space deck needs a flip.
+                float2 atlasUV = isDeck
+                    ? float2((wp.x + 32.0) / 64.0, 0.5 - (wp.z * _ZFlip + 38.0) / 128.0)
+                    : float2(uv1.x, 0.5 + 0.5 * uv1.y);
+                float4 incident, energy;
+                CS_ReadField(atlasUV, incident, energy);
+                float3 g = geometricNormal * CS_ProjectionSign();
+                float3 u = SafeNormalize(cross(abs(g.y) > 0.85 ? float3(1,0,0) : float3(0,1,0), g));
+                float3 moment = u * (incident.b - 0.502) + cross(g, u) * (incident.a - 0.502);
+                float3 delta = (surface.normalWS - geometricNormal) * CS_ProjectionSign();
+                openSky = saturate(incident.r + 2.2 * dot(delta, moment));
+                directAtlas = CS_AMBER * min(incident.g, 1.7) * _LampPower * _SanctuaryLampPower;
+                indirectAtlas = energy.rgb + energy.a * _SanctuarySolarBounce * mainLight.color;
             }
 
             float2 screenUV = GetNormalizedScreenSpaceUV(input.positionCS);
-
-
             surface.occlusion *= CoastalAO(input.positionCS.xy);
-            CoastalLight mainLight = CoastalSun(input.positionCS.xy, wp, geometricNormal);
-            float3 color = CS_IndirectLighting(
-                surface,
-                indirectAtlas,
-                directAtlas,
-                hasGI
-            );
+            float3 color = CS_IndirectLighting(surface, indirectAtlas, directAtlas, openSky, cafe);
 
 
             float3 sun = mainLight.color * mainLight.shadowAttenuation;
@@ -2061,14 +2026,14 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 wp,
                 viewDirectionWS,
                 screenUV,
-                indirectAtlas * hasGI,
-                directAtlas * hasGI,
-                mainLight.direction
+                indirectAtlas,
+                directAtlas,
+                mainLight,
+                openSky
             );
 
             color += surface.emission;
 
-            // Warm sunlit translucency through cherry blossom & garden foliage canopies
             if (kind == 5)
             {
                 float backLit = pow(saturate(dot(viewDirectionWS, -mainLight.direction) * 0.5 + 0.5), 2.5);
@@ -2136,7 +2101,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             #pragma target 4.5
             #pragma multi_compile_instancing
             #pragma vertex CS_ForwardVertex
-            #pragma fragment CS_DepthFragment
+            #pragma fragment CS_ShadowFragment
             ENDHLSL
         }
     }

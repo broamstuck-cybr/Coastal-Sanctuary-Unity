@@ -15,8 +15,8 @@ namespace CoastalSanctuary.Runtime
         [Min(0f)] public float ClipPlaneOffset = 0.04f;
         public LayerMask ReflectLayers = ~0;
 
-        private static readonly int ReflectionTexId =
-            Shader.PropertyToID("_ReflectionTex");
+        private static readonly int ReflectionVPId =
+            Shader.PropertyToID("_SanctuaryReflectionVP");
         private static readonly int PlazaReflectionId =
             Shader.PropertyToID("_SanctuaryReflectionTex");
         private static readonly int PlazaAvailableId =
@@ -28,9 +28,12 @@ namespace CoastalSanctuary.Runtime
         private HDAdditionalCameraData _cameraData;
         private readonly RenderPipeline.StandardRequest _request = new RenderPipeline.StandardRequest();
         private RenderTexture _reflectionTexture;
-        private MaterialPropertyBlock _propertyBlock;
-        private Renderer _boundRenderer;
-        private Texture _previousTexture;
+        private readonly Plane[] _planes = new Plane[6];
+        private Camera _captureSource;
+        private Vector3 _capturePosition;
+        private Quaternion _captureRotation;
+        private Matrix4x4 _captureProjection;
+        private double _captureTime;
         private bool _isRendering;
         private bool _disposePending;
 
@@ -76,8 +79,9 @@ namespace CoastalSanctuary.Runtime
             DisposeResources();
         }
 
-        private static void ClearPlazaReflection()
+        private void ClearPlazaReflection()
         {
+            _captureSource = null;
             Shader.SetGlobalFloat(PlazaAvailableId, 0f);
             Shader.SetGlobalTexture(PlazaReflectionId, Texture2D.blackTexture);
         }
@@ -86,15 +90,32 @@ namespace CoastalSanctuary.Runtime
         {
             // WHY: A render request from beginCameraRendering would re-enter HDRP's render graph.
             if (Application.isPlaying || !Application.isBatchMode)
-                RenderOnce(Camera.main);
+                RenderMirror(Camera.main, false);
         }
 
-        public void RenderOnce(Camera sourceCamera)
+        public void RenderOnce(Camera sourceCamera) => RenderMirror(sourceCamera, true);
+
+        private bool CanReuseCapture(Camera source)
+        {
+            if (_captureSource != source || !_reflectionTexture || !_reflectionTexture.IsCreated() ||
+                source.projectionMatrix != _captureProjection)
+                return false;
+
+            float travel = (source.transform.position - _capturePosition).sqrMagnitude;
+            float turn = Quaternion.Angle(source.transform.rotation, _captureRotation);
+            if (travel > 0.09f || turn > 3f)
+                return false;
+
+            // WHY: The capture matrix keeps static geometry aligned during pans. Waves run every frame.
+            double interval = travel < 0.000009f && turn < 0.06f ? 1.0 / 15.0 : 1.0 / 30.0;
+            return Time.unscaledTimeAsDouble - _captureTime < interval - 0.001;
+        }
+
+        private void RenderMirror(Camera sourceCamera, bool force)
         {
             if (s_IsRendering)
                 return;
 
-            ClearPlazaReflection();
             if (!isActiveAndEnabled || !sourceCamera || !TargetRenderer ||
                 !TargetRenderer.enabled || !TargetRenderer.gameObject.activeInHierarchy ||
                 sourceCamera.cameraType == CameraType.Reflection ||
@@ -103,8 +124,27 @@ namespace CoastalSanctuary.Runtime
                 sourceCamera.transform.position.y <= TargetRenderer.transform.position.y ||
                 GraphicsSettings.currentRenderPipeline is not HDRenderPipelineAsset ||
                 SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+            {
+                ClearPlazaReflection();
                 return;
+            }
 
+            if (!force)
+            {
+                // WHY: The wet promenade extends beyond the pool and samples this same texture.
+                Bounds footprint = TargetRenderer.bounds;
+                footprint.Encapsulate(new Bounds(footprint.center, new Vector3(48.2f, 0.2f, 48.2f)));
+                GeometryUtility.CalculateFrustumPlanes(sourceCamera, _planes);
+                if (!GeometryUtility.TestPlanesAABB(_planes, footprint))
+                {
+                    ClearPlazaReflection();
+                    return;
+                }
+                if (Application.isPlaying && CanReuseCapture(sourceCamera))
+                    return;
+            }
+
+            ClearPlazaReflection();
             s_IsRendering = true;
             _isRendering = true;
 
@@ -114,9 +154,6 @@ namespace CoastalSanctuary.Runtime
 
             try
             {
-                if (_boundRenderer != null && _boundRenderer != target)
-                    UnbindTexture();
-
                 EnsureCamera();
 
                 if (!EnsureTexture(sourceCamera.aspect))
@@ -137,7 +174,17 @@ namespace CoastalSanctuary.Runtime
                     target == TargetRenderer)
                 {
                     _reflectionTexture.GenerateMips();
-                    BindTexture(target);
+                    _captureSource = sourceCamera;
+                    _capturePosition = sourceCamera.transform.position;
+                    _captureRotation = sourceCamera.transform.rotation;
+                    _captureProjection = sourceCamera.projectionMatrix;
+                    _captureTime = Time.unscaledTimeAsDouble;
+
+                    // WHY: HDRP renders to a texture with GPU projection, then flips clip Y on top-origin APIs.
+                    Matrix4x4 projection = GL.GetGPUProjectionMatrix(_reflectionCamera.projectionMatrix, true);
+                    if (SystemInfo.graphicsUVStartsAtTop)
+                        projection.SetRow(1, -projection.GetRow(1));
+                    Shader.SetGlobalMatrix(ReflectionVPId, projection * _reflectionCamera.worldToCameraMatrix);
                     Shader.SetGlobalTexture(PlazaReflectionId, _reflectionTexture);
                     Shader.SetGlobalFloat(PlazaAvailableId, 1f);
                 }
@@ -180,6 +227,15 @@ namespace CoastalSanctuary.Runtime
                 _cameraData.customRenderingSettings = true;
                 SetFrameOption(FrameSettingsField.ExposureControl, true);
                 SetFrameOption(FrameSettingsField.Postprocess, false);
+                SetFrameOption(FrameSettingsField.TransparentObjects, true);
+                SetFrameOption(FrameSettingsField.PlanarProbe, false);
+                SetFrameOption(FrameSettingsField.ReflectionProbe, false);
+                SetFrameOption(FrameSettingsField.ShadowMaps, false);
+                SetFrameOption(FrameSettingsField.SSGI, false);
+                SetFrameOption(FrameSettingsField.RayTracing, false);
+                SetFrameOption(FrameSettingsField.Refraction, false);
+                SetFrameOption(FrameSettingsField.SubsurfaceScattering, false);
+                SetFrameOption(FrameSettingsField.CustomPass, false);
                 SetFrameOption(FrameSettingsField.SSR, false);
                 SetFrameOption(FrameSettingsField.SSAO, false);
                 SetFrameOption(FrameSettingsField.ContactShadows, false);
@@ -274,7 +330,7 @@ namespace CoastalSanctuary.Runtime
             _reflectionCamera.targetTexture = _reflectionTexture;
             _reflectionCamera.rect = new Rect(0f, 0f, 1f, 1f);
             _reflectionCamera.aspect = sourceCamera.aspect;
-            _reflectionCamera.cullingMask = ReflectLayers.value;
+            _reflectionCamera.cullingMask = sourceCamera.cullingMask & ReflectLayers.value;
             _reflectionCamera.useOcclusionCulling = false;
             _reflectionCamera.allowMSAA = false;
             _reflectionCamera.allowDynamicResolution = false;
@@ -325,6 +381,7 @@ namespace CoastalSanctuary.Runtime
                 sourceCamera.worldToCameraMatrix * reflectionMatrix;
 
             _reflectionCamera.worldToCameraMatrix = viewMatrix;
+            // WHY: HDRP adds temporal jitter internally after reading Camera.projectionMatrix.
             _reflectionCamera.projectionMatrix = sourceCamera.projectionMatrix;
 
             Vector3 clipPoint = new Vector3(
@@ -350,62 +407,8 @@ namespace CoastalSanctuary.Runtime
             _reflectionCamera.cullingMatrix = obliqueProjection * viewMatrix;
         }
 
-        private void BindTexture(Renderer target)
-        {
-            _propertyBlock ??= new MaterialPropertyBlock();
-
-            target.GetPropertyBlock(_propertyBlock);
-
-            if (_boundRenderer != target)
-            {
-                _previousTexture = _propertyBlock.GetTexture(ReflectionTexId);
-
-                if (_previousTexture == null)
-                {
-                    Material material = target.sharedMaterial;
-
-                    if (material != null &&
-                        material.HasProperty(ReflectionTexId))
-                    {
-                        _previousTexture =
-                            material.GetTexture(ReflectionTexId);
-                    }
-                }
-
-                _boundRenderer = target;
-            }
-
-            _propertyBlock.SetTexture(ReflectionTexId, _reflectionTexture);
-            target.SetPropertyBlock(_propertyBlock);
-        }
-
-        private void UnbindTexture()
-        {
-            if (_boundRenderer != null && _propertyBlock != null)
-            {
-                _boundRenderer.GetPropertyBlock(_propertyBlock);
-
-                if (_propertyBlock.GetTexture(ReflectionTexId) ==
-                    _reflectionTexture)
-                {
-                    _propertyBlock.SetTexture(
-                        ReflectionTexId,
-                        _previousTexture != null
-                            ? _previousTexture
-                            : Texture2D.blackTexture);
-
-                    _boundRenderer.SetPropertyBlock(_propertyBlock);
-                }
-            }
-
-            _boundRenderer = null;
-            _previousTexture = null;
-        }
-
         private void ReleaseTexture()
         {
-            UnbindTexture();
-
             if (_reflectionCamera != null)
                 _reflectionCamera.targetTexture = null;
 
@@ -434,7 +437,6 @@ namespace CoastalSanctuary.Runtime
 
             _reflectionCamera = null;
             _cameraData = null;
-            _propertyBlock = null;
         }
 
         private static void DestroyResource(Object resource)

@@ -101,7 +101,7 @@ Material:
     - _Cull: 2
     - _HasGI: 1
     - _HasPBR: 1
-    - _LampPower: 1.55
+    - _LampPower: 1
     - _MatKind: 0
     - _Wetness: 0.12
     - _WindStrength: 0

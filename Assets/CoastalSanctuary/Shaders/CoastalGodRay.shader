@@ -54,11 +54,13 @@ Shader "CoastalSanctuary/GodRay"
                 float feather = exp2(-x * x * _Softness * 2.8);
                 float border = smoothstep(0.0, 0.21, min(i.uv.x, 1.0 - i.uv.x))
                              * smoothstep(0.0, 0.33, y) * (1.0 - smoothstep(0.62, 1.0, y));
-                float bands = 0.77 + 0.14 * sin(13.0 * x + _Time.y * 0.22)
-                                   + 0.09 * sin(32.0 * x - _Time.y * 0.14);
-                float air = (1.0 - saturate(_SanctuaryNight)) * (1.0 - 0.88 * saturate(_SanctuaryCloud));
-                float a = 0.045 * _Color.a * facing * feather * border * bands * soft * air;
-                return half4(_Color.rgb, a);
+                CoastalLight sun = CoastalSun();
+                float cosine = clamp(dot(-V, sun.direction), -1.0, 1.0);
+                float phase = pow(0.2025 / (1.3025 - 1.1 * cosine), 1.5);
+                float weather = (1.0 - saturate(_SanctuaryNight)) * (1.0 - smoothstep(0.42, 1.0, _SanctuaryCloud));
+                float shaft = (0.08 + 0.92 * phase) * weather * saturate(sun.color.r * 0.12);
+                float a = _Color.a * facing * feather * border * soft * shaft / (1.0 + 2.2 * shaft);
+                return half4(_Color.rgb * lerp(float3(1,1,1), sun.color / max(sun.color.r, 0.001), 0.32), a);
             }
             ENDHLSL
         }

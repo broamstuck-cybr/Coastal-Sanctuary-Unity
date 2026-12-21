@@ -25,13 +25,13 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _CloudCover: 0.56
-    - _Day: 0.72
-    - _Dusk: 0.65
-    - _Exposure: 1
-    - _Night: 0.06
+    - _CloudCover: 0.48
+    - _Day: 1
+    - _Dusk: 0.074074075
+    - _Exposure: 0.8982445
+    - _Night: 0
     m_Colors:
-    - _MoonDir: {r: -0.52, g: 0.34, b: 0.78, a: 0}
-    - _SunDir: {r: 0.82430255, g: 0.35836798, b: 0.4382895, a: 0}
+    - _MoonDir: {r: -0.6464249, g: -0.031983636, b: 0.762307, a: 0}
+    - _SunDir: {r: 0.6306232, g: 0.37248635, b: 0.6808585, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

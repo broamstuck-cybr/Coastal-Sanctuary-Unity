@@ -67,14 +67,15 @@ Shader "CoastalSanctuary/SanctuaryWorldGlass"
                 float3 N = normalize(input.normalWS * (facing ? 1.0 : -1.0));
                 float3 V = CoastalViewDir(input.positionWS);
                 float3 R = reflect(-V, N);
-                CoastalLight sun = CoastalSun();
+                CoastalLight sun = CoastalSun(input.positionCS.xy, input.positionWS, N);
 
                 // Physically-inspired Schlick Fresnel for clear architectural conservatory glass
                 float NoV = saturate(dot(N, V));
                 float fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 4.0);
 
                 float skyBand = smoothstep(-0.15, 0.72, R.y);
-                float3 envReflect = lerp(_RimColor.rgb * 0.65, _SkyTint.rgb, skyBand);
+                float3 sky = SampleSkyTexture(R, 1.5, 0).rgb * GetCurrentExposureMultiplier();
+                float3 envReflect = lerp(_RimColor.rgb * 0.65, _SkyTint.rgb, skyBand) * min(sky, 1.5);
 
                 float3 H = SafeNormalize(sun.direction + V);
                 float spec = pow(saturate(dot(N, H)), 128.0) * 1.45;
@@ -82,9 +83,10 @@ Shader "CoastalSanctuary/SanctuaryWorldGlass"
 
                 // Very light subtle edge/frame tint so interior stays crystal clear
                 float3 tint = lerp(input.color.rgb * _BaseColor.rgb * 0.85, envReflect, saturate(fresnel * 0.92));
-                tint += _RimColor.rgb * (spec + glint);
+                float highlight = (spec + glint) * sun.shadowAttenuation * saturate(sun.color.r * 0.12);
+                tint += highlight * sun.color / max(sun.color.r, 0.001);
 
-                float alpha = saturate(_BaseColor.a + fresnel * 0.48 + (spec + glint) * 0.42);
+                float alpha = saturate(_BaseColor.a + fresnel * 0.48 + highlight * 0.42);
                 tint = CoastalFog(tint, input.positionCS, input.positionWS);
                 return half4(tint, alpha);
             }

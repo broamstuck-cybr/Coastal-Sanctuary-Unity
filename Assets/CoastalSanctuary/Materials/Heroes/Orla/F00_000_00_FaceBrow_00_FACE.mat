@@ -46,7 +46,7 @@ Material:
     m_Colors:
     - _BaseColor: {r: 0.7304813, g: 0.6113824, b: 0.5518331, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
-    - _FaceForward: {r: -0.00000008742278, g: 0, b: -1, a: 0}
+    - _FaceForward: {r: 0, g: 0, b: 1, a: 0}
     - _FaceUp: {r: 0, g: 1, b: 0, a: 0}
     - _HairSpecColor: {r: 1, g: 0.88, b: 0.76, a: 1}
     - _OutlineColor: {r: 0.35, g: 0.19, b: 0.16, a: 1}

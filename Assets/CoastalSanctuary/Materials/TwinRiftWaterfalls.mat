@@ -27,6 +27,10 @@ Material:
         m_Texture: {fileID: 2800000, guid: ed1526d7b9d9875deac231f0b8123d76, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _DirectAtlas:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _ReflectionTex:
         m_Texture: {fileID: 0}
         m_Scale: {x: 1, y: 1}
@@ -35,7 +39,7 @@ Material:
     m_Floats:
     - _Distortion: 0.026
     - _Mode: 1
-    - _WaveSpeed: 1.08
+    - _WaveSpeed: 1
     m_Colors:
     - _DeepColor: {r: 0.025, g: 0.16, b: 0.24, a: 1}
     - _PoolHorizonTint: {r: 0.76, g: 0.5, b: 0.43999997, a: 1}
