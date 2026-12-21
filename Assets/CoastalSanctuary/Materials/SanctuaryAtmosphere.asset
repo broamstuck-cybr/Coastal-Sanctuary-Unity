@@ -18,19 +18,19 @@ MonoBehaviour:
     m_Value: 1
   threshold:
     m_OverrideState: 1
-    m_Value: 1.15
+    m_Value: 0.98
   intensity:
     m_OverrideState: 1
-    m_Value: 0.35
+    m_Value: 0.38
   scatter:
     m_OverrideState: 1
-    m_Value: 0.64
+    m_Value: 0.62
   clamp:
     m_OverrideState: 0
     m_Value: 65472
   tint:
-    m_OverrideState: 0
-    m_Value: {r: 1, g: 1, b: 1, a: 1}
+    m_OverrideState: 1
+    m_Value: {r: 1, g: 0.8392157, b: 0.6784314, a: 1}
   highQualityFiltering:
     m_OverrideState: 0
     m_Value: 0
@@ -65,10 +65,10 @@ MonoBehaviour:
   active: 1
   postExposure:
     m_OverrideState: 1
-    m_Value: 0.06
+    m_Value: 0.08
   contrast:
     m_OverrideState: 1
-    m_Value: 12
+    m_Value: 13
   colorFilter:
     m_OverrideState: 0
     m_Value: {r: 1, g: 1, b: 1, a: 1}
@@ -78,6 +78,28 @@ MonoBehaviour:
   saturation:
     m_OverrideState: 1
     m_Value: 10
+--- !u!114 &-6114727003825859632
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 70afe9e12c7a7ed47911bb608a23a8ff, type: 3}
+  m_Name: SplitToning
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.SplitToning
+  active: 1
+  shadows:
+    m_OverrideState: 1
+    m_Value: {r: 0.14901961, g: 0.23529412, b: 0.4, a: 1}
+  highlights:
+    m_OverrideState: 1
+    m_Value: {r: 1, g: 0.7921569, b: 0.5411765, a: 1}
+  balance:
+    m_OverrideState: 1
+    m_Value: -12
 --- !u!114 &-5460846151374055188
 MonoBehaviour:
   m_ObjectHideFlags: 3
@@ -135,6 +157,7 @@ MonoBehaviour:
   - {fileID: -5460846151374055188}
   - {fileID: -6402854047358782761}
   - {fileID: 7238973123213363066}
+  - {fileID: -6114727003825859632}
 --- !u!114 &7238973123213363066
 MonoBehaviour:
   m_ObjectHideFlags: 3
@@ -156,10 +179,10 @@ MonoBehaviour:
     m_Value: {x: 0.5, y: 0.5}
   intensity:
     m_OverrideState: 1
-    m_Value: 0.19
+    m_Value: 0.23
   smoothness:
     m_OverrideState: 1
-    m_Value: 0.42
+    m_Value: 0.48
   rounded:
     m_OverrideState: 0
     m_Value: 0

@@ -16,6 +16,10 @@ namespace CoastalSanctuary.Runtime
 
         private static readonly int ReflectionTexId =
             Shader.PropertyToID("_ReflectionTex");
+        private static readonly int PlazaReflectionId =
+            Shader.PropertyToID("_SanctuaryReflectionTex");
+        private static readonly int PlazaAvailableId =
+            Shader.PropertyToID("_SanctuaryReflectionAvailable");
 
         private static bool s_IsRendering;
 
@@ -42,6 +46,8 @@ namespace CoastalSanctuary.Runtime
 
             RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
             RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
+            RenderPipelineManager.endCameraRendering -= OnEndCameraRendering;
+            RenderPipelineManager.endCameraRendering += OnEndCameraRendering;
         }
 
         private void OnValidate()
@@ -63,6 +69,8 @@ namespace CoastalSanctuary.Runtime
         private void Shutdown()
         {
             RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+            RenderPipelineManager.endCameraRendering -= OnEndCameraRendering;
+            ClearPlazaReflection();
 
             if (_isRendering)
             {
@@ -71,6 +79,17 @@ namespace CoastalSanctuary.Runtime
             }
 
             DisposeResources();
+        }
+
+        private static void ClearPlazaReflection()
+        {
+            Shader.SetGlobalFloat(PlazaAvailableId, 0f);
+            Shader.SetGlobalTexture(PlazaReflectionId, Texture2D.blackTexture);
+        }
+
+        private void OnEndCameraRendering(ScriptableRenderContext context, Camera camera)
+        {
+            ClearPlazaReflection();
         }
 
         private void OnBeginCameraRendering(
@@ -143,12 +162,14 @@ namespace CoastalSanctuary.Runtime
 
             try
             {
+                // WHY: Wet stone must never read from the texture currently being rendered.
+                ClearPlazaReflection();
                 if (_boundRenderer != null && _boundRenderer != target)
                     UnbindTexture();
 
                 EnsureCamera();
 
-                if (!EnsureTexture())
+                if (!EnsureTexture(sourceCamera.aspect))
                     return;
 
                 ConfigureCamera(sourceCamera, target.transform.position.y);
@@ -183,7 +204,13 @@ namespace CoastalSanctuary.Runtime
                     target != null &&
                     target == TargetRenderer)
                 {
+                    _reflectionTexture.GenerateMips();
                     BindTexture(target);
+                    if (!useRenderRequest)
+                    {
+                        Shader.SetGlobalTexture(PlazaReflectionId, _reflectionTexture);
+                        Shader.SetGlobalFloat(PlazaAvailableId, 1f);
+                    }
                 }
             }
             finally
@@ -229,16 +256,16 @@ namespace CoastalSanctuary.Runtime
             }
         }
 
-        private bool EnsureTexture()
+        private bool EnsureTexture(float aspect)
         {
-            int resolution = Mathf.Clamp(
-                TextureResolution,
-                16,
-                Mathf.Min(8192, SystemInfo.maxTextureSize));
+            int limit = Mathf.Min(8192, SystemInfo.maxTextureSize);
+            int height = Mathf.Clamp(TextureResolution, 16, limit);
+            int width = Mathf.Min(limit, Mathf.CeilToInt(height * Mathf.Clamp(aspect, 1f, 2.4f) / 16f) * 16);
 
+            // WHY: Reuse the wider allocation when Game and Scene views alternate.
             if (_reflectionTexture != null &&
-                _reflectionTexture.width == resolution &&
-                _reflectionTexture.height == resolution)
+                _reflectionTexture.width >= width &&
+                _reflectionTexture.height == height)
             {
                 if (_reflectionTexture.IsCreated())
                     return true;
@@ -253,7 +280,7 @@ namespace CoastalSanctuary.Runtime
                     RenderTextureFormat.ARGBHalf))
             {
                 _reflectionTexture = CreateTexture(
-                    resolution, RenderTextureFormat.ARGBHalf);
+                    width, height, RenderTextureFormat.ARGBHalf);
             }
 
             if (_reflectionTexture == null &&
@@ -261,19 +288,20 @@ namespace CoastalSanctuary.Runtime
                     RenderTextureFormat.ARGB32))
             {
                 _reflectionTexture = CreateTexture(
-                    resolution, RenderTextureFormat.ARGB32);
+                    width, height, RenderTextureFormat.ARGB32);
             }
 
             return _reflectionTexture != null;
         }
 
         private RenderTexture CreateTexture(
-            int resolution,
+            int width,
+            int height,
             RenderTextureFormat format)
         {
             var texture = new RenderTexture(
-                resolution,
-                resolution,
+                width,
+                height,
                 24,
                 format,
                 RenderTextureReadWrite.Default)
@@ -281,10 +309,10 @@ namespace CoastalSanctuary.Runtime
                 name = $"Planar Reflection ({GetInstanceID()})",
                 hideFlags = HideFlags.HideAndDontSave,
                 dimension = TextureDimension.Tex2D,
-                filterMode = FilterMode.Bilinear,
+                filterMode = FilterMode.Trilinear,
                 wrapMode = TextureWrapMode.Clamp,
                 antiAliasing = 1,
-                useMipMap = false,
+                useMipMap = true,
                 autoGenerateMips = false,
                 useDynamicScale = false,
                 enableRandomWrite = false
@@ -312,7 +340,6 @@ namespace CoastalSanctuary.Runtime
             _reflectionCamera.allowDynamicResolution = false;
             _reflectionCamera.allowHDR =
                 _reflectionTexture.format == RenderTextureFormat.ARGBHalf;
-            _reflectionCamera.stereoTargetEye = StereoTargetEyeMask.None;
 
             if (_reflectionCamera.clearFlags == CameraClearFlags.Depth ||
                 _reflectionCamera.clearFlags == CameraClearFlags.Nothing)

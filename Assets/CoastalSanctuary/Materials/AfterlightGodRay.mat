@@ -25,8 +25,8 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _Softness: 2.2
+    - _Softness: 1.55
     m_Colors:
-    - _Color: {r: 1, g: 0.8, b: 0.48, a: 0.13}
+    - _Color: {r: 1.35, g: 0.96, b: 0.56, a: 0.2}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

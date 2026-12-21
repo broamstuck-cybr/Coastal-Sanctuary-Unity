@@ -25,6 +25,8 @@ namespace CoastalSanctuary.Runtime
         public Material PetalTemplate;
         public Material GullBodyTemplate;
         public Material GullTipTemplate;
+        public Material ShrineStone;
+        public Material ShrineAlloy;
 
         private sealed class Gull
         {
@@ -54,6 +56,8 @@ namespace CoastalSanctuary.Runtime
         private Material gullBodyMat;
         private Material gullTipMat;
         private Material petalMat;
+        private Material basalt;
+        private Material bronze;
         private SanctuaryGameState State => SanctuaryGameState.Instance;
 
         private void Start()
@@ -106,16 +110,40 @@ namespace CoastalSanctuary.Runtime
                 if (gullTipMat.HasProperty("_Smoothness")) gullTipMat.SetFloat("_Smoothness", 0.18f);
             }
 
-            if (PetalTemplate) petalMat = new Material(PetalTemplate);
-            else
-            {
-                petalMat = new Material(part);
-                if (petalMat.HasProperty("_BaseColor")) petalMat.SetColor("_BaseColor", new Color(1f, 0.78f, 0.86f, 0.90f));
-                if (petalMat.HasProperty("_Surface")) petalMat.SetFloat("_Surface", 1f);
-                petalMat.renderQueue = 3000;
-            }
+            basalt = ShrineMaterial(ShrineStone, new Color(0.35f, 0.39f, 0.48f), 0.08f, 0.36f);
+            bronze = ShrineMaterial(ShrineAlloy, new Color(0.8f, 0.52f, 0.26f), 0.85f, 0.64f);
+            petalMat = PetalTemplate ? new Material(PetalTemplate) : new Material(part);
+            petalMat.SetColor("_BaseColor", new Color(1f, 0.94f, 0.97f, 0.84f));
+            petalMat.SetFloat("_Surface", 1f);
+            petalMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            petalMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            petalMat.SetFloat("_ZWrite", 0f);
+            petalMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            petalMat.renderQueue = (int)RenderQueue.Transparent;
             if (SoftParticleTex && petalMat.HasProperty("_BaseMap"))
                 petalMat.SetTexture("_BaseMap", SoftParticleTex);
+        }
+
+        private Material ShrineMaterial(Material template, Color tint, float metal, float polish)
+        {
+            var material = new Material(template ? template : gullTipMat);
+            material.SetColor("_BaseColor", tint);
+            // WHY: The generated plinth has no baked lightmap chart.
+            if (material.HasProperty("_HasGI")) material.SetFloat("_HasGI", 0f);
+            if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", metal);
+            if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", polish);
+            return material;
+        }
+
+        private void OnDestroy()
+        {
+            Destroy(basalt);
+            Destroy(bronze);
+            Destroy(glowGoldMat);
+            Destroy(glowSapphireMat);
+            Destroy(gullBodyMat);
+            Destroy(gullTipMat);
+            Destroy(petalMat);
         }
 
         private static Material MakeAdditive(Shader shader, Color color)
@@ -211,10 +239,18 @@ namespace CoastalSanctuary.Runtime
                 new Vector3(30f, 3.5f, 30f),
                 64,
                 14f,
-                0.10f,
+                0.078f,
                 petalMat,
-                new Color(1f, 0.80f, 0.87f, 0.88f),
+                new Color(1f, 0.86f, 0.91f, 0.76f),
                 new Vector3(0.55f, -0.62f, 0.28f));
+            var fade = petals.colorOverLifetime;
+            fade.enabled = true;
+            var blush = new Gradient();
+            blush.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.15f),
+                    new GradientAlphaKey(0.9f, 0.7f), new GradientAlphaKey(0f, 1f) });
+            fade.color = blush;
         }
 
         private ParticleSystem MakeBoxParticles(
@@ -280,6 +316,16 @@ namespace CoastalSanctuary.Runtime
                 {
                     var model = Instantiate(TreasureChestModel, slotRoot, false);
                     NormalizeHeight(model, 1.05f);
+                    // WHY: chest_emit is embedded in the single PBR material, independent of the ground aura.
+                    SetEmissionTint(model, new Color(0.05f, 0.19f, 0.34f));
+                    var clasp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    clasp.name = "Bronze Keeper";
+                    clasp.transform.SetParent(slotRoot, false);
+                    clasp.transform.localPosition = new Vector3(0f, 0.53f, -0.44f);
+                    clasp.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
+                    clasp.transform.localScale = new Vector3(0.14f, 0.14f, 0.055f);
+                    clasp.GetComponent<Renderer>().sharedMaterial = bronze;
+                    Destroy(clasp.GetComponent<Collider>());
                 }
                 else
                 {
@@ -360,25 +406,43 @@ namespace CoastalSanctuary.Runtime
             shrine.SetParent(transform, false);
             shrine.position = new Vector3(-7.4f, 0.0f, -5.8f);
 
-            var plinth = GameObject.CreatePrimitive(PrimitiveType.Cylinder).transform;
-            plinth.SetParent(shrine, false);
-            plinth.localPosition = new Vector3(0f, 0.35f, 0f);
-            plinth.localScale = new Vector3(1.35f, 0.35f, 1.35f);
-            plinth.GetComponent<Renderer>().sharedMaterial = gullTipMat;
+            void Tier(string name, float center, float height, float diameter, Material mat, bool solid = false)
+            {
+                var tier = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                tier.name = name;
+                tier.transform.SetParent(shrine, false);
+                tier.transform.localPosition = Vector3.up * center;
+                tier.transform.localScale = new Vector3(diameter, height * 0.5f, diameter);
+                tier.GetComponent<Renderer>().sharedMaterial = mat;
+                if (!solid) Destroy(tier.GetComponent<Collider>());
+            }
 
-            var beam = GameObject.CreatePrimitive(PrimitiveType.Cylinder).transform;
-            beam.SetParent(shrine, false);
-            beam.localPosition = new Vector3(0f, 2.2f, 0f);
-            beam.localScale = new Vector3(0.45f, 1.9f, 0.45f);
-            beam.GetComponent<Renderer>().sharedMaterial = glowSapphireMat;
-            beam.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-            Destroy(beam.GetComponent<Collider>());
+            Tier("Basalt Foot", 0.064f, 0.148f, 1.48f, basalt);
+            Tier("Lower Fillet", 0.16f, 0.048f, 1.36f, bronze);
+            Tier("Carved Drum", 0.375f, 0.39f, 1.22f, basalt, true);
+            Tier("Bronze Collar", 0.594f, 0.052f, 1.31f, bronze);
+            Tier("Crown", 0.66f, 0.086f, 1.38f, basalt);
+            Tier("Blade Socket", 0.716f, 0.028f, 0.76f, bronze);
+            Tier("Inlay", 0.734f, 0.01f, 0.65f, basalt);
 
             starbladePivot = new GameObject("StarbladePivot").transform;
             starbladePivot.SetParent(shrine, false);
             starbladePivot.localPosition = new Vector3(0f, 0.95f, 0f);
             var blade = Instantiate(StarbladeModel, starbladePivot, false);
             NormalizeHeight(blade, 2.4f);
+            SetEmissionTint(blade, new Color(0.24f, 0.64f, 1.05f));
+        }
+
+        private static void SetEmissionTint(GameObject model, Color color)
+        {
+            var block = new MaterialPropertyBlock();
+            foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!renderer.sharedMaterial || !renderer.sharedMaterial.HasProperty("_EmissionColor")) continue;
+                renderer.GetPropertyBlock(block);
+                block.SetColor("_EmissionColor", color);
+                renderer.SetPropertyBlock(block);
+            }
         }
 
         private static void NormalizeHeight(GameObject go, float desiredHeight)

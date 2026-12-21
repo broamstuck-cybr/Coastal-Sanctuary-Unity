@@ -345,8 +345,6 @@ namespace CoastalSanctuary.Runtime
             grading.active = true;
             tonemapping.active = true;
             tonemapping.mode.Override(TonemappingMode.ACES);
-            bloom.threshold.Override(.98f);
-            bloom.scatter.Override(.68f);
             bloom.highQualityFiltering.Override(true);
         }
 
@@ -456,15 +454,16 @@ namespace CoastalSanctuary.Runtime
             if (SunLight)
             {
                 float pitch = 4.5f + Mathf.Abs(altitude) * 61f;
-                float yaw = hour * 15f - 115f;
+                // WHY: Match the authored sunset on the spire side at 16:48.
+                float yaw = 124f - hour * 15f;
                 SunLight.type = LightType.Directional;
                 SunLight.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
                 SunLight.color = Color.Lerp(sunColor, Color.white, lightning);
                 SunLight.intensity =
-                    Mathf.Lerp(.24f, 2.05f, day) *
-                    current.sun * (1f - twilight * .23f) + lightning * 3.8f;
-                SunLight.shadowStrength = Mathf.Lerp(.49f, .82f, day)
-                                          * (1f - clouds * .26f);
+                    Mathf.Lerp(.32f, 2.48f, day) *
+                    current.sun * (1f - twilight * .14f) + lightning * 3.8f;
+                SunLight.shadowStrength = Mathf.Lerp(.58f, .88f, day)
+                                          * (1f - clouds * .22f);
                 RenderSettings.sun = SunLight;
                 sunDirection = -SunLight.transform.forward;
             }
@@ -472,18 +471,18 @@ namespace CoastalSanctuary.Runtime
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogDensity =
-                (.0048f + current.mist * .0063f + night * .0015f)
+                (.0042f + current.mist * .0037f + night * .0015f)
                 * FogMultiplier;
             RenderSettings.fogColor = Color.Lerp(
-                horizon, sky, .22f + clouds * .22f);
+                horizon, sky, .48f + clouds * .22f);
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientSkyColor =
-                sky * (1.03f + current.glow * .15f);
+                sky * (.72f + current.glow * .14f);
             RenderSettings.ambientEquatorColor =
-                Color.Lerp(horizon, sky, .32f) * .83f;
+                Color.Lerp(horizon, sky, .36f) * .62f;
             RenderSettings.ambientGroundColor =
-                Color.Lerp(new Color(.042f, .052f, .105f),
-                    new Color(.32f, .275f, .26f), day);
+                Color.Lerp(new Color(.032f, .042f, .092f),
+                    new Color(.12f, .13f, .20f), day);
             RenderSettings.reflectionIntensity =
                 .52f + day * .39f + current.wet * .16f;
 
@@ -568,20 +567,22 @@ namespace CoastalSanctuary.Runtime
 
             if (bloom != null)
             {
+                bloom.threshold.Override(.98f);
+                bloom.scatter.Override(.62f);
                 bloom.intensity.Override(
-                    .24f + twilight * .17f + night * .21f +
-                    current.glow * .33f);
+                    .30f + twilight * .15f + night * .18f +
+                    current.glow * .21f);
                 bloom.tint.Override(Color.Lerp(
-                    Color.white, new Color(1f, .82f, .65f), twilight * .37f));
+                    new Color(1f, .92f, .82f), new Color(1f, .82f, .64f), twilight * .55f));
             }
 
             if (grading != null)
             {
                 grading.postExposure.Override(
-                    .12f - night * .13f - current.storm * .16f);
-                grading.contrast.Override(10f + twilight * 4f - clouds * 3f);
+                    .08f - night * .14f - current.storm * .16f);
+                grading.contrast.Override(12f + twilight * 3f - clouds * 3f);
                 grading.saturation.Override(
-                    9f + current.warmth * 10f - clouds * 9f);
+                    9f + current.warmth * 7f - clouds * 6f);
                 grading.colorFilter.Override(Color.Lerp(
                     Color.white, temperature, thermal * .16f));
             }
@@ -590,6 +591,7 @@ namespace CoastalSanctuary.Runtime
             Shader.SetGlobalFloat("_SanctuaryWind", current.wind);
             Shader.SetGlobalFloat("_SanctuarySnow", current.snow);
             Shader.SetGlobalFloat("_SanctuaryNight", night);
+            Shader.SetGlobalFloat("_SanctuaryCloud", clouds);
         }
 
         private Material MakeParticleMaterial(bool leaf)
@@ -636,11 +638,11 @@ namespace CoastalSanctuary.Runtime
                     float alpha;
                     if (leaf)
                     {
-                        float width = .73f * Mathf.Sqrt(
+                        float width = .58f * Mathf.Sqrt(
                             Mathf.Clamp01(1f - v * v)) * (1f + v * .23f);
                         float edge = width - Mathf.Abs(u + .12f * v * v);
-                        alpha = Smooth(-.035f, .035f, edge);
-                        alpha *= 1f - Smooth(.76f, .98f,
+                        alpha = Smooth(-.055f, .17f, edge) * Smooth(0f, .21f, 1f - Mathf.Abs(v));
+                        alpha *= 1f - Smooth(.58f, .85f,
                             v - Mathf.Abs(u) * .85f);
                     }
                     else
@@ -649,7 +651,9 @@ namespace CoastalSanctuary.Runtime
                         alpha = 1f - Smooth(.08f, 1f, r);
                     }
 
-                    pixels[y * size + x] = new Color(1f, 1f, 1f, alpha);
+                    pixels[y * size + x] = leaf
+                        ? new Color(1f, .89f + .10f * v, .94f + .05f * v, alpha)
+                        : new Color(1f, 1f, 1f, alpha);
                 }
             }
             tex.SetPixels(pixels);
@@ -777,13 +781,13 @@ namespace CoastalSanctuary.Runtime
                 850, 9f, .105f, new Color(.88f, .96f, 1f, .9f), softMaterial);
             Turbulence(snow, .48f, .26f);
 
-            petals = MakeSystem("03 • Crimson Cherry Blossoms", effectsRoot,
+            petals = MakeSystem("03 • Blush Cherry Blossoms", effectsRoot,
                 Vector3.up * 5f, new Vector3(24f, 8f, 24f),
-                360, 8f, .155f, Color.white, petalMaterial);
+                360, 8f, .115f, Color.white, petalMaterial);
             var petalMain = petals.main;
             petalMain.startColor = new ParticleSystem.MinMaxGradient(
-                new Color(.86f, .075f, .135f, .96f),
-                new Color(1f, .52f, .54f, .96f));
+                new Color(1f, .78f, .86f, .66f),
+                new Color(1f, .94f, .97f, .82f));
             petalMain.startRotation =
                 new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
             var spin = petals.rotationOverLifetime;

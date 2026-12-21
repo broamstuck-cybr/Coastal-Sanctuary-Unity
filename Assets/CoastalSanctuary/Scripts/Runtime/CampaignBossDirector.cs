@@ -282,6 +282,9 @@ namespace CoastalSanctuary.Runtime
         private Material goldGlow;
         private Material allyGlow;
         private Material warningMaterial;
+        private Material countdownMaterial;
+        private Material sapphireRune;
+        private Material wardenArmor;
         private Material whiteGlow;
         private MaterialPropertyBlock flashBlock;
 
@@ -1042,6 +1045,16 @@ namespace CoastalSanctuary.Runtime
                 SetGroundedPosition(f, position, dt);
                 AnimateFighter(f, 1f);
                 return;
+            }
+
+            // WHY: A slam commits its ground target, but the Warden can still watch the player.
+            if (f.kind == EnemyKind.Titan && (f.state == ActionState.Recover ||
+                (f.state == ActionState.Windup && f.slam) || f.hitLock > 0f))
+            {
+                Vector3 toHero = Flat(PlayerTransform.position - position);
+                if (toHero.sqrMagnitude > 0.001f)
+                    f.root.rotation = Quaternion.RotateTowards(f.root.rotation,
+                        Quaternion.LookRotation(toHero), 240f * dt);
             }
 
             if (f.state == ActionState.Windup)
@@ -1868,7 +1881,7 @@ namespace CoastalSanctuary.Runtime
                 "Impact Countdown",
                 t.root,
                 ringMesh,
-                warningMaterial,
+                countdownMaterial,
                 Vector3.up * 0.012f,
                 Vector3.one);
 
@@ -1896,9 +1909,6 @@ namespace CoastalSanctuary.Runtime
                 float u = Mathf.Clamp01(t.elapsed / t.duration);
 
                 SetRingRadius(t.expanding, Mathf.Lerp(0.07f, t.radius, u));
-
-                float pulse = 1f + Mathf.Sin(t.elapsed * 24f) * 0.012f;
-                SetRingRadius(t.boundary, t.radius * pulse);
 
                 if (u < 1f)
                     continue;
@@ -2462,7 +2472,9 @@ namespace CoastalSanctuary.Runtime
             redGlow = CreateMaterial("Ember Blade", new Color32(255, 91, 48, 255), 0.3f, 0.6f, 2.2f);
             goldGlow = CreateMaterial("Vault Light", Gold, 0.35f, 0.7f, 2.5f);
             allyGlow = CreateMaterial("Ally Light", new Color32(91, 255, 168, 255), 0.2f, 0.6f, 2.5f);
-            warningMaterial = CreateMaterial("Slam Warning", WarningRed, 0f, 0.4f, 1.65f);
+            warningMaterial = CreateMaterial("Slam Warning", new Color32(236, 34, 14, 255), 0f, 0.3f, 1.2f);
+            countdownMaterial = CreateMaterial("Slam Countdown", new Color32(255, 137, 45, 255), 0f, 0.3f, 0.9f);
+            sapphireRune = CreateMaterial("Warden Inlay", new Color32(32, 114, 214, 255), 0.48f, 0.74f, 0.8f);
             whiteGlow = CreateMaterial("Impact Light", HitWhite, 0f, 0.5f, 1.8f);
 
             graphicsReady = true;
@@ -2534,7 +2546,8 @@ namespace CoastalSanctuary.Runtime
 
             Transform model = instance.transform;
             model.localPosition = Vector3.zero;
-            model.localRotation = Quaternion.identity;
+            // WHY: UniGLTF reverses Z on the A100 mesh. Keep gameplay forward on the root.
+            model.localRotation = source == boss2204Model ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
 
             Collider[] colliders = instance.GetComponentsInChildren<Collider>(true);
 
@@ -2594,6 +2607,21 @@ namespace CoastalSanctuary.Runtime
                 -localBottom * scale,
                 -localCenter.z * scale);
 
+            if (source == boss2204Model && renderers.Length == 1)
+            {
+                Material armor = renderers[0].sharedMaterial;
+                if (armor && armor.HasProperty(EmissionId))
+                {
+                    if (!wardenArmor)
+                    {
+                        wardenArmor = new Material(armor) { hideFlags = HideFlags.DontSave };
+                        wardenArmor.SetColor(EmissionId, new Color(0.08f, 0.31f, 0.65f));
+                        materials.Add(wardenArmor);
+                    }
+                    renderers[0].sharedMaterial = wardenArmor;
+                }
+            }
+
             Transform[] bones = instance.GetComponentsInChildren<Transform>(true);
 
             for (int i = 0; i < bones.Length; i++)
@@ -2603,15 +2631,9 @@ namespace CoastalSanctuary.Runtime
                 if (bone.name.Equals("RiftCore", StringComparison.OrdinalIgnoreCase) ||
                     bone.name.Equals("ChestCore", StringComparison.OrdinalIgnoreCase))
                 {
-                    Transform glow = Node("Rift Pulse", bone, Vector3.zero);
-                    f.core = glow;
-
-                    Part(
-                        "Core Light",
-                        glow,
-                        riftGlow,
-                        Vector3.zero,
-                        new Vector3(0.12f, 0.18f, 0.085f));
+                    f.core = Node("Rift Pulse", bone, Vector3.zero);
+                    BladePart("Core Light", f.core, sapphireRune, Vector3.zero,
+                        new Vector3(0.045f, 0.13f, 0.035f));
 
                     break;
                 }
@@ -2619,14 +2641,18 @@ namespace CoastalSanctuary.Runtime
 
             if (!f.core)
             {
-                f.core = Node("Rift Core", f.body, new Vector3(0f, 2.35f, 0.47f));
-
-                Part(
-                    "Rift Fissure",
-                    f.core,
-                    riftGlow,
-                    Vector3.zero,
-                    new Vector3(0.15f, 0.28f, 0.085f));
+                Transform socket = Node("Rift Cuirass", f.body, new Vector3(0f, 2.5f, 0.43f));
+                Part("Moonsteel Bezel", socket, silver, Vector3.zero, new Vector3(0.2f, 0.245f, 0.075f));
+                Part("Obsidian Recess", socket, obsidian, Vector3.forward * 0.036f,
+                    new Vector3(0.175f, 0.218f, 0.061f));
+                f.core = Node("Rift Sigil", socket, Vector3.forward * 0.1f);
+                BladePart("Keystone", f.core, sapphireRune, Vector3.zero, new Vector3(0.044f, 0.148f, 0.026f));
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Transform tine = BladePart("Fork", f.core, sapphireRune,
+                        new Vector3(side * 0.073f, 0.018f, -0.011f), new Vector3(0.018f, 0.092f, 0.018f));
+                    tine.localRotation = Quaternion.Euler(0f, 0f, -side * 34f);
+                }
             }
 
             return true;
@@ -3165,8 +3191,8 @@ namespace CoastalSanctuary.Runtime
         private static Mesh BuildRingMesh()
         {
             const int segments = 96;
-            const float innerRadius = 0.968f;
-            const float outerRadius = 1.032f;
+            const float innerRadius = 0.979f;
+            const float outerRadius = 1f;
 
             Vector3[] vertices = new Vector3[segments * 2];
             Vector3[] normals = new Vector3[segments * 2];
@@ -3183,7 +3209,7 @@ namespace CoastalSanctuary.Runtime
                 int c = ((i + 1) % segments) * 2;
                 int d = c + 1;
 
-                vertices[a] = radial * innerRadius;
+                vertices[a] = radial * (i % 8 == 0 ? 0.937f : innerRadius);
                 vertices[b] = radial * outerRadius;
 
                 normals[a] = Vector3.up;

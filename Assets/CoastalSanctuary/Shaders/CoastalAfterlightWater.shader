@@ -60,6 +60,9 @@ Shader "CoastalSanctuary/AfterlightWater"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
+            float _SanctuaryWind;
+            float _SanctuaryNight;
+
             CBUFFER_START(UnityPerMaterial)
                 float4 _ShallowColor;
                 float4 _DeepColor;
@@ -299,7 +302,10 @@ Shader "CoastalSanctuary/AfterlightWater"
                 float thickness =
                     WaterThickness(screenUV, surfaceEyeDepth);
 
-                float viewVertical = max(abs(V.y), 0.14);
+                // WHY: Depth texture distances are along the camera axis, not the surface ray.
+                float rayCos = max(0.1, abs(TransformWorldToViewDir(V).z));
+                thickness /= rayCos;
+                float viewVertical = max(abs(V.y), 0.12);
 
                 float approximateDepth =
                     thickness * viewVertical;
@@ -331,11 +337,17 @@ Shader "CoastalSanctuary/AfterlightWater"
                         time * 1.65
                     ).xy;
 
+                float wind = saturate(_SanctuaryWind * 0.57);
+                float2 windSlope = float2(
+                    dot(microSlope, float2(0.79864, 0.60182)),
+                    dot(microSlope, float2(-0.60182, 0.79864))
+                );
                 float2 slope =
-                    waves.xy * 1.75
-                    + microSlope * 0.31 * detailFade;
+                    waves.xy * (1.04 + 0.49 * wind)
+                    + windSlope * (0.18 + 0.25 * wind) * detailFade;
 
-                slope *= _WaveHeight * _WaveScale;
+                slope *= _WaveHeight * _WaveScale
+                      * (1.0 - 0.76 * smoothstep(0.28, 1.55, footprint));
 
                 float3 N =
                     normalize(float3(-slope.x, 1.0, -slope.y));
@@ -404,8 +416,10 @@ Shader "CoastalSanctuary/AfterlightWater"
                 float sunlight =
                     saturate(dot(N, sunDirection));
 
-                waterColor *=
-                    0.84 + 0.16 * sunlight * shadow;
+                float shelf = exp2(-approximateDepth * 1.15);
+                waterColor += float3(0.004, 0.085, 0.076) * shelf * broadVariation;
+                waterColor *= (0.79 + 0.21 * sunlight * shadow)
+                            * lerp(float3(1.0, 1.0, 1.0), float3(0.22, 0.32, 0.56), saturate(_SanctuaryNight));
 
                 float horizon =
                     pow(1.0 - saturate(abs(R.y)), 3.4);
@@ -439,13 +453,13 @@ Shader "CoastalSanctuary/AfterlightWater"
                         0.29 + 0.71 * sunset
                     );
 
-                float3 reflection =
-                    lerp(sky, horizonColor, horizon);
+                float3 reflection = lerp(sky, horizonColor, horizon);
+                float dusk = 1.0 - smoothstep(0.05, 0.52, abs(sunDirection.y));
+                reflection += _HorizonColor.rgb * dusk * sunset * horizon * 0.42;
 
-                float reflectionWeight =
-                    saturate(
-                        (0.075 + fresnel * 0.94) * _Wetness
-                    );
+                // WHY: Clear weather sets ground wetness to zero, but the sea still reflects.
+                float sheen = lerp(0.92, 1.0, saturate(_Wetness));
+                float reflectionWeight = saturate((0.045 + fresnel * 0.95) * sheen);
 
                 float3 color =
                     lerp(waterColor, reflection, reflectionWeight);
@@ -469,7 +483,7 @@ Shader "CoastalSanctuary/AfterlightWater"
                     );
 
                 float shimmer =
-                    smoothstep(0.28, 0.84, glitter);
+                    lerp(0.45, smoothstep(0.28, 0.84, glitter), detailFade);
 
                 float sunPath =
                     pow(sunFacing, 18.0)
@@ -485,7 +499,7 @@ Shader "CoastalSanctuary/AfterlightWater"
 
                 color += _SunSpecColor.rgb
                     * specular
-                    * _Wetness
+                    * sheen
                     * shadow
                     * smoothstep(-0.12, 0.16, sunDirection.y);
 
@@ -506,38 +520,17 @@ Shader "CoastalSanctuary/AfterlightWater"
                         + float2(-time * 0.24, time * 0.19)
                     );
 
-                float foamNoise =
-                    foamNoiseA * 0.68 + foamNoiseB * 0.32;
-
-                float foamWidth =
-                    0.16 + foamNoise * 0.32;
-
-                float shore =
-                    1.0 - smoothstep(
-                        0.015,
-                        foamWidth,
-                        approximateDepth
-                    );
-
-                float foamEdge =
-                    1.0 - smoothstep(
-                        0.025,
-                        0.115 + foamNoise * 0.055,
-                        approximateDepth
-                    );
-
-                float foamBreakup =
-                    smoothstep(
-                        0.29,
-                        0.72,
-                        foamNoise + waves.z * 0.10
-                    );
-
-                float foam =
-                    saturate(
-                        shore * foamBreakup * 0.77
-                        + foamEdge * 0.68
-                    );
+                float foamNoise = lerp(0.5, foamNoiseA * 0.68 + foamNoiseB * 0.32,
+                                       1.0 - smoothstep(0.18, 0.78, footprint));
+                float surge = 0.082 * sin(time * 1.8 + broadVariation * 8.0)
+                            + waves.z * 0.11;
+                float edgeAA = clamp(fwidth(approximateDepth) * 0.52, 0.012, 0.12);
+                float wash = max(0.0, approximateDepth + (foamNoise - 0.5) * 0.13 - surge * 0.3);
+                float shore = 1.0 - smoothstep(0.025, 0.48 + surge, wash);
+                float contact = 1.0 - smoothstep(0.018, 0.082 + edgeAA, wash);
+                float crest = 1.0 - smoothstep(0.014, 0.048 + edgeAA, abs(wash - 0.245 - surge));
+                float lace = smoothstep(0.37, 0.67, foamNoise + waves.z * 0.11);
+                float foam = saturate(contact * 0.89 + (shore * 0.61 + crest * 0.78) * lace);
 
                 float foamSparkle =
                     smoothstep(0.75, 0.93, foamNoiseB)
@@ -545,11 +538,12 @@ Shader "CoastalSanctuary/AfterlightWater"
 
                 float3 foamColor =
                     _FoamColor.rgb
-                    * (0.86 + 0.14 * shadow);
+                    * (0.76 + 0.24 * shadow)
+                    * (1.0 - 0.76 * saturate(_SanctuaryNight));
 
                 color = lerp(color, foamColor, foam);
 
-                color += _FoamColor.rgb
+                color += foamColor
                     * foamSparkle
                     * (0.24 + 0.46 * shimmer);
 
@@ -563,7 +557,7 @@ Shader "CoastalSanctuary/AfterlightWater"
                 alpha = lerp(
                     alpha,
                     1.0 - _Transparency * 0.25,
-                    fresnel * _Wetness
+                    fresnel * sheen
                 );
 
                 alpha = lerp(
@@ -573,7 +567,7 @@ Shader "CoastalSanctuary/AfterlightWater"
                 );
 
                 float intersectionFade =
-                    smoothstep(0.0, 0.055, thickness);
+                    smoothstep(0.0, 0.016, thickness);
 
                 alpha *= intersectionFade;
 

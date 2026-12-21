@@ -32,6 +32,6 @@ Material:
     - _Night: 0.06
     m_Colors:
     - _MoonDir: {r: -0.52, g: 0.34, b: 0.78, a: 0}
-    - _SunDir: {r: 0.38, g: 0.22, b: 0.9, a: 0}
+    - _SunDir: {r: 0.76115996, g: 0.25881907, b: 0.59468335, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

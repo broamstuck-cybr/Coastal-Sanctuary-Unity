@@ -69,7 +69,11 @@ namespace CoastalSanctuary.Runtime
         static readonly float[] Damage = { 18f, 46f, 62f, 85f, 145f };
         static readonly float[] ComboDamage = { 1f, 1.2f, 1.65f };
         static readonly Color Sapphire = new Color(0.12f, 0.55f, 1f, 1f);
-        static readonly Color Gold = new Color(1f, 0.78f, 0.28f, 1f);
+        static readonly Color[] SkillLight =
+        {
+            Sapphire, new Color(0.09f, 0.88f, 0.94f), new Color(0.45f, 0.57f, 1f),
+            new Color(1f, 0.46f, 0.16f), new Color(1f, 0.78f, 0.28f)
+        };
 
         static readonly int SpeedId = Animator.StringToHash("Speed");
         static readonly int GroundedId = Animator.StringToHash("Grounded");
@@ -154,6 +158,9 @@ namespace CoastalSanctuary.Runtime
         }
 
         readonly List<Effect> effects = new(12);
+        readonly Gradient[] trailColors = new Gradient[SkillLight.Length];
+        readonly AnimationCurve trailWidth = new(new Keyframe(0f, 0.1f),
+            new Keyframe(0.22f, 1f), new Keyframe(1f, 0f));
 
         bool Playing => ActiveMode == GameScreenMode.Play;
         bool Ranged => partySlot == 1;
@@ -359,7 +366,14 @@ namespace CoastalSanctuary.Runtime
                 HeroContainer.localPosition = visualOrigin + Vector3.up * landingOffset;
 
             if (HasParameter(SpeedId, AnimatorControllerParameterType.Float))
-                animator.SetFloat(SpeedId, planarVelocity.magnitude, 0.09f, dt);
+            {
+                // WHY: The locomotion tree has thresholds at 0, 0.5 and 1.
+                float velocity = planarVelocity.magnitude;
+                float blend = velocity <= WalkSpeed
+                    ? 0.5f * Mathf.InverseLerp(0f, WalkSpeed, velocity)
+                    : 0.5f + 0.5f * Mathf.InverseLerp(WalkSpeed, SprintSpeed, velocity);
+                animator.SetFloat(SpeedId, blend, 0.09f, dt);
+            }
 
             SetBool(GroundedId, landed);
         }
@@ -652,6 +666,7 @@ namespace CoastalSanctuary.Runtime
                 effectMaterial.SetFloat("_DstBlend", (float)BlendMode.One);
             if (effectMaterial.HasProperty("_ZWrite")) effectMaterial.SetFloat("_ZWrite", 0f);
 
+            if (effectMaterial.HasProperty("_Cull")) effectMaterial.SetFloat("_Cull", (float)CullMode.Off);
             effectMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             effectMaterial.renderQueue = (int)RenderQueue.Transparent;
         }
@@ -692,17 +707,29 @@ namespace CoastalSanctuary.Runtime
                 TrailRenderer trail = effect.Root.AddComponent<TrailRenderer>();
                 effect.Trail = trail;
                 trail.sharedMaterial = effectMaterial;
-                trail.time = Ranged ? 0.22f : 0.16f;
-                trail.startWidth = Ranged ? 0.18f : 0.36f + slot * 0.045f;
-                trail.endWidth = 0f;
-                trail.startColor = Gold;
-                trail.endColor = new Color(Sapphire.r, Sapphire.g, Sapphire.b, 0f);
+                Color accent = SkillLight[slot];
+                trail.time = Ranged ? 0.22f : 0.135f + slot * 0.012f;
+                trail.widthCurve = trailWidth;
+                trail.widthMultiplier = Ranged ? 0.16f : 0.21f + slot * 0.058f;
+                if (trailColors[slot] == null)
+                {
+                    var spectrum = new Gradient();
+                    spectrum.SetKeys(
+                        new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(accent, 0.32f),
+                            new GradientColorKey(Color.Lerp(accent, Sapphire, 0.6f), 1f) },
+                        new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.84f, 0.3f),
+                            new GradientAlphaKey(0f, 1f) });
+                    trailColors[slot] = spectrum;
+                }
+                trail.colorGradient = trailColors[slot];
                 trail.minVertexDistance = 0.025f;
                 trail.numCornerVertices = 4;
                 trail.numCapVertices = 4;
                 trail.shadowCastingMode = ShadowCastingMode.Off;
                 trail.receiveShadows = false;
                 trail.Clear();
+                trail.emitting = Ranged;
+                if (!Ranged) trail.AddPosition(root.position);
 
                 if (Ranged)
                 {
@@ -722,13 +749,15 @@ namespace CoastalSanctuary.Runtime
                     renderer.receiveShadows = false;
 
                     var block = new MaterialPropertyBlock();
-                    block.SetColor("_BaseColor", Sapphire * 3f);
-                    block.SetColor("_Color", Sapphire * 3f);
+                    Color spark = Color.Lerp(accent, Color.white, 0.12f) * 1.65f;
+                    spark.a = 1f;
+                    block.SetColor("_BaseColor", spark);
+                    block.SetColor("_Color", spark);
                     renderer.SetPropertyBlock(block);
 
                     Light glow = effect.Root.AddComponent<Light>();
                     glow.type = LightType.Point;
-                    glow.color = Sapphire;
+                    glow.color = accent;
                     glow.range = 2.5f;
                     glow.intensity = 2.2f;
                     glow.shadows = LightShadows.None;
@@ -740,10 +769,19 @@ namespace CoastalSanctuary.Runtime
 
         static Vector3 ArcPosition(Effect effect, float t)
         {
-            float angle = Mathf.Lerp(-82f, 82f, t) * (effect.Reverse ? -1f : 1f);
+            float halfSweep = effect.Slot == 4 ? 92f : 82f;
+            float angle = Mathf.Lerp(-halfSweep, halfSweep, t) * (effect.Reverse ? -1f : 1f);
+            float crest = Mathf.Sin(t * Mathf.PI);
+            float height = effect.Slot switch
+            {
+                1 => 0.22f * crest - 0.4f,
+                2 => Mathf.Lerp(-0.76f, 0.96f, t) + 0.22f * crest,
+                3 => Mathf.Lerp(1.04f, -0.84f, t),
+                4 => Mathf.Sin(t * Mathf.PI * 2f) * 0.65f,
+                _ => crest * 0.42f - 0.18f
+            };
             Vector3 radial = Quaternion.AngleAxis(angle, Vector3.up) * effect.Direction;
-            return effect.Origin + radial * effect.Radius * 0.8f +
-                   Vector3.up * (Mathf.Sin(t * Mathf.PI) * 0.42f - 0.18f);
+            return effect.Origin + radial * effect.Radius * (0.7f + 0.18f * crest) + Vector3.up * height;
         }
 
         void UpdateEffects(float dt)
@@ -757,8 +795,16 @@ namespace CoastalSanctuary.Runtime
                     continue;
                 }
 
+                float previousT = effect.Age / effect.Duration;
                 effect.Age += dt;
                 float t = Mathf.Clamp01(effect.Age / effect.Duration);
+                if (!effect.Ranged && effect.Trail)
+                {
+                    // WHY: A fast sweep needs more than one sample per frame at low frame rates.
+                    int steps = Mathf.CeilToInt((t - previousT) * 48f);
+                    for (int step = 1; step <= steps; step++)
+                        effect.Trail.AddPosition(ArcPosition(effect, Mathf.Lerp(previousT, t, (float)step / steps)));
+                }
                 Vector3 position = effect.Ranged
                     ? effect.Origin + effect.Direction * (ProjectileRange * t)
                     : ArcPosition(effect, t);

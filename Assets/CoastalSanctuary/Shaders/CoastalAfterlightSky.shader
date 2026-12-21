@@ -156,7 +156,10 @@ Shader "CoastalSanctuary/AfterlightSky"
                 float discEnergy = 0.28 * exp(-sunAngle * 5.0)
                                  + 1.05 * exp(-sunAngle * 18.0)
                                  + 4.2 * (1.0 - smoothstep(0.017, 0.022, sunAngle));
-                float sunVeil = exp(-sunAngle * 3.1) * (0.34 + day * 1.15);
+                float g = 0.72;
+                float phase = (1.0 - g * g) * pow(max(1.0 + g * g - 2.0 * g * dot(d, sun), 0.04), -1.5);
+                float sunVeil = exp(-sunAngle * 3.1) * (0.22 + day * 0.64)
+                    + phase * (0.032 + 0.065 * dusk) * exp(-1.6 * h) * (1.0 - 0.8 * overcast);
                 col += (1.0 - night) * (1.0 - 0.76 * rim) * (discCol * discEnergy * 1.65 + float3(1.06, 0.84, 0.56) * sunVeil);
 
                 // Delicate twilight comet arcing above the Rift Gate (matches s1_02_rift_gate.png)
@@ -179,7 +182,7 @@ Shader "CoastalSanctuary/AfterlightSky"
                 }
 
                 // Ground bounce reflection below horizon so water & reflections never see black
-                float groundBlend = smoothstep(0.02, -0.08, d.y);
+                float groundBlend = 1.0 - smoothstep(-0.08, 0.02, d.y);
                 col = lerp(col, horizon * 0.48, groundBlend);
 
                 return half4(max(col * _Exposure, 0.0), 1.0h);

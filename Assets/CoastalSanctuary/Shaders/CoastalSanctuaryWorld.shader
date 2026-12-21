@@ -53,6 +53,11 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float _Cull;
         CBUFFER_END
 
+        TEXTURE2D(_SanctuaryReflectionTex);
+        SAMPLER(sampler_SanctuaryReflectionTex);
+        float _SanctuaryReflectionAvailable;
+        float _SanctuaryWetness;
+
         TEXTURE2D(_DirectAtlas);
         SAMPLER(sampler_DirectAtlas);
 
@@ -451,7 +456,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float moss = upward * smoothstep(0.34, 0.72, mossNoise);
             moss *= smoothstep(0.35, 2.35, wp.y);
 
-            float tideHeight = 1.6 + (mineral - 0.5) * 0.31;
+            float tideHeight = -1.10 + (mineral - 0.5) * 0.31;
             float tide = 1.0 - smoothstep(
                 tideHeight - 1.12,
                 tideHeight,
@@ -498,7 +503,10 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 atmospheric * 0.43
             );
 
-            surface.albedo *= max(rockColor, 0.005);
+            // WHY: The exported sea stacks already carry dark stone colours, not a white texture multiplier.
+            float3 mineralBase = lerp(float3(0.115, 0.125, 0.158), surface.albedo, 0.46);
+            surface.albedo = lerp(mineralBase, rockColor, 0.61)
+                * (0.84 + 0.24 * strata + 0.13 * mineral);
             surface.normalWS = SafeNormalize(
                 n + gradient * lerp(0.17, 1.0, detailFade)
             ) * flip;
@@ -689,7 +697,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 * _Wetness;
 
             surface.albedo *= limestone;
-            surface.albedo *= 1.0 + verticalFace * (0.24 * blockSeed - 0.44 * blockMortar - 0.18 * smoothstep(0.50, 0.92, weatherStreak));
+            surface.albedo *= 1.0 + verticalFace * (0.28 * blockSeed - 0.56 * blockMortar - 0.22 * smoothstep(0.46, 0.90, weatherStreak));
             surface.albedo *= lerp(0.87, 1.13, detail.variation);
             surface.albedo *= 1.0 - detail.cavity * 0.29 - pitting * 0.13;
             surface.albedo *= 1.0 - damp * 0.21 - detail.runoff * 0.095;
@@ -710,14 +718,14 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 surface.normalWS,
                 projection.tangent,
                 projection.bitangent,
-                detail.slope * (0.33 + pitting * 0.14)
+                detail.slope * (0.50 + pitting * 0.22)
             );
 
-            surface.roughness = 0.735 + (0.5 - detail.variation) * 0.19;
-            surface.roughness += pitting * 0.085 + efflorescence * 0.09;
-            surface.roughness -= damp * 0.22 + edgeWear * 0.095;
+            surface.roughness = 0.70 + (0.5 - detail.variation) * 0.21;
+            surface.roughness += pitting * 0.10 + efflorescence * 0.09;
+            surface.roughness -= damp * 0.26 + edgeWear * 0.10;
             surface.occlusion = saturate(
-                1.0 - detail.cavity * 0.34 - pitting * 0.18
+                1.0 - detail.cavity * 0.44 - pitting * 0.24
             );
 
             surface.f0 = float3(0.035, 0.034, 0.032);
@@ -977,7 +985,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 + CS_Noise(wp.xz * 1.39 + distortion * 0.43) * 0.17
                 + stoneNoise * 0.07;
 
-            float threshold = lerp(0.84, 0.29, _Wetness);
+            float wet = saturate(_Wetness * (0.78 + 0.50 * saturate(_SanctuaryWetness)));
+            float threshold = lerp(0.84, 0.32, wet);
 
             float pool = smoothstep(
                 threshold - 0.064,
@@ -989,10 +998,10 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float innerSlab = slab * (1.0 - bevelAmount);
 
             pool *= upward * innerSlab;
-            pool *= smoothstep(0.0, 0.18, _Wetness);
+            pool *= smoothstep(0.0, 0.18, wet);
 
             float damp = saturate(
-                _Wetness * (0.29 + 0.57 * poolField) + pool * 0.54
+                wet * (0.32 + 0.56 * poolField) + pool * 0.54
             ) * slab;
 
             paving *= lerp(
@@ -1002,10 +1011,10 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             );
 
             float3 mortarColor = surface.albedo
-                * float3(0.225, 0.237, 0.252)
-                * lerp(0.83, 1.09, stoneNoise);
+                * float3(0.18, 0.19, 0.21)
+                * lerp(0.80, 1.06, stoneNoise);
 
-            mortarColor *= 1.0 - _Wetness * 0.16;
+            mortarColor *= 1.0 - wet * 0.22;
 
             surface.albedo = lerp(mortarColor, paving, slab);
             surface.albedo = lerp(
@@ -1018,8 +1027,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             stoneSlope *= lerp(0.56, 1.0, slab);
 
             float2 ripple = float2(
-                sin(wp.x * 19.7 + wp.z * 11.3),
-                sin(wp.z * 23.1 - wp.x * 8.7)
+                sin(wp.x * 19.7 + wp.z * 11.3 + _Time.y * 1.25),
+                sin(wp.z * 23.1 - wp.x * 8.7 - _Time.y * 0.83)
             ) * 0.0024 * pool * detailFade;
 
             surface.normalWS = CS_PerturbNormal(
@@ -1033,31 +1042,31 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 lerp(surface.normalWS, geometricNormal, pool * 0.69)
             );
 
-            float dryRoughness = 0.66 + (0.5 - detail.variation) * 0.17;
-            float wetRoughness = lerp(dryRoughness, 0.25, damp);
-            wetRoughness = lerp(wetRoughness, 0.038, pool);
+            float dryRoughness = 0.62 + (0.5 - detail.variation) * 0.18;
+            float wetRoughness = lerp(dryRoughness, 0.18, damp);
+            wetRoughness = lerp(wetRoughness, 0.025, pool);
 
-            surface.roughness = lerp(0.925, wetRoughness, slab);
+            surface.roughness = lerp(0.94, wetRoughness, slab);
             surface.f0 = lerp(
-                float3(0.024, 0.024, 0.024),
+                float3(0.020, 0.020, 0.020),
                 lerp(
-                    float3(0.039, 0.039, 0.039),
-                    float3(0.0204, 0.0204, 0.0204),
+                    float3(0.044, 0.044, 0.044),
+                    float3(0.022, 0.022, 0.022),
                     pool
                 ),
                 slab
             );
 
             surface.occlusion = lerp(
-                0.49,
-                saturate(1.0 - detail.cavity * 0.245 - bevelAmount * 0.105),
+                0.38,
+                saturate(1.0 - detail.cavity * 0.30 - bevelAmount * 0.13),
                 slab
             );
 
             surface.puddle = pool;
             surface.mortar = mortar;
-            surface.coat = saturate(damp * 0.29 + pool * 0.71) * innerSlab;
-            surface.coatRoughness = lerp(0.24, 0.08, pool);
+            surface.coat = saturate(damp * 0.36 + pool * 0.85) * innerSlab;
+            surface.coatRoughness = lerp(0.19, 0.05, pool);
         }
 
         void CS_ApplyEmissive(
@@ -1585,6 +1594,34 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                     * (1.0 - surface.coatRoughness * 0.31);
             }
 
+            // WHY: The basin and plaza share a plane. Raised stairs and walls must stay on the probe.
+            UNITY_BRANCH
+            if (_SanctuaryReflectionAvailable > 0.5 && _MatKind == 6.0
+                && abs(wp.y) < 0.09 && n.y > 0.90 && surface.coat > 0.01)
+            {
+                float pool = surface.puddle;
+                float4 clipPos = ComputeScreenPos(TransformWorldToHClip(wp));
+                float2 uv = clipPos.xy / max(clipPos.w, 0.001);
+                float2 ripple = TransformWorldToViewDir(n - float3(0,1,0)).xy;
+                uv += ripple * lerp(0.048, 0.019, pool);
+                float blur = (1.0 - pool) * (0.004 + 0.009 * (1.0 - NoV));
+                float lod = lerp(2.0, 0.35, pool);
+                float3 mirror = SAMPLE_TEXTURE2D_LOD(_SanctuaryReflectionTex,
+                    sampler_SanctuaryReflectionTex, saturate(uv), lod).rgb;
+                if (pool < 0.93)
+                {
+                    float2 dy = float2(0, blur);
+                    mirror = mirror * 0.50 + 0.25 * (
+                        SAMPLE_TEXTURE2D_LOD(_SanctuaryReflectionTex, sampler_SanctuaryReflectionTex, saturate(uv - dy), lod).rgb
+                      + SAMPLE_TEXTURE2D_LOD(_SanctuaryReflectionTex, sampler_SanctuaryReflectionTex, saturate(uv + dy), lod).rgb);
+                }
+                float edge = smoothstep(0.0, 0.045, min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y)));
+                float amber = saturate(mirror.r - mirror.b);
+                float grazing = CS_Pow5(1.0 - NoV);
+                float weight = edge * saturate(surface.coat * 2.4) * (1.0 - surface.mortar);
+                float reflectivity = 0.055 + 0.23 * pool + 0.46 * grazing + 0.12 * amber;
+                specular = lerp(specular, min(mirror, 4.0) * reflectivity, weight * 0.87);
+            }
             return specular * (1.0 - surface.mortar);
         }
 
@@ -1621,7 +1658,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float3 bakedIrradiance = indirect + direct;
             float3 irradiance = lerp(
                 ambient * 1.15,
-                bakedIrradiance + ambient * 0.42,
+                bakedIrradiance + ambient * 0.56,
                 hasGI
             );
 
@@ -2087,19 +2124,27 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
                 color += surface.emission;
 
-                float aerial = smoothstep(42.0, 175.0, viewDistance);
-                float heightFactor = exp2(-max(wp.y, 0.0) * 0.018);
+                if (kind == 7)
+                {
+                    float skyWrap = saturate(surface.normalWS.y * 0.5 + 0.5);
+                    color += surface.albedo * float3(0.095, 0.13, 0.22) * (0.5 + skyWrap);
+                }
 
-                float3 haze = lerp(
-                    float3(0.077, 0.108, 0.184),
-                    float3(0.196, 0.207, 0.254),
-                    saturate(0.52 - viewDirectionWS.y)
+                float aerial = smoothstep(28.0, 155.0, viewDistance);
+                float heightFactor = exp2(-max(wp.y, 0.0) * 0.015);
+                float sunScatter = pow(saturate(dot(-viewDirectionWS, mainLight.direction)), 5.0);
+
+                float3 coolHaze = lerp(
+                    float3(0.068, 0.098, 0.192),
+                    float3(0.192, 0.210, 0.278),
+                    saturate(0.55 - viewDirectionWS.y)
                 );
+                float3 haze = lerp(coolHaze, float3(0.52, 0.34, 0.20), sunScatter * 0.68);
 
                 color = lerp(
                     color,
                     haze,
-                    aerial * heightFactor * 0.32
+                    aerial * heightFactor * 0.44
                 );
 
                 color = MixFog(color, input.fogFactor);

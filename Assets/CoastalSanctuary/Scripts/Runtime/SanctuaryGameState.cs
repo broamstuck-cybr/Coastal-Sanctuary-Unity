@@ -2302,7 +2302,9 @@ namespace CoastalSanctuary.Runtime
             state.ownedRelics.RemoveAll(id =>
                 string.IsNullOrEmpty(id) ||
                 !relics.Add(id) ||
-                !Array.Exists(ShopItems, i => i.isRelic && i.id == id));
+                (id != "chest_0" && id != "chest_1" && id != "chest_2" &&
+                 id != "starblade_forged" && id != "harbor_relic" &&
+                 !Array.Exists(ShopItems, i => i.isRelic && i.id == id)));
 
             state.claimedQuests.RemoveAll(id =>
                 string.IsNullOrEmpty(id) ||

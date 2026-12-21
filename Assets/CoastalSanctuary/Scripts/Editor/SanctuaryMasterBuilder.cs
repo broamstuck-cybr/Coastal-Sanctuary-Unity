@@ -180,7 +180,6 @@ namespace CoastalSanctuary.Editor
 
                         if (visual.BindWeaponSocket(weapon, false) != null)
                         {
-                            weapon.transform.localPosition = new Vector3(0.02f, 0.04f, -0.05f);
                             weapon.transform.localRotation = Quaternion.Euler(14f, 0f, -12f);
                         }
                         weapons[i] = weapon;
@@ -252,6 +251,18 @@ namespace CoastalSanctuary.Editor
 
                 ui.LoadingArtwork = loading;
                 ui.HeroPortraits = portraits;
+                string headingFontPath = UI + "/Fonts/NotoSerif-Bold.ttf";
+                if (File.Exists(headingFontPath))
+                {
+                    AssetDatabase.ImportAsset(headingFontPath, ImportAssetOptions.ForceSynchronousImport);
+                    ui.HeadingFont = AssetDatabase.LoadAssetAtPath<Font>(headingFontPath);
+                }
+                string bodyFontPath = UI + "/Fonts/NotoSans-Medium.ttf";
+                if (File.Exists(bodyFontPath))
+                {
+                    AssetDatabase.ImportAsset(bodyFontPath, ImportAssetOptions.ForceSynchronousImport);
+                    ui.BodyFont = AssetDatabase.LoadAssetAtPath<Font>(bodyFontPath);
+                }
                 ui.EquipmentIcons = LoadSpriteBatch(UI + "/Icons", new[]
                 {
                     "eq_weapon.png", "eq_armor.png", "eq_helm.png",
@@ -270,6 +281,8 @@ namespace CoastalSanctuary.Editor
 
                 var living = systems.AddComponent<SanctuaryLivingWorld>();
                 living.PlayerTransform = player.transform;
+                living.ShrineStone = AssetDatabase.LoadAssetAtPath<Material>(Materials + "/World_Stone_0.mat");
+                living.ShrineAlloy = AssetDatabase.LoadAssetAtPath<Material>(Materials + "/World_Stone_1.mat");
                 living.UIManager = ui;
                 living.HeroController = heroController;
                 string softDotPath = Root + "/Art/Environment/PBR/soft_particle_dot.png";
@@ -287,7 +300,7 @@ namespace CoastalSanctuary.Editor
                 {
                     var gm = EnsureSimpleMat("LivingGlowGold", partS, new Color(1f, 0.78f, 0.34f, 0.72f), true, softDot);
                     var sm = EnsureSimpleMat("LivingGlowSapphire", partS, new Color(0.28f, 0.78f, 1f, 0.62f), true, softDot);
-                    var pm = EnsureSimpleMat("LivingPetalSoft", partS, new Color(1f, 0.80f, 0.87f, 0.88f), false, softDot);
+                    var pm = EnsureSimpleMat("LivingPetalSoft", partS, new Color(1f, 0.94f, 0.97f, 0.81f), false, softDot);
                     living.GlowGoldTemplate = gm;
                     living.GlowSapphireTemplate = sm;
                     living.PetalTemplate = pm;
@@ -434,8 +447,8 @@ namespace CoastalSanctuary.Editor
                     scene, new Vector3(-20.5f, 0f, -0.7f),
                     "WinterGarden", "Garden");
 
-                SetSun(sun, new Vector3(22f, -128f, 0f),
-                    new Color(1f, 0.77f, 0.55f), 1.75f);
+                SetSun(sun, new Vector3(15f, -128f, 0f),
+                    new Color(1f, 0.71f, 0.42f), 2.50f);
 
                 if (roxie != null && roxie.TryGetComponent<HeroVisualUpgrader>(out var roxieUp))
                     roxieUp.ApplyGracefulIdleFallback();
@@ -579,33 +592,46 @@ namespace CoastalSanctuary.Editor
 
         private static void EnsureSSAO(UniversalRendererData renderer)
         {
+            ScriptableRendererFeature feature = null;
+            bool isNew = false;
             foreach (var f in renderer.rendererFeatures)
             {
                 if (f != null && f.GetType().Name.Contains("ScreenSpaceAmbientOcclusion"))
-                    return;
+                {
+                    feature = f;
+                    break;
+                }
             }
-            var ssaoType = typeof(UniversalRendererData).Assembly.GetType(
-                "UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion");
-            if (ssaoType == null) return;
-            var feature = ScriptableObject.CreateInstance(ssaoType) as ScriptableRendererFeature;
-            if (feature == null) return;
-            feature.name = "ScreenSpaceAmbientOcclusion";
+            if (feature == null)
+            {
+                var ssaoType = typeof(UniversalRendererData).Assembly.GetType(
+                    "UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion");
+                if (ssaoType == null) return;
+                feature = ScriptableObject.CreateInstance(ssaoType) as ScriptableRendererFeature;
+                if (feature == null) return;
+                feature.name = "ScreenSpaceAmbientOcclusion";
+                isNew = true;
+            }
             var so = new SerializedObject(feature);
             var settingsProp = so.FindProperty("m_Settings");
             if (settingsProp != null)
             {
                 var intensity = settingsProp.FindPropertyRelative("Intensity");
-                if (intensity != null) intensity.floatValue = 0.42f;
+                if (intensity != null) intensity.floatValue = 0.68f;
                 var radius = settingsProp.FindPropertyRelative("Radius");
-                if (radius != null) radius.floatValue = 0.35f;
+                if (radius != null) radius.floatValue = 0.42f;
                 var direct = settingsProp.FindPropertyRelative("DirectLightingStrength");
-                if (direct != null) direct.floatValue = 0.25f;
+                if (direct != null) direct.floatValue = 0.32f;
                 var down = settingsProp.FindPropertyRelative("Downsample");
                 if (down != null) down.boolValue = false;
                 so.ApplyModifiedPropertiesWithoutUndo();
             }
-            AssetDatabase.AddObjectToAsset(feature, renderer);
-            renderer.rendererFeatures.Add(feature);
+            EditorUtility.SetDirty(feature);
+            if (isNew)
+            {
+                AssetDatabase.AddObjectToAsset(feature, renderer);
+                renderer.rendererFeatures.Add(feature);
+            }
             renderer.SetDirty();
             EditorUtility.SetDirty(renderer);
             AssetDatabase.SaveAssets();

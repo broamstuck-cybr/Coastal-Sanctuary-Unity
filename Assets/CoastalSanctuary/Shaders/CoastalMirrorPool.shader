@@ -53,6 +53,7 @@ Shader "CoastalSanctuary/MirrorPool"
 
             TEXTURE2D(_CoastNormal);
             SAMPLER(sampler_CoastNormal);
+            float _SanctuaryWind;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _ReflectionTex_ST;
@@ -181,27 +182,30 @@ Shader "CoastalSanctuary/MirrorPool"
                    -rippleB.x * 0.60 + rippleB.y * 0.80
                 );
 
-                float2 ripple = rippleA * 0.64 + rippleB * 0.36;
+                // WHY: The coast normal also drives cliff rock. Keep only its fine grain.
+                float2 ripple = rippleA * 0.082 + rippleB * 0.043;
 
                 float2 waveDirectionA = float2(0.8944272, 0.4472136);
                 float2 waveDirectionB = float2(-0.3511234, 0.9363292);
 
-                float phaseA = dot(worldXZ, waveDirectionA) * 2.15
-                             + time * 0.73;
+                float drift = FilteredNoise(worldXZ * 0.67 + time * float2(0.098, -0.063));
+                float phaseA = dot(worldXZ, waveDirectionA) * 5.15
+                             + time * 1.73 + drift * 4.2;
 
-                float phaseB = dot(worldXZ, waveDirectionB) * 3.42
-                             - time * 0.91;
+                float phaseB = dot(worldXZ, waveDirectionB) * 8.42
+                             - time * 2.31 - drift * 2.7;
 
-                ripple += waveDirectionA * (sin(phaseA) * 0.032);
-                ripple += waveDirectionB * (sin(phaseB) * 0.018);
+                ripple += waveDirectionA * (sin(phaseA) * 0.087);
+                ripple += waveDirectionB * (sin(phaseB) * 0.054);
 
-                return ripple * rsqrt(1.0 + dot(ripple, ripple));
+                float wind = 0.78 + 0.62 * saturate(_SanctuaryWind * 0.57);
+                float filter = 1.0 - smoothstep(0.35, 2.6, fwidth(phaseB));
+                return ripple * wind * filter;
             }
 
             float PoolEdgeDistance(float2 uv)
             {
-                float2 edge = min(uv, 1.0 - uv);
-                return max(0.0, min(edge.x, edge.y));
+                return max(0.0, 0.5 - length(uv - 0.5));
             }
 
             float3 SamplePlanarReflection(
@@ -228,7 +232,7 @@ Shader "CoastalSanctuary/MirrorPool"
                     rippleWS
                 ).xy;
 
-                rippleVS.y *= _ProjectionParams.x;
+                rippleVS.x *= _ScreenParams.y / _ScreenParams.x;
 
                 float2 distortion = rippleVS
                                   * _Distortion
@@ -247,10 +251,11 @@ Shader "CoastalSanctuary/MirrorPool"
 
                 reflectionUV = clamp(reflectionUV, inset, 1.0 - inset);
 
-                return SAMPLE_TEXTURE2D(
+                return SAMPLE_TEXTURE2D_LOD(
                     _ReflectionTex,
                     sampler_ReflectionTex,
-                    reflectionUV
+                    reflectionUV,
+                    0.12 + 0.24 * (1.0 - edgeMask)
                 ).rgb;
             }
 
@@ -340,8 +345,7 @@ Shader "CoastalSanctuary/MirrorPool"
 
                 float NoV = saturate(dot(normalWS, viewDirectionWS));
 
-                float fresnel = 0.04
-                              + 0.96 * pow(1.0 - NoV, 4.2);
+                float fresnel = 0.022 + 0.978 * pow(1.0 - NoV, 5.0);
 
                 float3 reflection = SamplePlanarReflection(
                     input.screenPos,
@@ -373,10 +377,10 @@ Shader "CoastalSanctuary/MirrorPool"
                                          * horizon
                                          * 0.085;
 
-                float reflectionWeight = lerp(0.48, 0.985, fresnel);
+                float reflectionWeight = lerp(0.56, 0.985, sqrt(fresnel));
 
                 float3 color = lerp(
-                    waterBody,
+                    MixFog(waterBody, input.fogFactor),
                     reflection,
                     reflectionWeight
                 );
@@ -390,11 +394,11 @@ Shader "CoastalSanctuary/MirrorPool"
                     edgeMask
                 );
 
-                float edgeDarkening = lerp(0.68, 1.0, edgeMask);
+                float edgeDarkening = lerp(0.72, 1.0, edgeMask);
 
                 color *= edgeDarkening;
 
-                float alpha = lerp(0.91, 0.995, fresnel);
+                float alpha = lerp(0.965, 0.995, fresnel);
                 alpha *= lerp(0.96, 1.0, edgeMask);
 
                 return float4(max(color, 0.0), saturate(alpha));
@@ -703,9 +707,8 @@ Shader "CoastalSanctuary/MirrorPool"
                 else
                 {
                     surface = ShadeWaterfall(input);
+                    surface.rgb = MixFog(surface.rgb, input.fogFactor);
                 }
-
-                surface.rgb = MixFog(surface.rgb, input.fogFactor);
 
                 return half4(surface.rgb, surface.a);
             }

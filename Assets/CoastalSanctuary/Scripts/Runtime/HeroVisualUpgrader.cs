@@ -70,7 +70,7 @@ namespace CoastalSanctuary.Runtime
 
         private static readonly string[] EyeNames =
         {
-            "eye", "iris", "pupil", "lash", "brow", "eyeline", "mouth"
+            "eye", "iris", "pupil"
         };
 
         private static readonly string[] SkinNames =
@@ -256,7 +256,10 @@ namespace CoastalSanctuary.Runtime
         private Transform rightLowerArmBone;
         private Transform spineBone;
         private Transform boundWeapon;
+        private readonly PoseBone weaponPose = new();
 
+        private bool reverseFacing;
+        private HeroSecondaryMotion secondaryMotion;
         private Transform[] rigTransforms;
         private Transform leftSocket;
         private Transform rightSocket;
@@ -288,6 +291,7 @@ namespace CoastalSanctuary.Runtime
 
             initialized = true;
             rigTransforms = GetComponentsInChildren<Transform>(true);
+            secondaryMotion = GetComponent<HeroSecondaryMotion>();
 
             if (!animator)
                 animator = GetComponentInChildren<Animator>(true);
@@ -322,8 +326,23 @@ namespace CoastalSanctuary.Runtime
             headPose.Bone = head;
             neckPose.Bone = neck;
 
+            // WHY: Roxie's imported eyes face local -Z. Keep the controller's movement and attack axes intact.
+            reverseFacing = HeroName == "Roxie" && ResolveBoneByNames("J_Bip_C_Head");
+            if (reverseFacing && transform.parent && transform.parent.TryGetComponent<GenshinCombatController>(out _))
+                transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+
             if (head)
-                headAxisCorrection = Quaternion.Inverse(head.rotation) * transform.rotation;
+            {
+                Quaternion facing = reverseFacing ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
+                headAxisCorrection = Quaternion.Inverse(head.rotation) * transform.rotation * facing;
+            }
+
+            if (rightHandBone)
+            {
+                rightSocket = rightHandBone.Find("WeaponSocket_R");
+                if (rightSocket)
+                    BindAstrolabeGrip(rightSocket.Find("Astrolabe"));
+            }
 
             CacheBlinkBindings();
             CacheSwayBones();
@@ -347,10 +366,9 @@ namespace CoastalSanctuary.Runtime
             }
 
             faceMaterials.Clear();
-            bool persistAssets = false;
 
 #if UNITY_EDITOR
-            persistAssets = !Application.isPlaying && !string.IsNullOrEmpty(editorAssetFolder);
+            bool persistAssets = !Application.isPlaying && !string.IsNullOrEmpty(editorAssetFolder);
             if (persistAssets)
                 EnsureEditorFolder(editorAssetFolder);
 #endif
@@ -370,21 +388,13 @@ namespace CoastalSanctuary.Runtime
                     if (!source)
                         continue;
 
-                    Surface surface = Classify(source.name);
-
-                    if (Application.isPlaying && source.shader != null && source.shader.name == ShaderName)
-                    {
-                        if (surface == Surface.SkinFace && !faceMaterials.Contains(source))
-                            faceMaterials.Add(source);
-                        continue;
-                    }
-
                     if (originalMaterials.TryGetValue(source, out Material original))
                         source = original;
 
                     if (!source)
                         continue;
 
+                    Surface surface = Classify(source.name);
                     Material target;
 
 #if UNITY_EDITOR
@@ -408,7 +418,8 @@ namespace CoastalSanctuary.Runtime
                             target = generated;
                         }
 
-                        if (surface == Surface.SkinFace && !faceMaterials.Contains(target))
+                        if ((surface == Surface.SkinFace || surface == Surface.EyesStarlight || surface == Surface.HairAniso)
+                            && !faceMaterials.Contains(target))
                             faceMaterials.Add(target);
 
                         if (materials[i] != target)
@@ -422,14 +433,18 @@ namespace CoastalSanctuary.Runtime
 
                     if (!materialInstances.TryGetValue(source, out target) || !target)
                     {
-                        target = CreateMaterial(source, shader, true);
+                        // WHY: Per-hero face vectors and palette changes must not write back to shared scene materials.
+                        target = source.shader == shader
+                            ? new Material(source) { name = source.name, hideFlags = HideFlags.DontSave }
+                            : CreateMaterial(source, shader, true);
                         materialInstances[source] = target;
                         originalMaterials[target] = source;
                     }
 
                     ConfigureMaterial(target, surface, source.name, source);
 
-                    if (surface == Surface.SkinFace && !faceMaterials.Contains(target))
+                    if ((surface == Surface.SkinFace || surface == Surface.EyesStarlight || surface == Surface.HairAniso)
+                        && !faceMaterials.Contains(target))
                         faceMaterials.Add(target);
 
                     if (materials[i] == target)
@@ -497,7 +512,8 @@ namespace CoastalSanctuary.Runtime
             foreach (int property in SurfaceIds)
                 SetFloat(material, property, (float)surface);
 
-            Color rim = IsGoddess
+            bool pale = IsGoddess && (surface == Surface.HairAniso || surface == Surface.SilkCloth);
+            Color rim = IsGoddess && !pale
                 ? Color.Lerp(palette.Rim, new Color(1f, 0.94f, 0.75f), 0.35f)
                 : palette.Rim;
 
@@ -516,7 +532,7 @@ namespace CoastalSanctuary.Runtime
             SetColor(material, ShadowColor2Id, palette.DeepShadow);
             SetColor(material, RimColorId, rim);
             SetColor(material, OutlineColorId, palette.Outline);
-            SetFloat(material, RimStrengthId, palette.RimStrength * (IsGoddess ? 1.25f : 1f));
+            SetFloat(material, RimStrengthId, palette.RimStrength * (pale ? 0.67f : 1f));
             SetFloat(material, OutlineWidthId, outlineWidth);
             SetFloat(material, CutoffId, cutoff);
             SetFloat(material, CullId, cull);
@@ -549,6 +565,12 @@ namespace CoastalSanctuary.Runtime
 
         private static Surface Classify(string materialName)
         {
+            if (materialName.IndexOf("mouth", StringComparison.OrdinalIgnoreCase) >= 0
+                || materialName.IndexOf("eyeline", StringComparison.OrdinalIgnoreCase) >= 0
+                || materialName.IndexOf("eyelash", StringComparison.OrdinalIgnoreCase) >= 0
+                || materialName.IndexOf("brow", StringComparison.OrdinalIgnoreCase) >= 0)
+                return Surface.SkinFace;
+
             if (ContainsAny(materialName, EyeNames))
                 return Surface.EyesStarlight;
 
@@ -721,9 +743,30 @@ namespace CoastalSanctuary.Runtime
 
             weapon.transform.SetParent(socket, false);
             weapon.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
-            boundWeapon = weapon.transform;
+            if (!leftHand && weapon.name == "Astrolabe")
+                BindAstrolabeGrip(weapon.transform);
 
             return socket;
+        }
+
+        private void BindAstrolabeGrip(Transform weapon)
+        {
+            if (!weapon) return;
+            boundWeapon = weapon;
+            weaponPose.Bone = weapon;
+            // WHY: The child mesh retains the GLB's display offset (-0.34, 0.99, 0) after attaching the root.
+            Transform shaft = weapon.Find("Astrolabe");
+            if (shaft) shaft.localPosition = Vector3.zero;
+            weapon.localPosition = new Vector3(0.045f, 0.01f, -0.012f);
+        }
+
+        private void HoldAstrolabe()
+        {
+            Vector3 side = reverseFacing ? -transform.right : transform.right;
+            Vector3 forward = reverseFacing ? -transform.forward : transform.forward;
+            Vector3 axis = (transform.up + side * 0.18f - forward * 0.16f).normalized;
+            Quaternion hold = Quaternion.LookRotation(Vector3.ProjectOnPlane(forward, axis), axis);
+            weaponPose.Apply(Quaternion.Inverse(boundWeapon.parent.rotation) * hold);
         }
 
         public void ApplyGaze(Vector3 worldTarget, float weight = 1f)
@@ -831,10 +874,14 @@ namespace CoastalSanctuary.Runtime
         {
             float deltaTime = Time.deltaTime;
 
-            ApplyGracefulIdleFallback();
+            if (!animator || !animator.isActiveAndEnabled || !animator.runtimeAnimatorController)
+                ApplyGracefulIdleFallback();
+            else if (boundWeapon && boundWeapon.gameObject.activeInHierarchy && animator.isInitialized
+                && animator.GetCurrentAnimatorStateInfo(0).IsName("Locomotion") && !animator.IsInTransition(0))
+                HoldAstrolabe();
             UpdateGaze(deltaTime);
 
-            if (enableSecondarySway && swayStrength > 0f)
+            if (enableSecondarySway && swayStrength > 0f && (!secondaryMotion || !secondaryMotion.isActiveAndEnabled))
                 UpdateSway(deltaTime);
 
             if (enableBlinking && blinkBindings.Count > 0)
@@ -869,11 +916,11 @@ namespace CoastalSanctuary.Runtime
                 Vector3 armDir = (leftLowerArmBone.position - leftUpperArmBone.position).normalized;
                 if (Mathf.Abs(armDir.y) < 0.35f)
                 {
-                    Quaternion drop = Quaternion.AngleAxis(66f + breathe * 0.6f, Vector3.Cross(armDir, Vector3.down).normalized);
+                    Quaternion drop = Quaternion.AngleAxis(74f + breathe * 0.6f, Vector3.Cross(armDir, Vector3.down).normalized);
                     Quaternion parentRot = leftUpperArmBone.parent ? leftUpperArmBone.parent.rotation : Quaternion.identity;
                     leftUpperArmPose.Apply(Quaternion.Inverse(parentRot) * drop * leftUpperArmBone.rotation);
 
-                    Quaternion bend = Quaternion.AngleAxis(-18f, transform.right);
+                    Quaternion bend = Quaternion.AngleAxis(-18f, reverseFacing ? -transform.right : transform.right);
                     Quaternion lParent = leftLowerArmBone.parent ? leftLowerArmBone.parent.rotation : Quaternion.identity;
                     leftLowerArmPose.Apply(Quaternion.Inverse(lParent) * bend * leftLowerArmBone.rotation);
                 }
@@ -884,11 +931,11 @@ namespace CoastalSanctuary.Runtime
                 Vector3 armDir = (rightLowerArmBone.position - rightUpperArmBone.position).normalized;
                 if (Mathf.Abs(armDir.y) < 0.35f)
                 {
-                    Quaternion drop = Quaternion.AngleAxis(62f - breathe * 0.6f, Vector3.Cross(armDir, Vector3.down).normalized);
+                    Quaternion drop = Quaternion.AngleAxis(70f - breathe * 0.6f, Vector3.Cross(armDir, Vector3.down).normalized);
                     Quaternion parentRot = rightUpperArmBone.parent ? rightUpperArmBone.parent.rotation : Quaternion.identity;
                     rightUpperArmPose.Apply(Quaternion.Inverse(parentRot) * drop * rightUpperArmBone.rotation);
 
-                    Quaternion bend = Quaternion.AngleAxis(-22f, transform.right);
+                    Quaternion bend = Quaternion.AngleAxis(-22f, reverseFacing ? -transform.right : transform.right);
                     Quaternion rParent = rightLowerArmBone.parent ? rightLowerArmBone.parent.rotation : Quaternion.identity;
                     rightLowerArmPose.Apply(Quaternion.Inverse(rParent) * bend * rightLowerArmBone.rotation);
                 }
@@ -901,14 +948,8 @@ namespace CoastalSanctuary.Runtime
                 spinePose.Apply(Quaternion.Inverse(pRot) * sway * spineBone.rotation);
             }
 
-            // Align polearm shaft cleanly upright beside the right shoulder instead of piercing across the head.
-            if (boundWeapon && rightHandBone)
-            {
-                Vector3 worldUp = (transform.up + transform.right * 0.14f - transform.forward * 0.08f).normalized;
-                Quaternion desired = Quaternion.FromToRotation(Vector3.up, worldUp);
-                boundWeapon.rotation = desired;
-                boundWeapon.localPosition = new Vector3(0.0f, 0.02f, 0.02f);
-            }
+            if (boundWeapon)
+                HoldAstrolabe();
         }
 
         private void UpdateGaze(float deltaTime)
@@ -923,6 +964,8 @@ namespace CoastalSanctuary.Runtime
             if (gazeWeight > 0f && direction.sqrMagnitude > 0.0001f)
             {
                 Vector3 local = transform.InverseTransformDirection(direction.normalized);
+                if (reverseFacing)
+                    local = new Vector3(-local.x, local.y, -local.z);
                 float yaw = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
                 float pitch = Mathf.Asin(Mathf.Clamp(local.y, -1f, 1f)) * Mathf.Rad2Deg;
 
@@ -949,7 +992,7 @@ namespace CoastalSanctuary.Runtime
             Quaternion parentRotation = bone.parent ? bone.parent.rotation : Quaternion.identity;
 
             Quaternion yaw = Quaternion.AngleAxis(gazeAngles.x * fraction, transform.up);
-            Quaternion pitch = Quaternion.AngleAxis(-gazeAngles.y * fraction, transform.right);
+            Quaternion pitch = Quaternion.AngleAxis(-gazeAngles.y * fraction, reverseFacing ? -transform.right : transform.right);
 
             Quaternion localRotation = Quaternion.Inverse(parentRotation)
                 * yaw * pitch * bone.rotation;
@@ -1048,6 +1091,12 @@ namespace CoastalSanctuary.Runtime
 
         private void RestoreProceduralPose()
         {
+            weaponPose.Restore();
+            leftLowerArmPose.Restore();
+            rightLowerArmPose.Restore();
+            leftUpperArmPose.Restore();
+            rightUpperArmPose.Restore();
+            spinePose.Restore();
             headPose.Restore();
             neckPose.Restore();
 
