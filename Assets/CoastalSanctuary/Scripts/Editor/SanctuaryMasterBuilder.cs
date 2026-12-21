@@ -6,7 +6,8 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.Rendering.Universal;
+using UnityEngine.Rendering.HighDefinition;
+using BlendMode = UnityEngine.Rendering.BlendMode;
 using UnityEngine.SceneManagement;
 using CoastalSanctuary.Runtime;
 using Object = UnityEngine.Object;
@@ -21,13 +22,10 @@ namespace CoastalSanctuary.Editor
         private const string Scenes = Root + "/Scenes";
         private const string UI = Root + "/Art/UI";
         private const string ScenePath = Scenes + "/CoastalSanctuary.unity";
-        private const string PipelinePath = Settings + "/CoastalURPAsset.asset";
-        private const string RendererPath = Settings + "/CoastalRenderer.asset";
+        private const string PipelinePath = Settings + "/CoastalHDRPAsset.asset";
         private const string WaterPath = Materials + "/CoastalAfterlightWater.mat";
 
-        private const string ShotDirectory =
-            "/home/broamstuck/.gemini/antigravity/brain/" +
-            "0d1543e8-a9e2-4ce9-9792-eeaa106f2f25/shots-unity/";
+        private const string ShotDirectory = "Builds/Verification/";
 
         private const int ShotWidth = 1280;
         private const int ShotHeight = 720;
@@ -78,7 +76,7 @@ namespace CoastalSanctuary.Editor
 
                 ShowProgress("Importing interface artwork", 0.14f);
 
-                Sprite loading = ImportSprite(UI + "/loading-sanctuary.jpg", 2048);
+                Sprite loading = AssetDatabase.LoadAssetAtPath<Sprite>(UI + "/loading-sanctuary.jpg");
                 var portraits = new Sprite[HeroNames.Length];
 
                 for (int i = 0; i < HeroNames.Length; i++)
@@ -166,6 +164,7 @@ namespace CoastalSanctuary.Editor
                     if (i == RoxieIndex && astrolabe != null)
                     {
                         GameObject weapon = InstantiateModel(astrolabe, hero.transform);
+                        SanctuaryWorldBuilder.UpgradeModelMaterials(weapon, AssetDatabase.GetAssetPath(astrolabe));
                         weapon.name = "Astrolabe";
                         weapon.SetActive(true);
                         foreach (Transform child in weapon.GetComponentsInChildren<Transform>(true))
@@ -208,6 +207,10 @@ namespace CoastalSanctuary.Editor
                 probe.boxProjection = true;
                 probe.size = new Vector3(85f, 36f, 85f);
                 probe.intensity = 1.05f;
+                var hdProbe = GetOrAdd<HDAdditionalReflectionData>(probeGo);
+                hdProbe.mode = ProbeSettings.Mode.Realtime;
+                hdProbe.realtimeMode = ProbeSettings.RealtimeMode.OnEnable;
+                hdProbe.influenceVolume.boxSize = probe.size;
 
                 rig.GameplayTarget = player.transform;
                 rig.ShowcaseTarget = world.ShowcasePedestal;
@@ -229,40 +232,45 @@ namespace CoastalSanctuary.Editor
                 boss.CombatController = combat;
 
                 var bossSO = new SerializedObject(boss);
-                string bossGlbPath = Root + "/Art/ColabA100/boss_2204_a100.glb";
-                if (File.Exists(bossGlbPath))
-                {
-                    AssetDatabase.ImportAsset(bossGlbPath, ImportAssetOptions.ForceSynchronousImport);
-                    GameObject bossPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(bossGlbPath);
-                    SerializedProperty bossModelProp = bossSO.FindProperty("boss2204Model");
-                    if (bossPrefab != null && bossModelProp != null)
-                        bossModelProp.objectReferenceValue = bossPrefab;
-                }
-                string eliteGlbPath = Root + "/Art/ColabA100/elite_rift_sentinel_a100.glb";
-                if (File.Exists(eliteGlbPath))
-                {
-                    AssetDatabase.ImportAsset(eliteGlbPath, ImportAssetOptions.ForceSynchronousImport);
-                    GameObject elitePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(eliteGlbPath);
-                    SerializedProperty eliteModelProp = bossSO.FindProperty("eliteSentinelModel");
-                    if (elitePrefab != null && eliteModelProp != null)
-                        eliteModelProp.objectReferenceValue = elitePrefab;
-                }
+                bossSO.FindProperty("boss2204Model").objectReferenceValue = PrepareColabPrefab("boss_2204");
+                bossSO.FindProperty("eliteSentinelModel").objectReferenceValue = PrepareColabPrefab("elite_rift_sentinel");
                 bossSO.ApplyModifiedPropertiesWithoutUndo();
 
                 ui.LoadingArtwork = loading;
                 ui.HeroPortraits = portraits;
-                string headingFontPath = UI + "/Fonts/NotoSerif-Bold.ttf";
+                string headingFontPath = File.Exists(UI + "/Fonts/CormorantGaramond-Bold.ttf")
+                    ? UI + "/Fonts/CormorantGaramond-Bold.ttf"
+                    : File.Exists(UI + "/Fonts/PlayfairDisplay-Bold.ttf")
+                        ? UI + "/Fonts/PlayfairDisplay-Bold.ttf"
+                        : UI + "/Fonts/NotoSerif-Bold.ttf";
                 if (File.Exists(headingFontPath))
                 {
                     AssetDatabase.ImportAsset(headingFontPath, ImportAssetOptions.ForceSynchronousImport);
                     ui.HeadingFont = AssetDatabase.LoadAssetAtPath<Font>(headingFontPath);
                 }
-                string bodyFontPath = UI + "/Fonts/NotoSans-Medium.ttf";
+                string bodyFontPath = File.Exists(UI + "/Fonts/BeVietnamPro-SemiBold.ttf")
+                    ? UI + "/Fonts/BeVietnamPro-SemiBold.ttf"
+                    : UI + "/Fonts/NotoSans-Medium.ttf";
                 if (File.Exists(bodyFontPath))
                 {
                     AssetDatabase.ImportAsset(bodyFontPath, ImportAssetOptions.ForceSynchronousImport);
                     ui.BodyFont = AssetDatabase.LoadAssetAtPath<Font>(bodyFontPath);
                 }
+                string chromeDir = UI + "/Chrome";
+                ui.UiBtnGold = ImportChromeSprite(chromeDir + "/ui_btn_gold.png", Vector4.zero);
+                ui.UiHpFrame = ImportChromeSprite(chromeDir + "/ui_hp_frame.png", new Vector4(48, 12, 48, 12));
+                ui.UiCardFrame = ImportChromeSprite(chromeDir + "/ui_card_frame.png", new Vector4(56, 52, 56, 52));
+                ui.UiDividerGold = ImportChromeSprite(chromeDir + "/ui_divider_gold.png", Vector4.zero);
+                ui.UiMinimapRing = ImportChromeSprite(chromeDir + "/ui_minimap_ring.png", Vector4.zero);
+                ui.UiKeycap = ImportChromeSprite(chromeDir + "/ui_keycap.png", Vector4.zero);
+                ui.HudCombatIcon = ImportChromeSprite(chromeDir + "/hud_combat.png", Vector4.zero);
+                ui.HudHeroesIcon = ImportChromeSprite(chromeDir + "/hud_heroes.png", Vector4.zero);
+                ui.HudGearIcon = ImportChromeSprite(chromeDir + "/hud_gear.png", Vector4.zero);
+                ui.HudShopIcon = ImportChromeSprite(chromeDir + "/hud_shop.png", Vector4.zero);
+                ui.HudWeatherIcon = ImportChromeSprite(chromeDir + "/hud_weather.png", Vector4.zero);
+                ui.HudMapIcon = ImportChromeSprite(chromeDir + "/hud_map.png", Vector4.zero);
+                ui.HudSettingsIcon = ImportChromeSprite(chromeDir + "/hud_settings.png", Vector4.zero);
+                ui.HudCloseIcon = ImportChromeSprite(chromeDir + "/hud_close.png", Vector4.zero);
                 ui.EquipmentIcons = LoadSpriteBatch(UI + "/Icons", new[]
                 {
                     "eq_weapon.png", "eq_armor.png", "eq_helm.png",
@@ -293,37 +301,20 @@ namespace CoastalSanctuary.Editor
                     softDot = AssetDatabase.LoadAssetAtPath<Texture2D>(softDotPath);
                     living.SoftParticleTex = softDot;
                 }
-                Shader unlitS = Shader.Find("Universal Render Pipeline/Unlit");
-                Shader partS = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? unlitS;
-                Shader litS = Shader.Find("Universal Render Pipeline/Lit") ?? unlitS;
-                if (partS != null)
-                {
-                    var gm = EnsureSimpleMat("LivingGlowGold", partS, new Color(1f, 0.78f, 0.34f, 0.72f), true, softDot);
-                    var sm = EnsureSimpleMat("LivingGlowSapphire", partS, new Color(0.28f, 0.78f, 1f, 0.62f), true, softDot);
-                    var pm = EnsureSimpleMat("LivingPetalSoft", partS, new Color(1f, 0.94f, 0.97f, 0.81f), false, softDot);
-                    living.GlowGoldTemplate = gm;
-                    living.GlowSapphireTemplate = sm;
-                    living.PetalTemplate = pm;
-                }
-                if (litS != null)
-                {
-                    living.GullBodyTemplate = EnsureSimpleMat("LivingGullBody", litS, new Color(0.95f, 0.96f, 0.98f, 1f), false, null, true);
-                    living.GullTipTemplate = EnsureSimpleMat("LivingGullTip", litS, new Color(0.18f, 0.22f, 0.29f, 1f), false, null, true);
-                }
+                Shader partS = RequireShader("CoastalSanctuary/Particles");
+                Shader litS = RequireShader("HDRP/Lit");
+                var gm = EnsureSimpleMat("LivingGlowGold", partS, new Color(1f, 0.78f, 0.34f, 0.72f), true, softDot);
+                var sm = EnsureSimpleMat("LivingGlowSapphire", partS, new Color(0.28f, 0.78f, 1f, 0.62f), true, softDot);
+                var pm = EnsureSimpleMat("LivingPetalSoft", partS, new Color(1f, 0.94f, 0.97f, 0.81f), false, softDot);
+                living.GlowGoldTemplate = gm;
+                living.GlowSapphireTemplate = sm;
+                living.PetalTemplate = pm;
+                living.GullBodyTemplate = EnsureSimpleMat("LivingGullBody", litS, new Color(0.95f, 0.96f, 0.98f, 1f), false, null, true);
+                living.GullTipTemplate = EnsureSimpleMat("LivingGullTip", litS, new Color(0.18f, 0.22f, 0.29f, 1f), false, null, true);
                 living.CafeNpcModel = heroes.Length > 4 ? heroes[4] : null;
                 living.ForgeNpcModel = heroes.Length > 0 ? heroes[0] : null;
-                string chestGlb = Root + "/Art/ColabA100/sanctuary_treasure_chest_a100.glb";
-                if (File.Exists(chestGlb))
-                {
-                    AssetDatabase.ImportAsset(chestGlb, ImportAssetOptions.ForceSynchronousImport);
-                    living.TreasureChestModel = AssetDatabase.LoadAssetAtPath<GameObject>(chestGlb);
-                }
-                string bladeGlb = Root + "/Art/ColabA100/legendary_starblade_a100.glb";
-                if (File.Exists(bladeGlb))
-                {
-                    AssetDatabase.ImportAsset(bladeGlb, ImportAssetOptions.ForceSynchronousImport);
-                    living.StarbladeModel = AssetDatabase.LoadAssetAtPath<GameObject>(bladeGlb);
-                }
+                living.TreasureChestModel = PrepareColabPrefab("sanctuary_treasure_chest");
+                living.StarbladeModel = PrepareColabPrefab("legendary_starblade");
                 ui.Combat = combat;
                 ui.CameraRig = rig;
                 ui.Weather = world.WeatherManager;
@@ -388,14 +379,17 @@ namespace CoastalSanctuary.Editor
             Color oldSunColor = sun != null ? sun.color : Color.white;
             float oldSunIntensity = sun != null ? sun.intensity : 1f;
 
-            bool oldFog = RenderSettings.fog;
-            Color oldFogColor = RenderSettings.fogColor;
-            float oldFogDensity = RenderSettings.fogDensity;
-            FogMode oldFogMode = RenderSettings.fogMode;
-            float oldAmbientIntensity = RenderSettings.ambientIntensity;
+            float oldWetness = Shader.GetGlobalFloat("_SanctuaryWetness");
+            float oldCloud = Shader.GetGlobalFloat("_SanctuaryCloud");
+            bool oldAsync = ShaderUtil.allowAsyncCompilation;
+            var weather = Object.FindFirstObjectByType<SanctuaryWeatherManager>();
+            Material rainSky = null;
 
             try
             {
+                ShaderUtil.allowAsyncCompilation = false;
+                Shader.SetGlobalFloat("_SanctuaryWetness", 1f);
+                Shader.SetGlobalFloat("_SanctuaryCloud", 0.48f);
                 Camera camera = captureObject.AddComponent<Camera>();
                 camera.CopyFrom(mainCamera);
                 camera.enabled = false;
@@ -404,24 +398,10 @@ namespace CoastalSanctuary.Editor
                 camera.nearClipPlane = 0.04f;
                 camera.farClipPlane = Mathf.Max(1000f, camera.farClipPlane);
                 camera.allowHDR = true;
-                camera.allowMSAA = true;
+                camera.allowMSAA = false;
                 camera.useOcclusionCulling = false;
 
-                var cameraData = camera.GetUniversalAdditionalCameraData();
-                cameraData.renderType = CameraRenderType.Base;
-                cameraData.renderPostProcessing = true;
-                cameraData.renderShadows = true;
-                cameraData.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
-                cameraData.antialiasingQuality = AntialiasingQuality.High;
-
-                if (mainCamera.TryGetComponent<UniversalAdditionalCameraData>(out var mainData))
-                {
-                    cameraData.volumeLayerMask = mainData.volumeLayerMask;
-                    cameraData.requiresColorOption = mainData.requiresColorOption;
-                    cameraData.requiresDepthOption = mainData.requiresDepthOption;
-                }
-
-                cameraData.volumeTrigger = camera.transform;
+                ConfigureCamera(camera);
 
                 var combat = Object.FindFirstObjectByType<GenshinCombatController>();
                 Transform player = combat != null
@@ -453,34 +433,21 @@ namespace CoastalSanctuary.Editor
                 if (roxie != null && roxie.TryGetComponent<HeroVisualUpgrader>(out var roxieUp))
                     roxieUp.ApplyGracefulIdleFallback();
 
-                var mirrors = Object.FindObjectsByType<PlanarMirrorReflection>(FindObjectsSortMode.None);
-
                 ShowProgress("Capturing Afterlight plaza with real planar mirror", 0.16f);
 
                 Vector3 plazaCam = new Vector3(0f, 3.8f, -13.6f);
-                camera.transform.SetPositionAndRotation(plazaCam,
-                    Quaternion.LookRotation(new Vector3(0f, 4.8f, 22f) - plazaCam, Vector3.up));
-                camera.fieldOfView = 50f;
-                foreach (var m in mirrors) m.RenderOnce(camera);
                 Capture(camera, "01-afterlight-plaza-mirror.png",
                     plazaCam, new Vector3(0f, 4.8f, 22f), 50f);
 
                 ShowProgress("Capturing Afterlight café with 2K PBR detail", 0.34f);
 
                 Vector3 cafeCam = cafe + new Vector3(-11.2f, 2.7f, -10.2f);
-                camera.transform.SetPositionAndRotation(cafeCam,
-                    Quaternion.LookRotation((cafe + new Vector3(0f, 2.3f, 0f)) - cafeCam, Vector3.up));
-                foreach (var m in mirrors) m.RenderOnce(camera);
                 Capture(camera, "02-afterlight-cafe-pbr.png",
                     cafeCam, cafe + new Vector3(0f, 2.3f, 0f), 50f);
 
                 ShowProgress("Capturing Unity Terrain mountains & archipelago", 0.52f);
 
                 Vector3 terrainCam = new Vector3(68f, 44f, -86f);
-                camera.transform.SetPositionAndRotation(terrainCam,
-                    Quaternion.LookRotation(new Vector3(-8f, 8f, 28f) - terrainCam, Vector3.up));
-                camera.fieldOfView = 54f;
-                foreach (var m in mirrors) m.RenderOnce(camera);
                 Capture(camera, "03-unity-terrain-mountains.png",
                     terrainCam, new Vector3(-8f, 8f, 28f), 54f);
 
@@ -495,16 +462,24 @@ namespace CoastalSanctuary.Editor
                 SetSun(sun, new Vector3(14f, -110f, 0f),
                     new Color(0.58f, 0.70f, 0.92f), 0.78f);
 
-                RenderSettings.fog = true;
-                RenderSettings.fogMode = FogMode.ExponentialSquared;
-                RenderSettings.fogColor = new Color(0.24f, 0.31f, 0.42f);
-                RenderSettings.fogDensity = 0.0085f;
-                RenderSettings.ambientIntensity = oldAmbientIntensity * 0.75f;
+                Shader.SetGlobalFloat("_SanctuaryWetness", 1.0f);
+                Shader.SetGlobalFloat("_SanctuaryCloud", 0.92f);
+                var storm = captureObject.AddComponent<Volume>();
+                storm.isGlobal = true;
+                storm.priority = 100f;
+                var fog = storm.profile.Add<Fog>();
+                fog.meanFreePath.Override(145f);
+                fog.albedo.Override(new Color(0.78f, 0.86f, 0.94f));
+                if (weather && weather.SkyMaterial)
+                {
+                    rainSky = new Material(weather.SkyMaterial) { hideFlags = HideFlags.HideAndDontSave };
+                    rainSky.SetFloat("_CloudCover", 1.18f);
+                    rainSky.SetFloat("_Exposure", 0.62f);
+                    if (sun) rainSky.SetVector("_SunDir", -sun.transform.forward);
+                    storm.profile.Add<AfterlightSky>().skyMaterial.Override(rainSky);
+                }
 
                 Vector3 rainCamera = new Vector3(6.2f, 2.9f, -11.2f);
-                camera.transform.SetPositionAndRotation(rainCamera,
-                    Quaternion.LookRotation(new Vector3(0f, 3.5f, 18f) - rainCamera, Vector3.up));
-                foreach (var m in mirrors) m.RenderOnce(camera);
 
                 rain = CreateVerificationRain(
                     Vector3.Lerp(rainCamera, plaza, 0.45f), out rainMaterial);
@@ -523,11 +498,10 @@ namespace CoastalSanctuary.Editor
                     sun.intensity = oldSunIntensity;
                 }
 
-                RenderSettings.fog = oldFog;
-                RenderSettings.fogColor = oldFogColor;
-                RenderSettings.fogDensity = oldFogDensity;
-                RenderSettings.fogMode = oldFogMode;
-                RenderSettings.ambientIntensity = oldAmbientIntensity;
+                Shader.SetGlobalFloat("_SanctuaryWetness", oldWetness);
+                Shader.SetGlobalFloat("_SanctuaryCloud", oldCloud);
+                ShaderUtil.allowAsyncCompilation = oldAsync;
+                if (rainSky) Object.DestroyImmediate(rainSky);
 
                 if (rain != null)
                     Object.DestroyImmediate(rain);
@@ -542,99 +516,75 @@ namespace CoastalSanctuary.Editor
 
         private static void EnsureRenderPipeline()
         {
-            var pipeline = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(
-                PipelinePath);
-
-            if (pipeline == null)
+            var pipeline = AssetDatabase.LoadAssetAtPath<HDRenderPipelineAsset>(PipelinePath);
+            if (!pipeline)
             {
-                var renderer = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(
-                    RendererPath);
-
-                if (renderer == null)
-                {
-                    renderer = ScriptableObject.CreateInstance<UniversalRendererData>();
-                    renderer.name = "CoastalRenderer";
-                    AssetDatabase.CreateAsset(renderer, RendererPath);
-                    EditorUtility.SetDirty(renderer);
-                    AssetDatabase.SaveAssets();
-                }
-
-                pipeline = UniversalRenderPipelineAsset.Create(renderer);
-                pipeline.name = "CoastalURPAsset";
-                pipeline.supportsHDR = true;
-                pipeline.renderScale = 1f;
-                pipeline.msaaSampleCount = 4;
-                pipeline.supportsCameraDepthTexture = true;
-                pipeline.supportsCameraOpaqueTexture = true;
-                pipeline.shadowDistance = 100f;
-                pipeline.shadowCascadeCount = 4;
-
+                pipeline = ScriptableObject.CreateInstance<HDRenderPipelineAsset>();
                 AssetDatabase.CreateAsset(pipeline, PipelinePath);
-                EditorUtility.SetDirty(pipeline);
-                AssetDatabase.SaveAssets();
             }
 
-            pipeline.shadowCascadeCount = 4;
+            var settings = pipeline.currentPlatformRenderPipelineSettings;
+            settings.supportedLitShaderMode = RenderPipelineSettings.SupportedLitShaderMode.DeferredOnly;
+            settings.msaaSampleCount = MSAASamples.None;
+            settings.supportSSR = true;
+            settings.supportSSAO = true;
+            settings.supportVolumetrics = true;
+            settings.supportMotionVectors = true;
+            settings.supportRayTracing = false;
+            settings.supportVFXRayTracing = false;
+            settings.supportWater = false;
+            settings.supportVolumetricClouds = false;
+            settings.hdShadowInitParams.maxDirectionalShadowMapResolution = 2048;
+            settings.hdShadowInitParams.directionalShadowFilteringQuality = HDShadowFilteringQuality.Medium;
+            pipeline.currentPlatformRenderPipelineSettings = settings;
             EditorUtility.SetDirty(pipeline);
 
-            var activeRenderer = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(RendererPath);
-            if (activeRenderer != null)
-            {
-                EnsureSSAO(activeRenderer);
-            }
-
-            if (GraphicsSettings.defaultRenderPipeline != pipeline)
-                GraphicsSettings.defaultRenderPipeline = pipeline;
-
-            if (QualitySettings.renderPipeline != pipeline)
-                QualitySettings.renderPipeline = pipeline;
+            GraphicsSettings.defaultRenderPipeline = pipeline;
+            QualitySettings.renderPipeline = pipeline;
+            AssetDatabase.SaveAssets();
         }
 
-        private static void EnsureSSAO(UniversalRendererData renderer)
+        private static void ConfigureCamera(Camera camera)
         {
-            ScriptableRendererFeature feature = null;
-            bool isNew = false;
-            foreach (var f in renderer.rendererFeatures)
+            var data = GetOrAdd<HDAdditionalCameraData>(camera.gameObject);
+            data.clearColorMode = HDAdditionalCameraData.ClearColorMode.Sky;
+            data.volumeLayerMask = ~0;
+            data.volumeAnchorOverride = camera.transform;
+            data.antialiasing = HDAdditionalCameraData.AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+            data.SMAAQuality = HDAdditionalCameraData.SMAAQualityLevel.High;
+            data.customRenderingSettings = true;
+            foreach (var field in new[] {
+                FrameSettingsField.LitShaderMode, FrameSettingsField.ShadowMaps,
+                FrameSettingsField.ContactShadows, FrameSettingsField.SSR, FrameSettingsField.SSAO,
+                FrameSettingsField.AtmosphericScattering, FrameSettingsField.Volumetrics,
+                FrameSettingsField.Postprocess, FrameSettingsField.ExposureControl,
+                FrameSettingsField.Bloom, FrameSettingsField.ColorGrading, FrameSettingsField.Tonemapping
+            })
             {
-                if (f != null && f.GetType().Name.Contains("ScreenSpaceAmbientOcclusion"))
-                {
-                    feature = f;
-                    break;
-                }
+                data.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)field] = true;
+                data.renderingPathCustomFrameSettings.SetEnabled(field, true);
             }
-            if (feature == null)
+        }
+
+        private static GameObject PrepareColabPrefab(string name)
+        {
+            const string folder = Root + "/Prefabs";
+            EnsureFolder(folder);
+            string path = Root + "/Art/ColabA100/" + name + "_a100.glb";
+            var source = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (!source) throw new FileNotFoundException("Missing Colab model", path);
+
+            var instance = Object.Instantiate(source);
+            try
             {
-                var ssaoType = typeof(UniversalRendererData).Assembly.GetType(
-                    "UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion");
-                if (ssaoType == null) return;
-                feature = ScriptableObject.CreateInstance(ssaoType) as ScriptableRendererFeature;
-                if (feature == null) return;
-                feature.name = "ScreenSpaceAmbientOcclusion";
-                isNew = true;
+                instance.name = source.name;
+                SanctuaryWorldBuilder.UpgradeModelMaterials(instance, path);
+                return PrefabUtility.SaveAsPrefabAsset(instance, folder + "/" + name + ".prefab");
             }
-            var so = new SerializedObject(feature);
-            var settingsProp = so.FindProperty("m_Settings");
-            if (settingsProp != null)
+            finally
             {
-                var intensity = settingsProp.FindPropertyRelative("Intensity");
-                if (intensity != null) intensity.floatValue = 0.68f;
-                var radius = settingsProp.FindPropertyRelative("Radius");
-                if (radius != null) radius.floatValue = 0.42f;
-                var direct = settingsProp.FindPropertyRelative("DirectLightingStrength");
-                if (direct != null) direct.floatValue = 0.32f;
-                var down = settingsProp.FindPropertyRelative("Downsample");
-                if (down != null) down.boolValue = false;
-                so.ApplyModifiedPropertiesWithoutUndo();
+                Object.DestroyImmediate(instance);
             }
-            EditorUtility.SetDirty(feature);
-            if (isNew)
-            {
-                AssetDatabase.AddObjectToAsset(feature, renderer);
-                renderer.rendererFeatures.Add(feature);
-            }
-            renderer.SetDirty();
-            EditorUtility.SetDirty(renderer);
-            AssetDatabase.SaveAssets();
         }
 
         private static Material EnsureSimpleMat(
@@ -652,23 +602,13 @@ namespace CoastalSanctuary.Editor
             if (mat.HasProperty("_BaseMap") && tex != null) mat.SetTexture("_BaseMap", tex);
             if (opaque)
             {
-                if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 0f);
-                if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.22f);
-                mat.SetOverrideTag("RenderType", "Opaque");
-                mat.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
-                mat.renderQueue = (int)RenderQueue.Geometry;
+                mat.SetFloat("_Smoothness", 0.22f);
+                HDMaterial.ValidateMaterial(mat);
             }
             else
             {
-                if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
-                if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", additive ? 2f : 0f);
-                if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-                if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)(additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
-                if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
-                if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0f);
-                mat.SetOverrideTag("RenderType", "Transparent");
-                mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-                if (additive) mat.EnableKeyword("_ALPHAPREMULTIPLY_ON");
+                mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                mat.SetFloat("_DstBlend", (float)(additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
                 mat.renderQueue = additive ? 3050 : 3000;
             }
             EditorUtility.SetDirty(mat);
@@ -682,8 +622,7 @@ namespace CoastalSanctuary.Editor
             {
                 string path = folder + "/" + fileNames[i];
                 if (!File.Exists(path)) continue;
-                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
-                sprites[i] = ImportSprite(path, 256);
+                sprites[i] = AssetDatabase.LoadAssetAtPath<Sprite>(path);
             }
             return sprites;
         }
@@ -955,7 +894,7 @@ namespace CoastalSanctuary.Editor
             camera.nearClipPlane = 0.08f;
             camera.farClipPlane = 1000f;
             camera.allowHDR = true;
-            camera.allowMSAA = true;
+            camera.allowMSAA = false;
 
             camera.transform.position = player.position -
                 player.forward * 4.8f + Vector3.up * 2.4f;
@@ -965,12 +904,7 @@ namespace CoastalSanctuary.Editor
             if (Object.FindFirstObjectByType<AudioListener>() == null)
                 camera.gameObject.AddComponent<AudioListener>();
 
-            var data = camera.GetUniversalAdditionalCameraData();
-            data.renderPostProcessing = true;
-            data.renderShadows = true;
-            data.requiresDepthTexture = true;
-            data.requiresColorTexture = true;
-
+            ConfigureCamera(camera);
             return camera;
         }
 
@@ -994,6 +928,11 @@ namespace CoastalSanctuary.Editor
                     RenderTextureReadWrite.sRGB, 1);
 
                 camera.targetTexture = buffer;
+                // WHY: Initialize HDRP and exposure before the reflected view, then resolve the final image.
+                camera.Render();
+                foreach (var mirror in Object.FindObjectsByType<PlanarMirrorReflection>(FindObjectsSortMode.None))
+                    mirror.RenderOnce(camera);
+
                 camera.Render();
 
                 RenderTexture.active = buffer;
@@ -1022,12 +961,40 @@ namespace CoastalSanctuary.Editor
             }
         }
 
+        private static Sprite ImportChromeSprite(string assetPath, Vector4 border)
+        {
+            if (!File.Exists(assetPath))
+                return null;
+            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
+            var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+            if (importer != null)
+            {
+                bool dirty = importer.textureType != TextureImporterType.Sprite
+                    || importer.spriteImportMode != SpriteImportMode.Single
+                    || !importer.alphaIsTransparency
+                    || importer.mipmapEnabled
+                    || importer.spriteBorder != border;
+                if (dirty)
+                {
+                    importer.textureType = TextureImporterType.Sprite;
+                    importer.spriteImportMode = SpriteImportMode.Single;
+                    importer.alphaIsTransparency = true;
+                    importer.mipmapEnabled = false;
+                    importer.filterMode = FilterMode.Bilinear;
+                    importer.textureCompression = TextureImporterCompression.Uncompressed;
+                    importer.spriteBorder = border;
+                    importer.SaveAndReimport();
+                }
+            }
+            return AssetDatabase.LoadAssetAtPath<Sprite>(assetPath);
+        }
+
         private static GameObject CreateVerificationRain(
             Vector3 origin, out Material material)
         {
             material = null;
 
-            Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            Shader shader = RequireShader("CoastalSanctuary/Particles");
 
             if (shader == null)
                 return null;
@@ -1039,8 +1006,8 @@ namespace CoastalSanctuary.Editor
 
             try
             {
-                rain.transform.position = origin + Vector3.up * 10f;
-                rain.transform.rotation = Quaternion.Euler(82f, 14f, 0f);
+                rain.transform.position = origin + Vector3.up * 10.5f;
+                rain.transform.rotation = Quaternion.Euler(79f, 16f, 0f);
 
                 var particles = rain.AddComponent<ParticleSystem>();
                 particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -1051,39 +1018,39 @@ namespace CoastalSanctuary.Editor
                 var main = particles.main;
                 main.loop = true;
                 main.playOnAwake = false;
-                main.startLifetime = 1.1f;
-                main.startSpeed = 13f;
-                main.startSize = 0.008f;
-                main.maxParticles = 4000;
+                main.startLifetime = 1.0f;
+                main.startSpeed = 14.5f;
+                main.startSize = new ParticleSystem.MinMaxCurve(0.006f, 0.011f);
+                main.maxParticles = 4500;
                 main.simulationSpace = ParticleSystemSimulationSpace.World;
-                main.startColor = new Color(0.75f, 0.85f, 1f, 0.28f);
+                main.startColor = new Color(0.76f, 0.86f, 0.98f, 0.34f);
 
                 var emission = particles.emission;
-                emission.rateOverTime = 2800f;
+                emission.rateOverTime = 3600f;
 
                 var shape = particles.shape;
                 shape.enabled = true;
                 shape.shapeType = ParticleSystemShapeType.Box;
-                shape.scale = new Vector3(22f, 22f, 1f);
+                shape.scale = new Vector3(24f, 24f, 1f);
 
                 material = new Material(shader)
                 {
                     hideFlags = HideFlags.HideAndDontSave,
                     renderQueue = (int)RenderQueue.Transparent
                 };
+                if (material.HasProperty("_SoftStreak"))
+                    material.SetFloat("_SoftStreak", 1f);
+                if (material.HasProperty("_BaseMap"))
+                    material.SetTexture("_BaseMap", Texture2D.whiteTexture);
 
-                material.SetFloat("_Surface", 1f);
-                material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-                material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-                material.SetFloat("_ZWrite", 0f);
-                material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
                 material.SetOverrideTag("RenderType", "Transparent");
 
                 var renderer = rain.GetComponent<ParticleSystemRenderer>();
                 renderer.sharedMaterial = material;
                 renderer.renderMode = ParticleSystemRenderMode.Stretch;
-                renderer.velocityScale = 0.022f;
-                renderer.lengthScale = 1.6f;
+                renderer.velocityScale = 0.026f;
+                renderer.lengthScale = 3.8f;
+                renderer.maxParticleSize = 0.042f;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
 
@@ -1194,7 +1161,7 @@ namespace CoastalSanctuary.Editor
 
             sun.transform.rotation = Quaternion.Euler(angles);
             sun.color = color;
-            sun.intensity = intensity;
+            sun.intensity = intensity * 1000f;
         }
 
         private static void RegisterBuildScene()
@@ -1248,9 +1215,7 @@ namespace CoastalSanctuary.Editor
         [MenuItem("Coastal Sanctuary/3. Build Playtest Player")]
         public static void BuildPlaytestPlayer()
         {
-            const string outDir = "/tmp/coastal-playtest";
-            if (Directory.Exists(outDir))
-                Directory.Delete(outDir, true);
+            const string outDir = "Builds/Playtest";
             Directory.CreateDirectory(outDir);
 
             var options = new BuildPlayerOptions

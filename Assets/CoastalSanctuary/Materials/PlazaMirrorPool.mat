@@ -38,7 +38,7 @@ Material:
     - _WaveSpeed: 0.42
     m_Colors:
     - _DeepColor: {r: 0.014, g: 0.072, b: 0.128, a: 1}
-    - _HorizonTint: {r: 0.76, g: 0.5, b: 0.43999997, a: 1}
+    - _PoolHorizonTint: {r: 0.76, g: 0.5, b: 0.43999997, a: 1}
     - _ShallowColor: {r: 0.065, g: 0.285, b: 0.31, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

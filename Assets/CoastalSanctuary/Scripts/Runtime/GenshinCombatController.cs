@@ -4,6 +4,7 @@ using System.Reflection;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.HighDefinition;
 
 namespace CoastalSanctuary.Runtime
 {
@@ -651,24 +652,14 @@ namespace CoastalSanctuary.Runtime
                 return;
             }
 
-            Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
-            if (!shader) shader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (!shader) shader = Shader.Find("Sprites/Default");
+            Shader shader = Shader.Find("CoastalSanctuary/Particles");
             if (!shader) return;
 
             effectMaterial = new Material(shader) { name = "Sanctuary Starlight" };
             ownsMaterial = true;
 
-            if (effectMaterial.HasProperty("_Surface")) effectMaterial.SetFloat("_Surface", 1f);
-            if (effectMaterial.HasProperty("_SrcBlend"))
-                effectMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (effectMaterial.HasProperty("_DstBlend"))
                 effectMaterial.SetFloat("_DstBlend", (float)BlendMode.One);
-            if (effectMaterial.HasProperty("_ZWrite")) effectMaterial.SetFloat("_ZWrite", 0f);
-
-            if (effectMaterial.HasProperty("_Cull")) effectMaterial.SetFloat("_Cull", (float)CullMode.Off);
-            effectMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            effectMaterial.renderQueue = (int)RenderQueue.Transparent;
         }
 
         void SpawnEffect(int slot, float damage, int hit)
@@ -752,14 +743,14 @@ namespace CoastalSanctuary.Runtime
                     Color spark = Color.Lerp(accent, Color.white, 0.12f) * 1.65f;
                     spark.a = 1f;
                     block.SetColor("_BaseColor", spark);
-                    block.SetColor("_Color", spark);
                     renderer.SetPropertyBlock(block);
 
                     Light glow = effect.Root.AddComponent<Light>();
                     glow.type = LightType.Point;
+                    effect.Root.AddComponent<HDAdditionalLightData>();
                     glow.color = accent;
                     glow.range = 2.5f;
-                    glow.intensity = 2.2f;
+                    glow.intensity = 660f;
                     glow.shadows = LightShadows.None;
                 }
             }

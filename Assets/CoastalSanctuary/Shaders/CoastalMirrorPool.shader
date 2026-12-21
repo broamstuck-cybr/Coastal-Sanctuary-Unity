@@ -6,7 +6,7 @@ Shader "CoastalSanctuary/MirrorPool"
         _CoastNormal ("Ripple Normal", 2D) = "bump" {}
         _ShallowColor ("Shallow Teal", Color) = (0.04, 0.24, 0.28, 1)
         _DeepColor ("Deep Sapphire", Color) = (0.012, 0.068, 0.125, 1)
-        _HorizonTint ("Dusk Horizon", Color) = (0.76, 0.50, 0.44, 1)
+        _PoolHorizonTint ("Dusk Horizon", Color) = (0.76, 0.50, 0.44, 1)
         _WaveSpeed ("Wave Speed", Range(0,2)) = 0.55
         _Distortion ("Reflection Distortion", Range(0,0.08)) = 0.018
         _Mode ("0=MirrorPool 1=Waterfall", Float) = 0
@@ -16,7 +16,7 @@ Shader "CoastalSanctuary/MirrorPool"
     {
         Tags
         {
-            "RenderPipeline" = "UniversalPipeline"
+            "RenderPipeline" = "HDRenderPipeline"
             "RenderType" = "Transparent"
             "Queue" = "Transparent"
             "IgnoreProjector" = "True"
@@ -28,7 +28,7 @@ Shader "CoastalSanctuary/MirrorPool"
 
             Tags
             {
-                "LightMode" = "UniversalForwardOnly"
+                "LightMode" = "ForwardOnly"
             }
 
             Blend SrcAlpha OneMinusSrcAlpha
@@ -39,14 +39,12 @@ Shader "CoastalSanctuary/MirrorPool"
 
             HLSLPROGRAM
 
-            #pragma target 3.5
+            #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment Frag
-            #pragma multi_compile_fog
             #pragma multi_compile_instancing
 
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "CoastalHDRP.hlsl"
 
             TEXTURE2D(_ReflectionTex);
             SAMPLER(sampler_ReflectionTex);
@@ -54,6 +52,10 @@ Shader "CoastalSanctuary/MirrorPool"
             TEXTURE2D(_CoastNormal);
             SAMPLER(sampler_CoastNormal);
             float _SanctuaryWind;
+            float _SanctuaryWetness;
+            float _SanctuaryReflectionAvailable;
+            float4 _SanctuaryBossLeftFoot;
+            float4 _SanctuaryBossRightFoot;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _ReflectionTex_ST;
@@ -61,7 +63,7 @@ Shader "CoastalSanctuary/MirrorPool"
                 float4 _CoastNormal_ST;
                 float4 _ShallowColor;
                 float4 _DeepColor;
-                float4 _HorizonTint;
+                float4 _PoolHorizonTint;
                 float _WaveSpeed;
                 float _Distortion;
                 float _Mode;
@@ -81,8 +83,6 @@ Shader "CoastalSanctuary/MirrorPool"
                 float3 positionWS  : TEXCOORD0;
                 float3 normalWS    : TEXCOORD1;
                 float2 uv          : TEXCOORD2;
-                float4 screenPos   : TEXCOORD3;
-                half fogFactor     : TEXCOORD4;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -200,7 +200,48 @@ Shader "CoastalSanctuary/MirrorPool"
 
                 float wind = 0.78 + 0.62 * saturate(_SanctuaryWind * 0.57);
                 float filter = 1.0 - smoothstep(0.35, 2.6, fwidth(phaseB));
-                return ripple * wind * filter;
+                ripple = ripple * wind * filter;
+
+                // Animated concentric raindrop splash ripples when raining
+                float rainAmt = smoothstep(0.45, 0.92, _SanctuaryWetness);
+                if (rainAmt > 0.01)
+                {
+                    float2 rGrad = 0.0;
+                    [unroll]
+                    for (int ri = 0; ri < 2; ri++)
+                    {
+                        float scale = ri == 0 ? 1.55 : 2.35;
+                        float2 rUV = worldXZ * scale + float2(ri * 4.19, ri * 2.71);
+                        float2 rCell = floor(rUV);
+                        float2 rLocal = frac(rUV) - 0.5;
+                        float seed = Hash21(rCell + ri * 19.7);
+                        float2 center = (float2(seed, frac(seed * 41.7)) - 0.5) * 0.44;
+                        float2 d = rLocal - center;
+                        float dist = length(d);
+                        float life = frac(time * (1.25 + seed * 0.4) + seed * 5.3);
+                        float ring = sin((dist - life * 0.46) * 56.0);
+                        float env = exp(-abs(dist - life * 0.46) * 18.0) * (1.0 - life) * smoothstep(0.01, 0.06, dist);
+                        rGrad += (d / max(dist, 0.01)) * (ring * env * 0.24);
+                    }
+                    float distFade = 1.0 - smoothstep(0.4, 2.0, fwidth(worldXZ.x * 2.5));
+                    ripple += rGrad * rainAmt * distFade;
+                }
+                return ripple;
+            }
+
+            float3 FootWake(float3 waterWS, float4 foot, float offset)
+            {
+                float2 delta = waterWS.xz - foot.xz;
+                float radius = length(delta);
+                float contact = foot.w * (1.0 - smoothstep(0.11, 0.36, abs(waterWS.y - foot.y)));
+                float envelope = smoothstep(0.18, 0.34, radius)
+                               * (1.0 - smoothstep(0.44, 1.72, radius)) * contact;
+                float phase = radius * 13.4 - _Time.y * 5.1 + offset;
+                float aa = 1.0 - smoothstep(1.3, 3.1, fwidth(phase));
+                float slope, height;
+                sincos(phase, slope, height);
+                float crest = smoothstep(0.46, 0.96, height);
+                return float3(delta * slope / max(radius, 0.01), crest) * (aa * envelope);
             }
 
             float PoolEdgeDistance(float2 uv)
@@ -209,14 +250,12 @@ Shader "CoastalSanctuary/MirrorPool"
             }
 
             float3 SamplePlanarReflection(
-                float4 screenPos,
+                float2 screenUV,
                 float2 ripple,
                 float edgeMask,
                 float NoV
             )
             {
-                float2 screenUV = screenPos.xy / max(screenPos.w, 1e-6);
-
                 float2 borderDistance = min(screenUV, 1.0 - screenUV);
 
                 float borderMask = smoothstep(
@@ -232,7 +271,10 @@ Shader "CoastalSanctuary/MirrorPool"
                     rippleWS
                 ).xy;
 
-                rippleVS.x *= _ScreenParams.y / _ScreenParams.x;
+                rippleVS.x *= _ScreenSize.y / _ScreenSize.x;
+                #if UNITY_UV_STARTS_AT_TOP
+                    rippleVS.y = -rippleVS.y;
+                #endif
 
                 float2 distortion = rippleVS
                                   * _Distortion
@@ -266,7 +308,7 @@ Shader "CoastalSanctuary/MirrorPool"
                 float edgeMask
             )
             {
-                Light mainLight = GetMainLight();
+                CoastalLight mainLight = CoastalSun();
 
                 float3 lightDirectionWS = mainLight.direction;
                 float3 halfDirection = SafeNormalize(
@@ -306,7 +348,7 @@ Shader "CoastalSanctuary/MirrorPool"
             {
                 float time = _Time.y * _WaveSpeed;
 
-                float3 viewDirectionWS = GetWorldSpaceNormalizeViewDir(
+                float3 viewDirectionWS = CoastalViewDir(
                     input.positionWS
                 );
 
@@ -326,6 +368,14 @@ Shader "CoastalSanctuary/MirrorPool"
                 );
 
                 float2 ripple = PoolRipples(input.positionWS.xz, time);
+                float3 wake = 0;
+                UNITY_BRANCH
+                if (_SanctuaryBossLeftFoot.w > 0.0)
+                {
+                    wake = FootWake(input.positionWS, _SanctuaryBossLeftFoot, 0.0)
+                         + FootWake(input.positionWS, _SanctuaryBossRightFoot, 1.7);
+                    ripple += wake.xy * 0.31;
+                }
 
                 float3 baseNormalWS = SafeNormalize(input.normalWS);
 
@@ -348,7 +398,7 @@ Shader "CoastalSanctuary/MirrorPool"
                 float fresnel = 0.022 + 0.978 * pow(1.0 - NoV, 5.0);
 
                 float3 reflection = SamplePlanarReflection(
-                    input.screenPos,
+                    GetNormalizedScreenSpaceUV(input.positionHCS),
                     ripple,
                     edgeMask,
                     NoV
@@ -360,7 +410,7 @@ Shader "CoastalSanctuary/MirrorPool"
                     basinDepth * 0.68
                 );
 
-                Light mainLight = GetMainLight();
+                CoastalLight mainLight = CoastalSun();
 
                 float diffuse = saturate(
                     dot(normalWS, mainLight.direction)
@@ -373,19 +423,20 @@ Shader "CoastalSanctuary/MirrorPool"
 
                 float horizon = pow(1.0 - NoV, 5.0);
 
-                float3 horizonScattering = _HorizonTint.rgb
+                float3 horizonScattering = _PoolHorizonTint.rgb
                                          * horizon
                                          * 0.085;
 
-                float reflectionWeight = lerp(0.56, 0.985, sqrt(fresnel));
+                float reflectionWeight = lerp(0.56, 0.985, sqrt(fresnel)) * _SanctuaryReflectionAvailable;
 
                 float3 color = lerp(
-                    MixFog(waterBody, input.fogFactor),
+                    CoastalFog(waterBody, input.positionHCS, input.positionWS),
                     reflection,
                     reflectionWeight
                 );
 
                 color += horizonScattering;
+                color += float3(0.056, 0.126, 0.153) * saturate(wake.z) * edgeMask;
 
                 color += WaterSpecular(
                     normalWS,
@@ -625,7 +676,7 @@ Shader "CoastalSanctuary/MirrorPool"
                 color += float3(0.12, 0.23, 0.27)
                        * mist;
 
-                float3 viewDirectionWS = GetWorldSpaceNormalizeViewDir(
+                float3 viewDirectionWS = CoastalViewDir(
                     input.positionWS
                 );
 
@@ -675,19 +726,13 @@ Shader "CoastalSanctuary/MirrorPool"
                 UNITY_TRANSFER_INSTANCE_ID(input, output);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
-                VertexPositionInputs positions = GetVertexPositionInputs(
-                    input.positionOS.xyz
-                );
-
-                output.positionHCS = positions.positionCS;
-                output.positionWS = positions.positionWS;
+                output.positionWS = CoastalObjectToWorld(input.positionOS.xyz);
+                output.positionHCS = CoastalWorldToHClip(output.positionWS);
                 output.normalWS = TransformObjectToWorldNormal(
                     input.normalOS
                 );
 
                 output.uv = input.uv;
-                output.screenPos = ComputeScreenPos(positions.positionCS);
-                output.fogFactor = ComputeFogFactor(positions.positionCS.z);
 
                 return output;
             }
@@ -707,7 +752,7 @@ Shader "CoastalSanctuary/MirrorPool"
                 else
                 {
                     surface = ShadeWaterfall(input);
-                    surface.rgb = MixFog(surface.rgb, input.fogFactor);
+                    surface.rgb = CoastalFog(surface.rgb, input.positionHCS, input.positionWS);
                 }
 
                 return half4(surface.rgb, surface.a);

@@ -9,6 +9,7 @@ namespace CoastalSanctuary.Runtime
     public class SanctuaryPlaytestCapture : MonoBehaviour
     {
         private string outputDir;
+        private int captured;
 
         private void Start()
         {
@@ -104,19 +105,32 @@ namespace CoastalSanctuary.Runtime
             {
                 boss.StartMode(GameModeType.WorldBoss, 0, 0, StageDifficulty.Normal, 1);
                 for (int i = 0; i < 16; i++) yield return null;
+                // WHY: A fixed count of GPU frames can miss the entire cast on an integrated GPU.
+                int previousRate = Time.captureFramerate;
+                Time.captureFramerate = 30;
+                var caster = combat.GetComponentInChildren<Animator>();
                 combat.TriggerSkill(1);
                 boss.ApplyPlayerAttack(combat.transform.position + combat.transform.forward * 2f, 8f, 120f, false, true);
                 Vector3 basePos = combat.transform.position;
                 cam.transform.position = basePos + new Vector3(-5.5f, 3.8f, -6.5f);
                 cam.transform.LookAt(basePos + new Vector3(0f, 1.8f, 5.5f));
                 cam.fieldOfView = 48f;
-                for (int i = 0; i < 8; i++) yield return null;
-                yield return new WaitForEndOfFrame();
+                for (int i = 0; i < 24; i++)
+                {
+                    yield return new WaitForEndOfFrame();
+                    if (!caster || !caster.isInitialized) continue;
+                    var state = caster.GetCurrentAnimatorStateInfo(0);
+                    if (state.IsName("SkillQ") && state.normalizedTime >= .28f) break;
+                }
+                Time.captureFramerate = previousRate;
                 CaptureFile("07-playmode-boss2204-combat.png");
             }
 
-            Debug.Log("[PLAYTEST_CAPTURE] Saved all v3 Play Mode screenshots to " + outputDir);
-            Application.Quit(0);
+            if (captured == 7)
+                Debug.Log("[PLAYTEST_CAPTURE] Saved 7 Play Mode screenshots to " + outputDir);
+            else
+                Debug.LogError($"[PLAYTEST_CAPTURE] Saved {captured} of 7 Play Mode screenshots.");
+            Application.Quit(captured == 7 ? 0 : 1);
         }
 
         private void CaptureFile(string name)
@@ -125,6 +139,7 @@ namespace CoastalSanctuary.Runtime
             Texture2D tex = ScreenCapture.CaptureScreenshotAsTexture();
             if (tex == null) return;
             File.WriteAllBytes(full, tex.EncodeToPNG());
+            captured++;
             Destroy(tex);
         }
     }

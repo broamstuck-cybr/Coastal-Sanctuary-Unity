@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.Rendering.Universal;
+using UnityEngine.Rendering.HighDefinition;
 
 namespace CoastalSanctuary.Runtime
 {
@@ -139,11 +139,10 @@ namespace CoastalSanctuary.Runtime
         private float[] lanternStrength;
         private Material[] runtimeWater;
         private Material runtimeSky;
-        private Material previousSky;
         private VolumeProfile runtimeProfile;
         private Bloom bloom;
         private ColorAdjustments grading;
-        private Tonemapping tonemapping;
+        private Fog fog;
         private Transform effectsRoot;
         private ParticleSystem rain, snow, petals, fireflies;
         private ParticleSystem[] falls;
@@ -266,13 +265,12 @@ namespace CoastalSanctuary.Runtime
             for (int i = 0; i < count; i++)
             {
                 Light l = Lanterns[i];
-                lanternStrength[i] = l ? Mathf.Max(1.6f, l.intensity) : 0f;
+                lanternStrength[i] = l ? l.intensity : 0f;
             }
         }
 
         private void PrepareRuntimeMaterials()
         {
-            previousSky = RenderSettings.skybox;
             if (SkyMaterial)
             {
                 runtimeSky = new Material(SkyMaterial)
@@ -280,7 +278,6 @@ namespace CoastalSanctuary.Runtime
                     name = "Afterlight • Runtime Sky",
                     hideFlags = HideFlags.DontSave
                 };
-                RenderSettings.skybox = runtimeSky;
             }
 
             int count = WaterMaterials == null ? 0 : WaterMaterials.Length;
@@ -334,18 +331,11 @@ namespace CoastalSanctuary.Runtime
             }
 
             if (!profile) return;
-            if (!profile.TryGet(out bloom))
-                bloom = profile.Add<Bloom>(true);
-            if (!profile.TryGet(out grading))
-                grading = profile.Add<ColorAdjustments>(true);
-            if (!profile.TryGet(out tonemapping))
-                tonemapping = profile.Add<Tonemapping>(true);
-
-            bloom.active = true;
-            grading.active = true;
-            tonemapping.active = true;
-            tonemapping.mode.Override(TonemappingMode.ACES);
-            bloom.highQualityFiltering.Override(true);
+            profile.TryGet(out bloom);
+            profile.TryGet(out grading);
+            profile.TryGet(out fog);
+            if (runtimeSky && profile.TryGet(out AfterlightSky sky))
+                sky.skyMaterial.Override(runtimeSky);
         }
 
         private void Update()
@@ -456,42 +446,30 @@ namespace CoastalSanctuary.Runtime
                 float pitch = 4.5f + Mathf.Abs(altitude) * 61f;
                 // WHY: Match the authored sunset on the spire side at 16:48.
                 float yaw = 124f - hour * 15f;
-                SunLight.type = LightType.Directional;
                 SunLight.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
                 SunLight.color = Color.Lerp(sunColor, Color.white, lightning);
                 SunLight.intensity =
-                    Mathf.Lerp(.32f, 2.48f, day) *
-                    current.sun * (1f - twilight * .14f) + lightning * 3.8f;
+                    Mathf.Lerp(320f, 2480f, day) *
+                    current.sun * (1f - twilight * .14f) + lightning * 3800f;
                 SunLight.shadowStrength = Mathf.Lerp(.58f, .88f, day)
                                           * (1f - clouds * .22f);
                 RenderSettings.sun = SunLight;
                 sunDirection = -SunLight.transform.forward;
             }
 
-            RenderSettings.fog = true;
-            RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogDensity =
-                (.0042f + current.mist * .0037f + night * .0015f)
-                * FogMultiplier;
-            RenderSettings.fogColor = Color.Lerp(
-                horizon, sky, .48f + clouds * .22f);
-            RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor =
-                sky * (.72f + current.glow * .14f);
-            RenderSettings.ambientEquatorColor =
-                Color.Lerp(horizon, sky, .36f) * .62f;
-            RenderSettings.ambientGroundColor =
-                Color.Lerp(new Color(.032f, .042f, .092f),
-                    new Color(.12f, .13f, .20f), day);
-            RenderSettings.reflectionIntensity =
-                .52f + day * .39f + current.wet * .16f;
+            if (fog != null)
+            {
+                // WHY: HDRP stores the reciprocal of extinction in metres.
+                float density = (.45f + current.mist * .55f + night * .18f) * FogMultiplier;
+                fog.enabled.Override(density > 0f);
+                fog.meanFreePath.Override(200f / Mathf.Max(.001f, density));
+                fog.albedo.Override(Color.Lerp(new Color(.96f, .93f, .9f),
+                    new Color(.78f, .86f, .94f), clouds));
+            }
 
             Material skyMat = runtimeSky ? runtimeSky : SkyMaterial;
             if (skyMat)
             {
-                if (RenderSettings.skybox != skyMat)
-                    RenderSettings.skybox = skyMat;
-
                 if (skyMat.HasProperty(SkyTint))
                     skyMat.SetColor(SkyTint,
                         Color.Lerp(new Color(.31f, .37f, .53f),
@@ -570,8 +548,8 @@ namespace CoastalSanctuary.Runtime
                 bloom.threshold.Override(.98f);
                 bloom.scatter.Override(.62f);
                 bloom.intensity.Override(
-                    .30f + twilight * .15f + night * .18f +
-                    current.glow * .21f);
+                    .20f + twilight * .05f + night * .07f +
+                    current.glow * .09f);
                 bloom.tint.Override(Color.Lerp(
                     new Color(1f, .92f, .82f), new Color(1f, .82f, .64f), twilight * .55f));
             }
@@ -596,28 +574,15 @@ namespace CoastalSanctuary.Runtime
 
         private Material MakeParticleMaterial(bool leaf)
         {
-            Shader shader = Shader.Find(
-                "Universal Render Pipeline/Particles/Unlit");
-            if (!shader) shader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (!ParticleMaterialTemplate && !shader) return null;
-
-            Material mat = ParticleMaterialTemplate
+            Shader shader = Shader.Find("CoastalSanctuary/Particles");
+            if (!shader) return null;
+            Material mat = ParticleMaterialTemplate && ParticleMaterialTemplate.shader == shader
                 ? new Material(ParticleMaterialTemplate)
                 : new Material(shader);
 
             mat.name = leaf ? "Afterlight • Petal Silk" : "Afterlight • Soft Spray";
             mat.hideFlags = HideFlags.DontSave;
-            mat.SetFloat("_Surface", 1f);
-            mat.SetFloat("_Blend", 0f);
-            mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            mat.SetFloat("_ZWrite", 0f);
-            mat.SetFloat("_Cull", (float)CullMode.Off);
-            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
-            mat.SetOverrideTag("RenderType", "Transparent");
-            mat.renderQueue = (int)RenderQueue.Transparent;
-            if (mat.HasProperty(BaseColor)) mat.SetColor(BaseColor, Color.white);
+            mat.SetColor(BaseColor, Color.white);
 
             const int size = 64;
             Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
@@ -658,8 +623,7 @@ namespace CoastalSanctuary.Runtime
             }
             tex.SetPixels(pixels);
             tex.Apply(false, true);
-            mat.mainTexture = tex;
-            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            mat.SetTexture("_BaseMap", tex);
             if (leaf) petalTexture = tex;
             else softTexture = tex;
             return mat;
@@ -767,14 +731,18 @@ namespace CoastalSanctuary.Runtime
             if (FollowTarget) effectsRoot.position = FollowTarget.position;
             else if (Camera.main) effectsRoot.position = Camera.main.transform.position;
 
+            Material rainMat = new Material(softMaterial) { hideFlags = HideFlags.DontSave };
+            if (rainMat.HasProperty("_SoftStreak")) rainMat.SetFloat("_SoftStreak", 1f);
+            if (rainMat.HasProperty("_BaseMap")) rainMat.SetTexture("_BaseMap", Texture2D.whiteTexture);
             rain = MakeSystem("01 • Rain Streaks", effectsRoot,
-                Vector3.up * 9f, new Vector3(24f, 3f, 24f),
-                1300, 1.15f, .035f,
-                new Color(.69f, .85f, 1f, .58f), softMaterial);
+                Vector3.up * 10f, new Vector3(26f, 4f, 26f),
+                2400, 1.0f, .009f,
+                new Color(.76f, .86f, .98f, .30f), rainMat);
             var rainRenderer = rain.GetComponent<ParticleSystemRenderer>();
             rainRenderer.renderMode = ParticleSystemRenderMode.Stretch;
-            rainRenderer.lengthScale = 2.8f;
-            rainRenderer.velocityScale = .045f;
+            rainRenderer.lengthScale = 3.6f;
+            rainRenderer.velocityScale = .024f;
+            rainRenderer.maxParticleSize = .045f;
 
             snow = MakeSystem("02 • Coastal Snowfall", effectsRoot,
                 Vector3.up * 7f, new Vector3(23f, 6f, 23f),
@@ -840,7 +808,7 @@ namespace CoastalSanctuary.Runtime
 
             float wind = current.wind;
             float density = ParticleDensity;
-            Rate(rain, current.rain * 920f * density);
+            Rate(rain, current.rain * 1800f * density);
             Rate(snow, current.snow * 87f * density);
             Rate(petals, current.petals * 38f * density);
             Rate(fireflies, (NightAmount * 15f + current.glow * 19f) * density);
@@ -852,9 +820,6 @@ namespace CoastalSanctuary.Runtime
 
         private void OnDestroy()
         {
-            if (runtimeSky && RenderSettings.skybox == runtimeSky)
-                RenderSettings.skybox = previousSky;
-
             if (runtimeWater != null)
             {
                 if (WaterRenderers != null && WaterMaterials != null)

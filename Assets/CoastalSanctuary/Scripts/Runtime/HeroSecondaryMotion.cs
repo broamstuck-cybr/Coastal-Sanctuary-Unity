@@ -3,49 +3,67 @@ using UnityEngine;
 
 namespace CoastalSanctuary.Runtime
 {
+    /// <summary>
+    /// Hierarchical Verlet SpringBone secondary physics with body/thigh/torso/head capsule colliders.
+    /// Automatically defers to native UniVRM SpringBones on .vrm heroes and avoids overriding
+    /// core Animator limb poses so zero shoulder/skirt pinching or dual-script fighting occurs.
+    /// </summary>
     [DisallowMultipleComponent]
     public sealed class HeroSecondaryMotion : MonoBehaviour
     {
-        private sealed class SpringBone
+        private sealed class BodyCollider
         {
             public Transform bone;
-            public Vector3 angles;
-            public Vector3 velocity;
-            public float response;
-            public float amplitude;
-            public float phase;
+            public Vector3 localOffset;
+            public float radius;
+            public bool forHair;
+            public bool forSkirt;
         }
 
-        private sealed class Limb
+        private sealed class SpringChainNode
         {
-            public Transform shoulder, upperArm, forearm, thigh, knee, foot;
-            public Vector3 ankle;
-            public Quaternion sole;
-            public float side;
-
-            public bool Complete => shoulder && upperArm && forearm && thigh && knee && foot;
+            public Transform bone;
+            public Transform child;
+            public Vector3 localDir;        // Normalized rest bone direction in bone-local space
+            public Quaternion localRest;    // Rest localRotation before physics delta
+            public float boneLength;
+            public float stiffness;
+            public float drag;
+            public float gravity;
+            public float maxAngleDeg;
+            public float phase;
+            public bool isHair;
+            public bool isSkirt;
+            public bool isThighParented;    // Already follows UpperLeg directly; clamp gently
+            public Vector3 currTipWS;
+            public Vector3 prevTipWS;
+            public bool initialized;
         }
 
         private static readonly string[] HairTokens = { "hair", "bang", "ponytail", "twin", "braid", "strand" };
         private static readonly string[] ClothTokens = { "skirt", "silk", "chiffon", "ribbon", "cape", "sleeve", "cloth", "sash", "tail", "coat" };
-        private static readonly int Locomotion = Animator.StringToHash("Locomotion");
-        private static readonly int Speed = Animator.StringToHash("Speed");
-        private static readonly int Grounded = Animator.StringToHash("Grounded");
 
-        private readonly List<SpringBone> springs = new();
-        private readonly List<(Transform bone, Quaternion rotation)> offsets = new();
-        private Animator animator;
-        private GenshinCombatController combat;
-        private Transform hips;
-        private Limb left, right;
-        private Vector3 lastPos, hipRest;
-        private float lastYaw, guard;
-        private bool movedHips;
+        private readonly List<SpringChainNode> chains = new();
+        private readonly List<BodyCollider> colliders = new();
+        private readonly List<(Transform bone, Quaternion rotation)> savedRotations = new();
+
+        private bool deferToVrm;
+        private Vector3 lastRootPos;
+        private bool hasLastPos;
 
         private void Awake()
         {
-            animator = GetComponent<Animator>();
-            combat = GetComponentInParent<GenshinCombatController>();
+            // Native UniVRM .vrm heroes already carry authored SpringBones & colliders.
+            foreach (var comp in GetComponentsInChildren<Component>(true))
+            {
+                if (!comp) continue;
+                string typeName = comp.GetType().Name;
+                if (typeName.Contains("VRMSpringBone") || typeName.Contains("Vrm10Instance") || typeName.Contains("SpringBone"))
+                {
+                    deferToVrm = true;
+                    return;
+                }
+            }
 
             var bones = new Dictionary<string, Transform>();
             foreach (var renderer in GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -54,70 +72,104 @@ namespace CoastalSanctuary.Runtime
                 {
                     if (!bone || bones.ContainsKey(bone.name)) continue;
                     bones.Add(bone.name, bone);
-                    CacheSpring(bone);
                 }
             }
 
-            Transform Find(string name) => bones.TryGetValue("J_Bip_" + name, out var bone) ? bone : null;
-            Limb Bind(string prefix, float side)
-            {
-                var limb = new Limb
-                {
-                    shoulder = Find(prefix + "Shoulder"),
-                    upperArm = Find(prefix + "UpperArm"),
-                    forearm = Find(prefix + "LowerArm"),
-                    thigh = Find(prefix + "UpperLeg"),
-                    knee = Find(prefix + "LowerLeg"),
-                    foot = Find(prefix + "Foot"),
-                    side = side
-                };
-                if (limb.Complete)
-                {
-                    limb.ankle = transform.InverseTransformPoint(limb.foot.position);
-                    limb.sole = Quaternion.Inverse(transform.rotation) * limb.foot.rotation;
-                }
-                return limb;
-            }
+            BuildColliders(bones);
 
-            hips = Find("C_Hips");
-            left = Bind("L_", -1f);
-            right = Bind("R_", 1f);
+            // Cache secondary chains in hierarchy order (parents before children!)
+            var ordered = new List<Transform>(bones.Values);
+            ordered.Sort((a, b) => GetDepth(a).CompareTo(GetDepth(b)));
+
+            foreach (Transform bone in ordered)
+                CacheNode(bone);
         }
 
-        private void OnEnable()
+        private int GetDepth(Transform t)
         {
-            lastPos = transform.position;
-            lastYaw = transform.eulerAngles.y;
-            guard = 0f;
-            foreach (SpringBone spring in springs)
-                spring.angles = spring.velocity = Vector3.zero;
+            int d = 0;
+            while (t && t != transform) { d++; t = t.parent; }
+            return d;
         }
 
-        private void CacheSpring(Transform bone)
+        private void BuildColliders(Dictionary<string, Transform> bones)
+        {
+            void Add(string name, Vector3 offset, float radius, bool hair, bool skirt)
+            {
+                if (bones.TryGetValue(name, out var b) && b)
+                    colliders.Add(new BodyCollider { bone = b, localOffset = offset, radius = radius, forHair = hair, forSkirt = skirt });
+            }
+
+            // Head & torso colliders prevent hair from sinking through face/shoulders
+            Add("J_Bip_C_Head", new Vector3(0f, 0.08f, 0f), 0.125f, true, false);
+            Add("J_Bip_C_Neck", new Vector3(0f, 0.02f, 0f), 0.075f, true, false);
+            Add("J_Bip_C_UpperChest", new Vector3(0f, 0.04f, 0f), 0.135f, true, false);
+            Add("J_Bip_C_Chest", new Vector3(0f, 0.02f, 0f), 0.13f, true, true);
+
+            // Pelvis + thigh + lower-leg colliders push skirt panels smoothly outward (zero pinching/clipping!)
+            Add("J_Bip_C_Hips", new Vector3(0f, -0.02f, 0f), 0.135f, false, true);
+            for (int i = 0; i < 2; i++)
+            {
+                string s = i == 0 ? "L_" : "R_";
+                Add("J_Bip_" + s + "UpperLeg", new Vector3(0f, -0.05f, 0f), 0.115f, false, true);
+                Add("J_Bip_" + s + "UpperLeg", new Vector3(0f, -0.18f, 0f), 0.105f, false, true);
+                Add("J_Bip_" + s + "UpperLeg", new Vector3(0f, -0.30f, 0f), 0.095f, false, true);
+                Add("J_Bip_" + s + "LowerLeg", new Vector3(0f, -0.10f, 0f), 0.082f, false, true);
+                Add("J_Bip_" + s + "UpperArm", new Vector3(0f, -0.05f, 0f), 0.065f, true, false);
+            }
+        }
+
+        private void CacheNode(Transform bone)
         {
             string name = bone.name.ToLowerInvariant();
             bool hair = HasAny(name, HairTokens);
-            if ((!hair && !HasAny(name, ClothTokens)) || name.EndsWith("_end")
-                || name.Contains("root") || bone.GetComponent<Rigidbody>()) return;
+            bool cloth = HasAny(name, ClothTokens);
+            if ((!hair && !cloth) || name.EndsWith("_end") || name.Contains("root") || bone.GetComponent<Rigidbody>())
+                return;
 
-            int depth = 0;
-            Transform root = bone;
-            while (root.parent && root.parent != transform
-                && HasAny(root.parent.name.ToLowerInvariant(), hair ? HairTokens : ClothTokens))
+            // Find primary child bone along the chain (or synthesize a short tip)
+            Transform child = bone.childCount > 0 ? bone.GetChild(0) : null;
+            Vector3 localDir;
+            float length;
+            if (child && child.localPosition.sqrMagnitude > 0.00001f)
             {
-                root = root.parent;
-                depth++;
+                localDir = child.localPosition.normalized;
+                length = child.localPosition.magnitude;
+            }
+            else
+            {
+                localDir = Vector3.down;
+                length = 0.09f;
             }
 
-            // WHY: Adjacent gown panels share a breeze. Tips lag the waistband without multiplying the full bend at every joint.
-            float lateral = transform.InverseTransformPoint(root.position).x;
-            float strength = hair ? 0.65f : name.Contains("skirt") ? 0.34f : 0.52f;
-            springs.Add(new SpringBone
+            // Detect if parent chain belongs to UpperLeg (Roxie J_Sec_*_SkirtFront/Back are thigh-parented!)
+            bool thighParented = false;
+            Transform p = bone.parent;
+            while (p && p != transform)
+            {
+                if (p.name.Contains("UpperLeg")) { thighParented = true; break; }
+                p = p.parent;
+            }
+
+            bool skirt = name.Contains("skirt") || name.Contains("silk") || name.Contains("chiffon");
+            bool sleeve = name.Contains("sleeve");
+            bool ribbon = name.Contains("ribbon") || name.Contains("sash") || name.Contains("cape");
+
+            chains.Add(new SpringChainNode
             {
                 bone = bone,
-                response = (hair ? 0.17f : 0.23f) + depth * 0.035f,
-                amplitude = strength / (1f + depth * 0.65f),
-                phase = lateral * 2.8f - depth * 0.45f
+                child = child,
+                localDir = localDir,
+                localRest = bone.localRotation,
+                boneLength = Mathf.Clamp(length, 0.04f, 0.35f),
+                isHair = hair,
+                isSkirt = skirt || ribbon,
+                isThighParented = thighParented,
+                stiffness = thighParented ? 0.58f : hair ? 0.34f : skirt ? 0.42f : sleeve ? 0.48f : 0.28f,
+                drag = hair ? 0.42f : skirt ? 0.48f : 0.38f,
+                gravity = hair ? 0.18f : skirt ? 0.24f : 0.14f,
+                maxAngleDeg = thighParented ? 12f : sleeve ? 22f : skirt ? 28f : ribbon ? 36f : 32f,
+                phase = transform.InverseTransformPoint(bone.position).x * 3.1f + bone.GetSiblingIndex() * 0.55f
             });
         }
 
@@ -128,118 +180,118 @@ namespace CoastalSanctuary.Runtime
             return false;
         }
 
+        private void OnEnable()
+        {
+            hasLastPos = false;
+            foreach (var c in chains) c.initialized = false;
+        }
+
         private void Update() => RestorePose();
         private void OnDisable() => RestorePose();
 
         private void RestorePose()
         {
-            foreach (var (bone, rotation) in offsets)
+            foreach (var (bone, rotation) in savedRotations)
                 if (bone) bone.localRotation = rotation;
-            offsets.Clear();
-            if (movedHips && hips) hips.localPosition = hipRest;
-            movedHips = false;
-        }
-
-        private void Rotate(Transform bone, Quaternion rotation)
-        {
-            offsets.Add((bone, bone.localRotation));
-            bone.rotation = rotation * bone.rotation;
+            savedRotations.Clear();
         }
 
         private void LateUpdate()
         {
-            float dt = Mathf.Min(Time.deltaTime, 0.05f);
-            Vector3 displacement = transform.position - lastPos;
-            float yaw = transform.eulerAngles.y;
-            float turn = Mathf.DeltaAngle(lastYaw, yaw);
-            lastPos = transform.position;
-            lastYaw = yaw;
-            Vector3 velocity = dt > 0f && displacement.sqrMagnitude < 1f
-                ? transform.InverseTransformDirection(displacement) / dt : Vector3.zero;
-            float lag = dt > 0f && Mathf.Abs(turn) < 75f ? Mathf.Clamp(turn / dt, -320f, 320f) : 0f;
+            if (deferToVrm || chains.Count == 0) return;
 
-            ApplyStance(dt);
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            if (dt <= 0.0001f) return;
+
+            Vector3 rootPos = transform.position;
+            Vector3 rootVel = hasLastPos ? (rootPos - lastRootPos) / dt : Vector3.zero;
+            lastRootPos = rootPos;
+            hasLastPos = true;
+            if (rootVel.sqrMagnitude > 64f) // Reset on teleport
+            {
+                foreach (var c in chains) c.initialized = false;
+                rootVel = Vector3.zero;
+            }
 
             float t = Time.time;
-            float drag = Mathf.Clamp(velocity.z * 1.65f, -7f, 13f);
-            float lateral = Mathf.Clamp(-velocity.x * 1.35f + lag * 0.026f, -10f, 10f);
-            Quaternion frame = transform.rotation;
-            Quaternion inverse = Quaternion.Inverse(frame);
-            foreach (SpringBone spring in springs)
+            Vector3 breeze = new Vector3(
+                Mathf.Sin(t * 1.15f) * 0.16f + 0.06f,
+                0f,
+                Mathf.Cos(t * 0.87f) * 0.12f);
+
+            foreach (var node in chains)
             {
-                if (!spring.bone) continue;
-                float wave = Mathf.Sin(t * 1.62f + spring.phase);
-                Vector3 target = new Vector3(
-                    drag + 1.9f * wave,
-                    lag * -0.009f,
-                    lateral + 2.4f * Mathf.Cos(t * 1.28f + spring.phase) + 0.8f * wave) * spring.amplitude;
-                if (dt > 0f)
-                    spring.angles = Vector3.SmoothDamp(spring.angles, target, ref spring.velocity,
-                        spring.response, 70f, dt);
+                if (!node.bone) continue;
+                Transform bone = node.bone;
+                Quaternion animatedLocal = bone.localRotation;
+                savedRotations.Add((bone, animatedLocal));
 
-                // WHY: Silk, HairWave and Skirt joints have different local axes.
-                Rotate(spring.bone, frame * Quaternion.Euler(spring.angles) * inverse);
+                Vector3 headWS = bone.position;
+                Vector3 parentRestDirWS = (bone.parent ? bone.parent.rotation : transform.rotation)
+                    * animatedLocal * node.localDir;
+                if (parentRestDirWS.sqrMagnitude < 0.0001f) parentRestDirWS = Vector3.down;
+                parentRestDirWS.Normalize();
+
+                Vector3 idealTipWS = headWS + parentRestDirWS * node.boneLength;
+
+                if (!node.initialized)
+                {
+                    node.currTipWS = idealTipWS;
+                    node.prevTipWS = idealTipWS;
+                    node.initialized = true;
+                }
+
+                // Gentle outward flare for thigh-parented skirt panels so they never crush inward
+                Vector3 velocity = (node.currTipWS - node.prevTipWS) * (1f - node.drag);
+                node.prevTipWS = node.currTipWS;
+
+                float wave = Mathf.Sin(t * 1.65f + node.phase) * 0.045f;
+                Vector3 extForce = (Vector3.down * node.gravity + breeze * (node.isHair ? 0.85f : 0.45f)
+                    - rootVel * 0.14f + transform.right * wave) * (dt * dt * 18f);
+
+                Vector3 nextTipWS = node.currTipWS + velocity
+                    + (idealTipWS - node.currTipWS) * node.stiffness
+                    + extForce;
+
+                // Push strictly outside body/thigh/head sphere colliders
+                if (!node.isThighParented)
+                {
+                    for (int i = 0; i < colliders.Count; i++)
+                    {
+                        var col = colliders[i];
+                        if (!col.bone) continue;
+                        if (node.isHair && !col.forHair) continue;
+                        if (node.isSkirt && !col.forSkirt) continue;
+                        if (!node.isHair && !node.isSkirt) continue;
+
+                        Vector3 centerWS = col.bone.TransformPoint(col.localOffset);
+                        Vector3 diff = nextTipWS - centerWS;
+                        float minDist = col.radius;
+                        float sqr = diff.sqrMagnitude;
+                        if (sqr < minDist * minDist && sqr > 0.000001f)
+                        {
+                            nextTipWS = centerWS + diff.normalized * minDist;
+                        }
+                    }
+                }
+
+                // Re-project to exact bone length
+                Vector3 targetDirWS = nextTipWS - headWS;
+                if (targetDirWS.sqrMagnitude < 0.00001f) targetDirWS = parentRestDirWS;
+                targetDirWS.Normalize();
+
+                // Clamp angular deviation from animated rest pose to prevent twisting/pinching
+                float angle = Vector3.Angle(parentRestDirWS, targetDirWS);
+                if (angle > node.maxAngleDeg)
+                {
+                    targetDirWS = Vector3.Slerp(parentRestDirWS, targetDirWS, node.maxAngleDeg / angle);
+                }
+
+                node.currTipWS = headWS + targetDirWS * node.boneLength;
+
+                Quaternion swing = Quaternion.FromToRotation(parentRestDirWS, targetDirWS);
+                bone.rotation = swing * bone.rotation;
             }
-        }
-
-        private void ApplyStance(float dt)
-        {
-            if (!hips || !left.Complete || !right.Complete || !animator || !animator.isActiveAndEnabled
-                || !animator.runtimeAnimatorController || !animator.isInitialized) return;
-
-            bool armed = combat && combat.ActiveMode == GameScreenMode.Play
-                && (combat.WeaponVisible || (combat.BossDirector && combat.BossDirector.IsActive));
-            guard = Mathf.MoveTowards(guard, armed ? 1f : 0f, dt * 4f);
-
-            float weight = animator.GetCurrentAnimatorStateInfo(0).shortNameHash == Locomotion ? 1f : 0f;
-            if (animator.IsInTransition(0))
-            {
-                float next = animator.GetNextAnimatorStateInfo(0).shortNameHash == Locomotion ? 1f : 0f;
-                weight = Mathf.Lerp(weight, next, animator.GetAnimatorTransitionInfo(0).normalizedTime);
-            }
-            if (weight <= 0f || !animator.GetBool(Grounded)) return;
-            weight *= 1f - Mathf.SmoothStep(0f, 1f, animator.GetFloat(Speed) * 4f);
-            if (weight <= 0f) return;
-
-            Vector3 across = transform.TransformDirection((right.ankle - left.ankle).normalized);
-            Vector3 forward = Vector3.Cross(across, transform.up).normalized;
-            hipRest = hips.localPosition;
-            movedHips = true;
-            hips.position -= transform.up * ((0.007f + guard * 0.026f) * weight);
-            PoseSide(left, across, forward, weight);
-            PoseSide(right, across, forward, weight);
-        }
-
-        private void PoseSide(Limb limb, Vector3 across, Vector3 forward, float weight)
-        {
-            float side = limb.side;
-            float drop = Mathf.Lerp(side < 0f ? 3f : 1.5f, -1f, guard);
-            Rotate(limb.shoulder, Quaternion.AngleAxis(-side * drop * weight, forward));
-            Rotate(limb.upperArm, Quaternion.AngleAxis(-guard * (side < 0f ? 18f : 7f) * weight, across));
-            Rotate(limb.forearm, Quaternion.AngleAxis(-(3f + guard * (side < 0f ? 11f : 24f)) * weight, across));
-
-            // WHY: The generic idle clip sways the pelvis. Pin each ankle in character space while leaving the controller and attack clips untouched.
-            Vector3 goal = transform.TransformPoint(limb.ankle)
-                + side * (across * (0.033f + guard * 0.035f) - forward * (0.022f + guard * 0.055f));
-            Vector3 upper = limb.knee.position - limb.thigh.position;
-            float lower = Vector3.Distance(limb.knee.position, limb.foot.position);
-            Vector3 axis = goal - limb.thigh.position;
-            float reach = Mathf.Clamp(axis.magnitude, Mathf.Abs(upper.magnitude - lower) + 0.0001f,
-                upper.magnitude + lower - 0.0001f);
-            axis.Normalize();
-            float along = (reach * reach + upper.sqrMagnitude - lower * lower) / (2f * reach);
-            float bend = Mathf.Sqrt(Mathf.Max(0f, upper.sqrMagnitude - along * along));
-            Vector3 pole = Vector3.ProjectOnPlane(forward + across * (side * 0.16f), axis).normalized;
-            Vector3 thighGoal = axis * along + pole * bend;
-            Quaternion thighTurn = Quaternion.FromToRotation(upper, thighGoal);
-            Quaternion kneeTurn = Quaternion.FromToRotation(thighTurn * (limb.foot.position - limb.knee.position),
-                axis * reach - thighGoal);
-            Quaternion sole = Quaternion.AngleAxis(side * (5f + guard * 4f), transform.up)
-                * transform.rotation * limb.sole;
-            Quaternion footGoal = Quaternion.Slerp(limb.foot.rotation, sole, weight);
-            Rotate(limb.thigh, Quaternion.Slerp(Quaternion.identity, thighTurn, weight));
-            Rotate(limb.knee, Quaternion.Slerp(Quaternion.identity, kneeTurn, weight));
-            Rotate(limb.foot, footGoal * Quaternion.Inverse(limb.foot.rotation));
         }
     }
 }

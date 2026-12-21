@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.HighDefinition;
 
 namespace CoastalSanctuary.Runtime
 {
@@ -79,49 +80,34 @@ namespace CoastalSanctuary.Runtime
 
         private void CreateSharedMaterials()
         {
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit")
-                ?? Shader.Find("Sprites/Default")
-                ?? Shader.Find("Hidden/InternalErrorShader");
-            Shader part = Shader.Find("Universal Render Pipeline/Particles/Unlit")
-                ?? Shader.Find("Sprites/Default")
-                ?? unlit;
-
-            glowGoldMat = GlowGoldTemplate ? new Material(GlowGoldTemplate) : MakeAdditive(unlit, new Color(1f, 0.78f, 0.34f, 0.65f));
-            glowSapphireMat = GlowSapphireTemplate ? new Material(GlowSapphireTemplate) : MakeAdditive(unlit, new Color(0.28f, 0.78f, 1f, 0.56f));
+            Shader part = Shader.Find("CoastalSanctuary/Particles");
+            glowGoldMat = GlowGoldTemplate ? new Material(GlowGoldTemplate) : MakeGlow(part, new Color(1f, 0.78f, 0.34f, 0.65f));
+            glowSapphireMat = GlowSapphireTemplate ? new Material(GlowSapphireTemplate) : MakeGlow(part, new Color(0.28f, 0.78f, 1f, 0.56f));
             if (SoftParticleTex)
             {
-                if (glowGoldMat.HasProperty("_BaseMap")) glowGoldMat.SetTexture("_BaseMap", SoftParticleTex);
-                if (glowSapphireMat.HasProperty("_BaseMap")) glowSapphireMat.SetTexture("_BaseMap", SoftParticleTex);
+                glowGoldMat.SetTexture("_BaseMap", SoftParticleTex);
+                glowSapphireMat.SetTexture("_BaseMap", SoftParticleTex);
             }
 
-            if (GullBodyTemplate) gullBodyMat = new Material(GullBodyTemplate);
-            else
-            {
-                gullBodyMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? unlit);
-                if (gullBodyMat.HasProperty("_BaseColor")) gullBodyMat.SetColor("_BaseColor", new Color(0.95f, 0.96f, 0.98f));
-                if (gullBodyMat.HasProperty("_Smoothness")) gullBodyMat.SetFloat("_Smoothness", 0.25f);
-            }
-
-            if (GullTipTemplate) gullTipMat = new Material(GullTipTemplate);
-            else
-            {
-                gullTipMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? unlit);
-                if (gullTipMat.HasProperty("_BaseColor")) gullTipMat.SetColor("_BaseColor", new Color(0.18f, 0.22f, 0.29f));
-                if (gullTipMat.HasProperty("_Smoothness")) gullTipMat.SetFloat("_Smoothness", 0.18f);
-            }
+            gullBodyMat = GullBodyTemplate ? new Material(GullBodyTemplate)
+                : MakeFeathers(new Color(0.95f, 0.96f, 0.98f), 0.25f);
+            gullTipMat = GullTipTemplate ? new Material(GullTipTemplate)
+                : MakeFeathers(new Color(0.18f, 0.22f, 0.29f), 0.18f);
 
             basalt = ShrineMaterial(ShrineStone, new Color(0.35f, 0.39f, 0.48f), 0.08f, 0.36f);
             bronze = ShrineMaterial(ShrineAlloy, new Color(0.8f, 0.52f, 0.26f), 0.85f, 0.64f);
             petalMat = PetalTemplate ? new Material(PetalTemplate) : new Material(part);
             petalMat.SetColor("_BaseColor", new Color(1f, 0.94f, 0.97f, 0.84f));
-            petalMat.SetFloat("_Surface", 1f);
-            petalMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            petalMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            petalMat.SetFloat("_ZWrite", 0f);
-            petalMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            petalMat.renderQueue = (int)RenderQueue.Transparent;
-            if (SoftParticleTex && petalMat.HasProperty("_BaseMap"))
-                petalMat.SetTexture("_BaseMap", SoftParticleTex);
+            if (SoftParticleTex) petalMat.SetTexture("_BaseMap", SoftParticleTex);
+        }
+
+        private static Material MakeFeathers(Color tint, float smoothness)
+        {
+            var material = new Material(Shader.Find("HDRP/Lit"));
+            material.SetColor("_BaseColor", tint);
+            material.SetFloat("_Smoothness", smoothness);
+            HDMaterial.ValidateMaterial(material);
+            return material;
         }
 
         private Material ShrineMaterial(Material template, Color tint, float metal, float polish)
@@ -146,14 +132,11 @@ namespace CoastalSanctuary.Runtime
             Destroy(petalMat);
         }
 
-        private static Material MakeAdditive(Shader shader, Color color)
+        private static Material MakeGlow(Shader shader, Color color)
         {
             var m = new Material(shader);
             m.SetColor("_BaseColor", color);
-            m.SetFloat("_Surface", 1f);
-            m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            m.SetFloat("_DstBlend", (float)BlendMode.One);
-            m.SetFloat("_ZWrite", 0f);
+            if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)BlendMode.One);
             m.renderQueue = 3050;
             return m;
         }
@@ -317,7 +300,7 @@ namespace CoastalSanctuary.Runtime
                     var model = Instantiate(TreasureChestModel, slotRoot, false);
                     NormalizeHeight(model, 1.05f);
                     // WHY: chest_emit is embedded in the single PBR material, independent of the ground aura.
-                    SetEmissionTint(model, new Color(0.05f, 0.19f, 0.34f));
+                    SetEmissionTint(model, new Color(50f, 190f, 340f));
                     var clasp = GameObject.CreatePrimitive(PrimitiveType.Cube);
                     clasp.name = "Bronze Keeper";
                     clasp.transform.SetParent(slotRoot, false);
@@ -430,17 +413,17 @@ namespace CoastalSanctuary.Runtime
             starbladePivot.localPosition = new Vector3(0f, 0.95f, 0f);
             var blade = Instantiate(StarbladeModel, starbladePivot, false);
             NormalizeHeight(blade, 2.4f);
-            SetEmissionTint(blade, new Color(0.24f, 0.64f, 1.05f));
+            SetEmissionTint(blade, new Color(240f, 640f, 1050f));
         }
 
-        private static void SetEmissionTint(GameObject model, Color color)
+        private static void SetEmissionTint(GameObject model, Color nits)
         {
             var block = new MaterialPropertyBlock();
             foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
             {
-                if (!renderer.sharedMaterial || !renderer.sharedMaterial.HasProperty("_EmissionColor")) continue;
+                if (!renderer.sharedMaterial || !renderer.sharedMaterial.HasProperty("_EmissiveColor")) continue;
                 renderer.GetPropertyBlock(block);
-                block.SetColor("_EmissionColor", color);
+                block.SetVector("_EmissiveColor", nits);
                 renderer.SetPropertyBlock(block);
             }
         }

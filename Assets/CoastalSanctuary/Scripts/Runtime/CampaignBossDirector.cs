@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.HighDefinition;
 
 namespace CoastalSanctuary.Runtime
 {
@@ -92,7 +93,9 @@ namespace CoastalSanctuary.Runtime
         private const int MaxPopups = 64;
 
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
-        private static readonly int EmissionId = Shader.PropertyToID("_EmissionColor");
+        private static readonly int EmissionId = Shader.PropertyToID("_EmissiveColor");
+        private static readonly int LeftFootId = Shader.PropertyToID("_SanctuaryBossLeftFoot");
+        private static readonly int RightFootId = Shader.PropertyToID("_SanctuaryBossRightFoot");
         private static readonly int MetallicId = Shader.PropertyToID("_Metallic");
         private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
 
@@ -556,6 +559,26 @@ namespace CoastalSanctuary.Runtime
             arenaRight = Vector3.Cross(Vector3.up, arenaForward).normalized;
             arenaCenter = start + forward * 3.2f;
             arenaCenter.y = GroundHeight(arenaCenter, start.y);
+        }
+
+        private void LateUpdate()
+        {
+            if (boss == null || boss.kind != EnemyKind.Titan || !boss.body)
+                return;
+
+            // WHY: The unrigged 3.6 m scan has sole centers at ±12.5% of its height.
+            Vector3 center = boss.body.position;
+            Vector3 halfStride = boss.body.right * 0.45f;
+            Vector3 left = center - halfStride;
+            Vector3 right = center + halfStride;
+            Shader.SetGlobalVector(LeftFootId, new Vector4(left.x, left.y, left.z, 1f));
+            Shader.SetGlobalVector(RightFootId, new Vector4(right.x, right.y, right.z, 1f));
+        }
+
+        private static void ClearFootWakes()
+        {
+            Shader.SetGlobalVector(LeftFootId, Vector4.zero);
+            Shader.SetGlobalVector(RightFootId, Vector4.zero);
         }
 
         private void Update()
@@ -1704,6 +1727,7 @@ namespace CoastalSanctuary.Runtime
 
             if (f == boss)
             {
+                ClearFootWakes();
                 boss = null;
                 IsBossAlive = false;
                 BossHp = 0f;
@@ -2330,6 +2354,7 @@ namespace CoastalSanctuary.Runtime
 
         private void ClearEncounter()
         {
+            ClearFootWakes();
             if (encounterRoot)
             {
                 encounterRoot.gameObject.SetActive(false);
@@ -2423,12 +2448,12 @@ namespace CoastalSanctuary.Runtime
             if (graphicsReady)
                 return true;
 
-            if (!litShader)
-                litShader = Shader.Find("Universal Render Pipeline/Lit");
+            if (!litShader || litShader.name != "HDRP/Lit")
+                litShader = Shader.Find("HDRP/Lit");
 
             if (!litShader || !litShader.isSupported)
             {
-                Debug.LogError("CampaignBossDirector requires Universal Render Pipeline/Lit.", this);
+                Debug.LogError("CampaignBossDirector requires HDRP/Lit.", this);
                 return false;
             }
 
@@ -2498,8 +2523,9 @@ namespace CoastalSanctuary.Runtime
             material.SetColor(BaseColorId, color);
             material.SetFloat(MetallicId, metallic);
             material.SetFloat(SmoothnessId, smoothness);
-            material.EnableKeyword("_EMISSION");
-            material.SetColor(EmissionId, color * emission);
+            material.SetFloat("_EmissiveExposureWeight", 0f);
+            HDMaterial.SetEmissiveColor(material, color.linear * emission);
+            HDMaterial.ValidateMaterial(material);
             material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
 
             materials.Add(material);
@@ -2615,7 +2641,8 @@ namespace CoastalSanctuary.Runtime
                     if (!wardenArmor)
                     {
                         wardenArmor = new Material(armor) { hideFlags = HideFlags.DontSave };
-                        wardenArmor.SetColor(EmissionId, new Color(0.08f, 0.31f, 0.65f));
+                        wardenArmor.SetFloat("_EmissiveExposureWeight", 0f);
+                        HDMaterial.SetEmissiveColor(wardenArmor, new Color(0.006f, 0.024f, 0.052f));
                         materials.Add(wardenArmor);
                     }
                     renderers[0].sharedMaterial = wardenArmor;
@@ -3275,19 +3302,17 @@ namespace CoastalSanctuary.Runtime
         private void SpawnLootBeam(Vector3 position, bool legendary)
         {
             if (!encounterRoot) return;
+            Shader unlit = Shader.Find("CoastalSanctuary/Particles");
+            if (!unlit) return;
             var beamRoot = new GameObject(legendary ? "LootDropBeam_Gold" : "LootDropBeam_Sapphire");
             beamRoot.transform.SetParent(encounterRoot, true);
             beamRoot.transform.position = new Vector3(position.x, position.y + 0.05f, position.z);
 
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default");
-            if (!unlit) return;
             var mat = new Material(unlit);
             Color col = legendary ? new Color(1f, 0.80f, 0.28f, 0.42f) : new Color(0.28f, 0.78f, 1f, 0.36f);
             mat.SetColor("_BaseColor", col);
-            mat.SetFloat("_Surface", 1f);
             mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
             mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
-            mat.SetFloat("_ZWrite", 0f);
             mat.renderQueue = 3060;
 
             var pillar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
@@ -3307,6 +3332,7 @@ namespace CoastalSanctuary.Runtime
             Destroy(orb.GetComponent<Collider>());
 
             var pickup = beamRoot.AddComponent<LootDropPickup>();
+            pickup.BeamMaterial = mat;
             pickup.Coins = legendary ? 45 : 20;
             pickup.Dust = legendary ? 6 : 2;
         }
@@ -3315,6 +3341,12 @@ namespace CoastalSanctuary.Runtime
         {
             public int Coins;
             public int Dust;
+            public Material BeamMaterial;
+            private void OnDestroy()
+            {
+                if (BeamMaterial) Destroy(BeamMaterial);
+            }
+
             private float born;
             private void Start() => born = Time.time;
             private void Update()

@@ -8,6 +8,15 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
         _IndirectAtlas ("Indirect GI Atlas", 2D) = "black" {}
         _CoastAlbedo ("Coast Cliff Albedo 2K", 2D) = "gray" {}
         _CoastNormal ("Coast Cliff Normal 2K", 2D) = "bump" {}
+        [NoScaleOffset] _ScanAlbedo ("Surface Albedo", 2D) = "gray" {}
+        [NoScaleOffset] _ScanNormal ("Surface Normal", 2D) = "bump" {}
+        [NoScaleOffset] _ScanMask ("Surface Mask", 2D) = "white" {}
+        [NoScaleOffset] _BarkAlbedo ("Bark Albedo", 2D) = "gray" {}
+        [NoScaleOffset] _BarkNormal ("Bark Normal", 2D) = "bump" {}
+        [NoScaleOffset] _BarkMask ("Bark Mask", 2D) = "white" {}
+        [NoScaleOffset] _MossAlbedo ("Moss Albedo", 2D) = "gray" {}
+        [NoScaleOffset] _MossNormal ("Moss Normal", 2D) = "bump" {}
+        [NoScaleOffset] _MossMask ("Moss Mask", 2D) = "white" {}
         _DetailStone ("Stone Detail Map", 2D) = "gray" {}
         _DetailWood ("Wood Detail Map", 2D) = "gray" {}
         _DetailAlloy ("Alloy Detail Map", 2D) = "gray" {}
@@ -28,8 +37,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
         Tags
         {
             "RenderType" = "Opaque"
-            "RenderPipeline" = "UniversalPipeline"
-            "UniversalMaterialType" = "Lit"
+            "RenderPipeline" = "HDRenderPipeline"
             "Queue" = "Geometry"
         }
 
@@ -37,8 +45,17 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
         HLSLINCLUDE
 
-        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+        #include "CoastalHDRP.hlsl"
+
+        TEXTURE2D(_ScanAlbedo);
+        TEXTURE2D(_ScanNormal);
+        TEXTURE2D(_ScanMask);
+        TEXTURE2D(_BarkAlbedo);
+        TEXTURE2D(_BarkNormal);
+        TEXTURE2D(_BarkMask);
+        TEXTURE2D(_MossAlbedo);
+        TEXTURE2D(_MossNormal);
+        TEXTURE2D(_MossMask);
 
         CBUFFER_START(UnityPerMaterial)
             float4 _BaseColor;
@@ -162,12 +179,12 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
         float3 CS_AnimatePosition(float3 positionOS)
         {
-            float3 positionWS = TransformObjectToWorld(positionOS);
+            float3 positionWS = CoastalObjectToWorld(positionOS);
 
             UNITY_BRANCH
             if (abs(_MatKind - 5.0) < 0.5)
             {
-                float3 pivotWS = TransformObjectToWorld(float3(0.0, 0.0, 0.0));
+                float3 pivotWS = CoastalObjectToWorld(float3(0.0, 0.0, 0.0));
                 float3 relativeWS = positionWS - pivotWS;
 
                 float anchor = smoothstep(
@@ -317,10 +334,44 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             return surface;
         }
 
+
+        void CS_ApplyScan(inout CS_Surface surface, CS_Projection projection, int kind)
+        {
+            float scale = kind == 2 ? 0.65 : (kind == 6 ? 0.50 : 0.42);
+            float2 uv = projection.uv * scale;
+            float2 dx = projection.dx * scale;
+            float2 dy = projection.dy * scale;
+            float3 grain = SAMPLE_TEXTURE2D_GRAD(_ScanAlbedo, s_trilinear_repeat_sampler, uv, dx, dy).rgb;
+            float3 normalTS = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_ScanNormal, s_trilinear_repeat_sampler, uv, dx, dy));
+            float4 mask = SAMPLE_TEXTURE2D_GRAD(_ScanMask, s_trilinear_repeat_sampler, uv, dx, dy);
+
+            float exposure = kind == 6 ? 9.0 : (kind == 2 ? 3.4 : 4.2);
+            UNITY_BRANCH
+            if (kind == 2)
+            {
+                float bark = (1.0 - smoothstep(0.1, 0.6, abs(surface.normalWS.y))) * 0.65;
+                grain = lerp(grain, 2.1 * SAMPLE_TEXTURE2D_GRAD(_BarkAlbedo, s_trilinear_repeat_sampler, uv, dx, dy).rgb, bark);
+                normalTS = lerp(normalTS, UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_BarkNormal, s_trilinear_repeat_sampler, uv, dx, dy)), bark);
+                mask = lerp(mask, SAMPLE_TEXTURE2D_GRAD(_BarkMask, s_trilinear_repeat_sampler, uv, dx, dy), bark);
+                surface.coat *= 0.22 * (1.0 - bark);
+            }
+
+            float rock = 1.0 - surface.puddle;
+            float grainWeight = rock * (1.0 - surface.mortar * 0.75);
+            float3 tint = clamp(grain * exposure, 0.22, 1.85);
+            surface.albedo *= lerp(float3(1,1,1), tint, grainWeight * 0.79);
+            surface.normalWS = CS_PerturbNormal(surface.normalWS, projection.tangent, projection.bitangent,
+                normalTS.xy * grainWeight * (kind == 6 ? 1.05 : 0.68));
+            surface.occlusion *= lerp(1.0, mask.g, 0.58 * grainWeight);
+            float rough = lerp(surface.roughness, 1.0 - mask.a, 0.48);
+            surface.roughness = lerp(surface.roughness, max(rough, 0.67), grainWeight);
+        }
+
         struct CS_CliffSample
         {
             float3 albedo;
             float2 slope;
+            float2 aoRoughness;
         };
 
         CS_CliffSample CS_SampleCliffPlane(
@@ -342,7 +393,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float2 microDY = mul(CS_DETAIL_ROTATION, mineralDY) * 3.73;
 
             float3 rock = SAMPLE_TEXTURE2D_GRAD(
-                _CoastAlbedo, sampler_CoastAlbedo,
+                _ScanAlbedo, s_trilinear_repeat_sampler,
                 mineralUV, mineralDX, mineralDY
             ).rgb;
 
@@ -353,7 +404,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             float3 rockNormal = UnpackNormalScale(
                 SAMPLE_TEXTURE2D_GRAD(
-                    _CoastNormal, sampler_CoastNormal,
+                    _ScanNormal, s_trilinear_repeat_sampler,
                     mineralUV, mineralDX, mineralDY
                 ),
                 1.0
@@ -377,6 +428,10 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 baseSlope * 0.82 + microSlope * 0.24
             );
 
+
+            float4 mask = SAMPLE_TEXTURE2D_GRAD(_ScanMask, s_trilinear_repeat_sampler,
+                mineralUV, mineralDX, mineralDY);
+            result.aoRoughness = float2(mask.g, 1.0 - mask.a);
             result.albedo = rock * lerp(
                 float3(0.81, 0.81, 0.81),
                 float3(1.24, 1.24, 1.24),
@@ -411,6 +466,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float3 rockColor = float3(0.36, 0.325, 0.275);
             float3 gradient = 0.0;
 
+
+            float2 aoRoughness = float2(1, 0.84);
             UNITY_BRANCH
             if (_HasPBR > 0.5)
             {
@@ -432,6 +489,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                     py.xy * float2(sz, 1.0)
                 );
 
+
+                aoRoughness = planeX.aoRoughness * w.x + planeY.aoRoughness * w.y + planeZ.aoRoughness * w.z;
                 rockColor =
                     planeX.albedo * w.x +
                     planeY.albedo * w.y +
@@ -478,12 +537,15 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             rockColor *= mineralTint * lerp(0.87, 1.11, strata);
 
-            float3 mossColor = lerp(
-                float3(0.041, 0.064, 0.027),
-                float3(0.145, 0.187, 0.066),
-                mossNoise
-            );
 
+            float2 mossUV = p.xz * 0.6;
+            float2 mossDX = px.xz * 0.6;
+            float2 mossDY = py.xz * 0.6;
+            float3 mossColor = SAMPLE_TEXTURE2D_GRAD(_MossAlbedo, s_trilinear_repeat_sampler, mossUV, mossDX, mossDY).rgb;
+            float3 mossNormal = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_MossNormal, s_trilinear_repeat_sampler, mossUV, mossDX, mossDY));
+            float4 mossMask = SAMPLE_TEXTURE2D_GRAD(_MossMask, s_trilinear_repeat_sampler, mossUV, mossDX, mossDY);
+            gradient = lerp(gradient, float3(mossNormal.x, 0, mossNormal.y), moss);
+            aoRoughness = lerp(aoRoughness, float2(mossMask.g, 1.0 - mossMask.a), moss);
             rockColor = lerp(rockColor, mossColor, moss * 0.81);
             rockColor *= lerp(
                 float3(1.0, 1.0, 1.0),
@@ -504,17 +566,19 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             );
 
             // WHY: The exported sea stacks already carry dark stone colours, not a white texture multiplier.
-            float3 mineralBase = lerp(float3(0.115, 0.125, 0.158), surface.albedo, 0.46);
-            surface.albedo = lerp(mineralBase, rockColor, 0.61)
-                * (0.84 + 0.24 * strata + 0.13 * mineral);
+            float3 mineralBase = lerp(float3(0.24, 0.26, 0.31), surface.albedo * 1.45, 0.48);
+            surface.albedo = lerp(mineralBase, rockColor * 1.38, 0.68)
+                * (0.90 + 0.24 * strata + 0.14 * mineral);
+            // Soft twilight cool ambient bounce across mountain slopes for crisp aerial depth separation
+            float ridgeLift = smoothstep(0.15, 0.85, n.y) * atmospheric * 0.16;
+            surface.albedo += float3(0.18, 0.23, 0.34) * ridgeLift;
             surface.normalWS = SafeNormalize(
                 n + gradient * lerp(0.17, 1.0, detailFade)
             ) * flip;
 
-            surface.roughness = lerp(0.84, 0.29, damp);
-            surface.roughness = lerp(surface.roughness, 0.90, moss);
-            surface.roughness += (strata - 0.5) * 0.085;
-            surface.occlusion = lerp(0.77, 1.0, mineral);
+
+            surface.roughness = lerp(aoRoughness.y, 0.58, damp);
+            surface.occlusion = lerp(0.77, 1.0, mineral) * aoRoughness.x;
             surface.coat = damp * 0.22;
             surface.coatRoughness = 0.19;
             surface.f0 = float3(0.036, 0.037, 0.039);
@@ -729,8 +793,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             );
 
             surface.f0 = float3(0.035, 0.034, 0.032);
-            surface.coat = damp * 0.095;
-            surface.coatRoughness = 0.27;
+
+            surface.roughness = max(surface.roughness, 0.68);
         }
 
         void CS_ApplyBronze(
@@ -974,7 +1038,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             paving *= 1.0 - detail.cavity * 0.21;
             paving *= 1.0 + bevelAmount * 0.095;
 
-            float2 poolUV = wp.xz * 0.39;
+
+            float2 poolUV = mul(CS_MINERAL_ROTATION, wp.xz) * float2(0.29, 0.88);
             float2 distortion = float2(
                 CS_Noise(poolUV * 1.71 + float2(1.91, 4.73)),
                 CS_Noise(poolUV * 1.87 + float2(8.17, 2.43))
@@ -985,23 +1050,17 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 + CS_Noise(wp.xz * 1.39 + distortion * 0.43) * 0.17
                 + stoneNoise * 0.07;
 
-            float wet = saturate(_Wetness * (0.78 + 0.50 * saturate(_SanctuaryWetness)));
-            float threshold = lerp(0.84, 0.32, wet);
 
-            float pool = smoothstep(
-                threshold - 0.064,
-                threshold + 0.059,
-                poolField + (slabSeed - 0.5) * 0.047
-            );
-
-            float upward = smoothstep(0.62, 0.95, geometricNormal.y);
-            float innerSlab = slab * (1.0 - bevelAmount);
-
-            pool *= upward * innerSlab;
-            pool *= smoothstep(0.0, 0.18, wet);
+            float wet = saturate(max(_Wetness, _SanctuaryWetness));
+            float threshold = lerp(0.82, 0.603, wet);
+            float innerSlab = smoothstep(0.86, 1.0, slab) * (1.0 - bevelAmount);
+            float poolMask = smoothstep(threshold - 0.023, threshold + 0.027,
+                poolField + (slabSeed - 0.5) * 0.047);
+            poolMask *= smoothstep(0.92, 0.99, geometricNormal.y) * innerSlab;
+            poolMask *= smoothstep(0.08, 0.45, wet);
 
             float damp = saturate(
-                wet * (0.32 + 0.56 * poolField) + pool * 0.54
+                wet * (0.32 + 0.56 * poolField) + poolMask * 0.54
             ) * slab;
 
             paving *= lerp(
@@ -1020,16 +1079,40 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             surface.albedo = lerp(
                 surface.albedo,
                 float3(0.60, 0.575, 0.514),
-                detail.salt * 0.19 * slab * (1.0 - pool)
+                detail.salt * 0.19 * slab * (1.0 - poolMask)
             );
 
-            float2 stoneSlope = detail.slope * lerp(0.225, 0.031, pool);
+            float2 stoneSlope = detail.slope * lerp(0.225, 0.031, poolMask);
             stoneSlope *= lerp(0.56, 1.0, slab);
 
             float2 ripple = float2(
                 sin(wp.x * 19.7 + wp.z * 11.3 + _Time.y * 1.25),
                 sin(wp.z * 23.1 - wp.x * 8.7 - _Time.y * 0.83)
-            ) * 0.0024 * pool * detailFade;
+            ) * 0.0024 * poolMask * detailFade;
+
+            // Procedural concentric raindrop splash ripples on wet puddles (anti-aliased via detailFade)
+            float rainAmt = smoothstep(0.45, 0.92, wet) * poolMask * detailFade;
+            if (rainAmt > 0.01)
+            {
+                float2 rGrad = 0.0;
+                [unroll]
+                for (int ri = 0; ri < 2; ri++)
+                {
+                    float scale = ri == 0 ? 1.85 : 2.65;
+                    float2 rUV = wp.xz * scale + float2(ri * 3.71, ri * 1.93);
+                    float2 rCell = floor(rUV);
+                    float2 rLocal = frac(rUV) - 0.5;
+                    float seed = CS_Hash21(rCell + ri * 17.3);
+                    float2 center = (float2(seed, frac(seed * 37.13)) - 0.5) * 0.42;
+                    float2 d = rLocal - center;
+                    float dist = length(d);
+                    float life = frac(_Time.y * (1.28 + seed * 0.35) + seed * 7.13);
+                    float ring = sin((dist - life * 0.46) * 62.0);
+                    float env = exp(-abs(dist - life * 0.46) * 20.0) * (1.0 - life) * smoothstep(0.01, 0.06, dist);
+                    rGrad += (d / max(dist, 0.01)) * (ring * env * 0.095);
+                }
+                ripple += rGrad * rainAmt;
+            }
 
             surface.normalWS = CS_PerturbNormal(
                 geometricNormal,
@@ -1039,20 +1122,19 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             );
 
             surface.normalWS = SafeNormalize(
-                lerp(surface.normalWS, geometricNormal, pool * 0.69)
+                lerp(surface.normalWS, geometricNormal, poolMask * 0.69)
             );
 
-            float dryRoughness = 0.62 + (0.5 - detail.variation) * 0.18;
-            float wetRoughness = lerp(dryRoughness, 0.18, damp);
-            wetRoughness = lerp(wetRoughness, 0.025, pool);
 
+            float dryRoughness = 0.80 + (0.5 - detail.variation) * 0.16;
+            float wetRoughness = lerp(max(dryRoughness - damp * 0.09, 0.68), 0.082, poolMask);
             surface.roughness = lerp(0.94, wetRoughness, slab);
             surface.f0 = lerp(
                 float3(0.020, 0.020, 0.020),
                 lerp(
                     float3(0.044, 0.044, 0.044),
                     float3(0.022, 0.022, 0.022),
-                    pool
+                    poolMask
                 ),
                 slab
             );
@@ -1063,10 +1145,11 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 slab
             );
 
-            surface.puddle = pool;
+            surface.puddle = poolMask;
             surface.mortar = mortar;
-            surface.coat = saturate(damp * 0.36 + pool * 0.85) * innerSlab;
-            surface.coatRoughness = lerp(0.19, 0.05, pool);
+
+            surface.coat = poolMask;
+            surface.coatRoughness = lerp(0.68, 0.08, poolMask);
         }
 
         void CS_ApplyEmissive(
@@ -1180,7 +1263,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float detailFade
         )
         {
-            float3 pivotWS = TransformObjectToWorld(float3(0.0, 0.0, 0.0));
+            float3 pivotWS = CoastalObjectToWorld(float3(0.0, 0.0, 0.0));
 
             float plantSeed = CS_Hash31(floor(pivotWS * 11.0));
             float macro = CS_Noise(wp.xz * 1.37 + wp.y * 0.41);
@@ -1502,17 +1585,17 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float3 reflectionWS = reflect(-viewDirectionWS, n);
             float roughness = surface.roughness;
 
-            float3 probe = GlossyEnvironmentReflection(
-                reflectionWS,
-                wp,
-                roughness,
-                1.0h,
-                screenUV
-            );
 
+            float3 probe = SampleSkyTexture(reflectionWS, roughness * 6.0, 0).rgb * GetCurrentExposureMultiplier();
             float3 dusk = CS_DuskSky(reflectionWS, roughness);
             float3 environment = max(probe, dusk * 0.82);
 
+
+            if (surface.puddle > 0.001)
+            {
+                float4 ssr = LOAD_TEXTURE2D_X(_SsrLightingTexture, uint2(screenUV * _ScreenSize.xy));
+                environment += surface.puddle * (ssr.rgb - environment * ssr.a);
+            }
             float sunAlignment = saturate(
                 dot(reflectionWS, mainLightDirection)
             );
@@ -1596,11 +1679,11 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             // WHY: The basin and plaza share a plane. Raised stairs and walls must stay on the probe.
             UNITY_BRANCH
-            if (_SanctuaryReflectionAvailable > 0.5 && _MatKind == 6.0
-                && abs(wp.y) < 0.09 && n.y > 0.90 && surface.coat > 0.01)
+            if (_SanctuaryReflectionAvailable > 0.5 && surface.puddle > 0.01
+                && abs(wp.y) < 0.09 && n.y > 0.90)
             {
                 float pool = surface.puddle;
-                float4 clipPos = ComputeScreenPos(TransformWorldToHClip(wp));
+                float4 clipPos = ComputeScreenPos(CoastalWorldToHClip(wp));
                 float2 uv = clipPos.xy / max(clipPos.w, 0.001);
                 float2 ripple = TransformWorldToViewDir(n - float3(0,1,0)).xy;
                 uv += ripple * lerp(0.048, 0.019, pool);
@@ -1618,7 +1701,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 float edge = smoothstep(0.0, 0.045, min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y)));
                 float amber = saturate(mirror.r - mirror.b);
                 float grazing = CS_Pow5(1.0 - NoV);
-                float weight = edge * saturate(surface.coat * 2.4) * (1.0 - surface.mortar);
+                float weight = edge * surface.puddle * (1.0 - surface.mortar);
                 float reflectivity = 0.055 + 0.23 * pool + 0.46 * grazing + 0.12 * amber;
                 specular = lerp(specular, min(mirror, 4.0) * reflectivity, weight * 0.87);
             }
@@ -1635,7 +1718,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float3 n = surface.normalWS;
             float skyVisibility = saturate(n.y * 0.5 + 0.5);
 
-            float3 sh = max(SampleSH(n), 0.0);
+            float3 sh = max(EvaluateAmbientProbe(n) * GetCurrentExposureMultiplier(), 0.0);
 
             float3 twilight = CS_INDIGO * lerp(0.87, 2.17, skyVisibility);
             float3 ambient = max(sh * float3(0.69, 0.79, 1.0), twilight);
@@ -1675,660 +1758,371 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             return diffuse;
         }
 
-        ENDHLSL
-
-        Pass
+        struct CS_Attributes
         {
-            Name "ForwardLit"
+            float4 positionOS : POSITION;
+            float3 normalOS : NORMAL;
+            float4 color : COLOR;
+            float2 uv : TEXCOORD0;
+            float2 uv1 : TEXCOORD1;
 
-            Tags
+            UNITY_VERTEX_INPUT_INSTANCE_ID
+        };
+
+        struct CS_Varyings
+        {
+            float4 positionCS : SV_POSITION;
+            float3 positionWS : TEXCOORD0;
+            float3 normalWS : TEXCOORD1;
+            float2 sampleUV : TEXCOORD2;
+            float2 uv1 : TEXCOORD5;
+            float4 color : COLOR;
+
+            UNITY_VERTEX_INPUT_INSTANCE_ID
+            UNITY_VERTEX_OUTPUT_STEREO
+        };
+
+        CS_Varyings CS_ForwardVertex(CS_Attributes input)
+        {
+            CS_Varyings output = (CS_Varyings)0;
+
+            UNITY_SETUP_INSTANCE_ID(input);
+            UNITY_TRANSFER_INSTANCE_ID(input, output);
+            UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
+
+            output.positionWS = CS_AnimatePosition(input.positionOS.xyz);
+            output.positionCS = CoastalWorldToHClip(output.positionWS);
+            output.normalWS = TransformObjectToWorldNormal(input.normalOS);
+            output.sampleUV = input.uv;
+            output.uv1 = input.uv1;
+            output.color = dot(input.color.rgb, input.color.rgb) > 0.0001
+                ? input.color
+                : float4(1.0, 1.0, 1.0, 1.0);
+            return output;
+        }
+
+
+        bool CS_Paving(int kind, float3 wp, float3 n)
+        {
+            return kind == 6 || (kind == 0 && abs(wp.y) < 0.08 && n.y > 0.95);
+        }
+
+        float4 CS_DepthFragment(CS_Varyings input,
+            FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC) : SV_Target
+        {
+            UNITY_SETUP_INSTANCE_ID(input);
+            UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+            bool front = IS_FRONT_VFACE(face, true, false);
+            CS_ApplyCull(front);
+            int kind = (int)round(_MatKind);
+            if (kind == 5)
+                clip(SAMPLE_TEXTURE2D(_LeafAtlas, sampler_LeafAtlas, input.sampleUV).a - 0.30);
+
+            float3 n = SafeNormalize(input.normalWS) * (front ? 1.0 : -1.0);
+            float3 wp = input.positionWS;
+            float3 dx = ddx(wp);
+            float3 dy = ddy(wp);
+            if (CS_Paving(kind, wp, n))
             {
-                "LightMode" = "UniversalForwardOnly"
+                CS_Surface slab = CS_DefaultSurface(n);
+                CS_Projection axes = CS_DominantProjection(wp, n, dx, dy);
+                CS_ApplyTiles(slab, axes, (CS_Detail)0, wp, 1.0);
+                return CoastalNormalBuffer(slab.normalWS, slab.roughness);
             }
+            return CoastalNormalBuffer(n, kind == 1 ? 0.31 : 0.77);
+        }
 
-            Cull Off
-            ZWrite On
-            ZTest LEqual
-            Blend One Zero
+        half4 CS_ForwardFragment(
+            CS_Varyings input,
+            FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC
+        ) : SV_Target
+        {
+            UNITY_SETUP_INSTANCE_ID(input);
+            UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
-            HLSLPROGRAM
+            bool frontFace = IS_FRONT_VFACE(face, true, false);
 
-            #pragma target 3.5
+            float3 wp = input.positionWS;
+            float3 dpdx = ddx(wp);
+            float3 dpdy = ddy(wp);
 
-            #pragma vertex CS_ForwardVertex
-            #pragma fragment CS_ForwardFragment
+            float3 geometricNormal = SafeNormalize(input.normalWS);
+            geometricNormal *= frontFace ? 1.0 : -1.0;
 
-            #pragma multi_compile_instancing
-            #pragma multi_compile_fog
+            float3 normalDX = ddx(geometricNormal);
+            float3 normalDY = ddy(geometricNormal);
 
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
-            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
-            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
-            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
-            #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
-            #pragma multi_compile_fragment _ _LIGHT_COOKIES
-            #pragma multi_compile_fragment _ _LIGHT_LAYERS
-            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            float curvature = length(normalDX) + length(normalDY);
+            float worldFootprint = max(
+                length(dpdx) + length(dpdy),
+                0.0001
+            );
 
-            struct CS_Attributes
+            float edgeWear = smoothstep(
+                0.61,
+                4.23,
+                curvature / worldFootprint
+            );
+
+            float3 viewDirectionWS = CoastalViewDir(wp);
+            float viewDistance = distance(_WorldSpaceCameraPos.xyz, wp);
+
+            float detailFade = 1.0 - smoothstep(16.0, 60.0, viewDistance);
+            edgeWear *= detailFade;
+
+            CS_ApplyCull(frontFace);
+
+            int kind = (int)clamp(floor(_MatKind + 0.5), 0.0, 7.0);
+
+            CS_Surface surface = CS_DefaultSurface(geometricNormal);
+            surface.albedo = max(input.color.rgb * _BaseColor.rgb, 0.005);
+
+            CS_Projection projection = CS_DominantProjection(
+                wp,
+                geometricNormal,
+                dpdx,
+                dpdy
+            );
+
+            UNITY_BRANCH
+            if (kind == 7)
             {
-                float4 positionOS : POSITION;
-                float3 normalOS : NORMAL;
-                float4 color : COLOR;
-                float2 uv : TEXCOORD0;
-                float2 uv1 : TEXCOORD1;
-
-                UNITY_VERTEX_INPUT_INSTANCE_ID
-            };
-
-            struct CS_Varyings
-            {
-                float4 positionCS : SV_POSITION;
-                float3 positionWS : TEXCOORD0;
-                float3 normalWS : TEXCOORD1;
-                float2 sampleUV : TEXCOORD2;
-                half fogFactor : TEXCOORD3;
-                float2 uv1 : TEXCOORD5;
-                float4 color : COLOR;
-
-                #if defined(_ADDITIONAL_LIGHTS_VERTEX)
-                    half3 vertexLighting : TEXCOORD4;
-                #endif
-
-                UNITY_VERTEX_INPUT_INSTANCE_ID
-                UNITY_VERTEX_OUTPUT_STEREO
-            };
-
-            CS_Varyings CS_ForwardVertex(CS_Attributes input)
-            {
-                CS_Varyings output = (CS_Varyings)0;
-
-                UNITY_SETUP_INSTANCE_ID(input);
-                UNITY_TRANSFER_INSTANCE_ID(input, output);
-                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
-
-                output.positionWS = CS_AnimatePosition(input.positionOS.xyz);
-                output.positionCS = TransformWorldToHClip(output.positionWS);
-                output.normalWS = TransformObjectToWorldNormal(input.normalOS);
-                output.sampleUV = input.uv;
-                output.uv1 = input.uv1;
-                output.color = dot(input.color.rgb, input.color.rgb) > 0.0001
-                    ? input.color
-                    : float4(1.0, 1.0, 1.0, 1.0);
-                output.fogFactor = ComputeFogFactor(output.positionCS.z);
-
-                #if defined(_ADDITIONAL_LIGHTS_VERTEX)
-                    output.vertexLighting = VertexLighting(
-                        output.positionWS,
-                        output.normalWS
-                    );
-                #endif
-
-                return output;
-            }
-
-            half4 CS_ForwardFragment(
-                CS_Varyings input,
-                FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC
-            ) : SV_Target
-            {
-                UNITY_SETUP_INSTANCE_ID(input);
-                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-
-                bool frontFace = IS_FRONT_VFACE(face, true, false);
-
-                float3 wp = input.positionWS;
-                float3 dpdx = ddx(wp);
-                float3 dpdy = ddy(wp);
-
-                float3 geometricNormal = NormalizeNormalPerPixel(input.normalWS);
-                geometricNormal *= frontFace ? 1.0 : -1.0;
-
-                float3 normalDX = ddx(geometricNormal);
-                float3 normalDY = ddy(geometricNormal);
-
-                float curvature = length(normalDX) + length(normalDY);
-                float worldFootprint = max(
-                    length(dpdx) + length(dpdy),
-                    0.0001
-                );
-
-                float edgeWear = smoothstep(
-                    0.61,
-                    4.23,
-                    curvature / worldFootprint
-                );
-
-                float3 viewDirectionWS = GetWorldSpaceNormalizeViewDir(wp);
-                float viewDistance = distance(_WorldSpaceCameraPos.xyz, wp);
-
-                float detailFade = 1.0 - smoothstep(16.0, 60.0, viewDistance);
-                edgeWear *= detailFade;
-
-                CS_ApplyCull(frontFace);
-
-                int kind = (int)clamp(floor(_MatKind + 0.5), 0.0, 7.0);
-
-                CS_Surface surface = CS_DefaultSurface(geometricNormal);
-                surface.albedo = max(input.color.rgb * _BaseColor.rgb, 0.005);
-
-                CS_Projection projection = CS_DominantProjection(
+                CS_ApplyCliff(
+                    surface,
                     wp,
-                    geometricNormal,
                     dpdx,
-                    dpdy
+                    dpdy,
+                    detailFade,
+                    viewDistance
+                );
+            }
+            else if (kind == 3)
+            {
+                CS_ApplyEmissive(surface, projection, wp, detailFade);
+            }
+            else if (kind == 4)
+            {
+                CS_ApplyGlass(surface, wp, viewDirectionWS);
+            }
+            else if (kind == 5)
+            {
+                half4 leafTex = SAMPLE_TEXTURE2D(_LeafAtlas, sampler_LeafAtlas, input.sampleUV);
+                clip(leafTex.a - 0.30);
+                surface.albedo *= lerp(float3(0.72, 0.68, 0.70), float3(1.34, 1.24, 1.12), leafTex.r);
+                CS_ApplyFoliage(
+                    surface,
+                    projection,
+                    wp,
+                    input.sampleUV,
+                    detailFade
+                );
+            }
+            else
+            {
+                CS_Detail detail = CS_SampleDetail(
+                    projection,
+                    wp,
+                    kind,
+                    detailFade
                 );
 
                 UNITY_BRANCH
-                if (kind == 7)
+                if (kind == 1)
                 {
-                    CS_ApplyCliff(
-                        surface,
-                        wp,
-                        dpdx,
-                        dpdy,
-                        detailFade,
-                        viewDistance
-                    );
-                }
-                else if (kind == 3)
-                {
-                    CS_ApplyEmissive(surface, projection, wp, detailFade);
-                }
-                else if (kind == 4)
-                {
-                    CS_ApplyGlass(surface, wp, viewDirectionWS);
-                }
-                else if (kind == 5)
-                {
-                    half4 leafTex = SAMPLE_TEXTURE2D(_LeafAtlas, sampler_LeafAtlas, input.sampleUV);
-                    clip(leafTex.a - 0.30);
-                    surface.albedo *= lerp(float3(0.72, 0.68, 0.70), float3(1.34, 1.24, 1.12), leafTex.r);
-                    CS_ApplyFoliage(
+                    CS_ApplyBronze(
                         surface,
                         projection,
+                        detail,
                         wp,
-                        input.sampleUV,
+                        detailFade,
+                        edgeWear
+                    );
+                }
+                else if (kind == 2)
+                {
+                    CS_ApplyWood(
+                        surface,
+                        projection,
+                        detail,
+                        wp,
+                        detailFade
+                    );
+                }
+                else if (CS_Paving(kind, wp, geometricNormal))
+                {
+                    CS_ApplyTiles(
+                        surface,
+                        projection,
+                        detail,
+                        wp,
                         detailFade
                     );
                 }
                 else
                 {
-                    CS_Detail detail = CS_SampleDetail(
-                        projection,
-                        wp,
-                        kind,
-                        detailFade
-                    );
-
-                    UNITY_BRANCH
-                    if (kind == 1)
-                    {
-                        CS_ApplyBronze(
-                            surface,
-                            projection,
-                            detail,
-                            wp,
-                            detailFade,
-                            edgeWear
-                        );
-                    }
-                    else if (kind == 2)
-                    {
-                        CS_ApplyWood(
-                            surface,
-                            projection,
-                            detail,
-                            wp,
-                            detailFade
-                        );
-                    }
-                    else if (kind == 6)
-                    {
-                        CS_ApplyTiles(
-                            surface,
-                            projection,
-                            detail,
-                            wp,
-                            detailFade
-                        );
-                    }
-                    else
-                    {
-                        CS_ApplyStone(
-                            surface,
-                            projection,
-                            detail,
-                            wp,
-                            detailFade,
-                            edgeWear
-                        );
-                    }
-                }
-
-                surface.normalWS = SafeNormalize(surface.normalWS);
-                surface.roughness = clamp(surface.roughness, 0.08, 1.0);
-                surface.metallic = saturate(surface.metallic);
-                surface.occlusion = saturate(surface.occlusion);
-                surface.f0 = saturate(surface.f0);
-                surface.albedo = max(surface.albedo, 0.0);
-
-                // WHY: direct_raw stores (openSky, lampPool, momentU, momentV) in transport.ts layout,
-                // not RGB color. Sampling TEXCOORD0 or treating B/A as color caused purple stripes.
-                float2 uv1 = input.uv1;
-                bool hasChart = (uv1.x >= 0.0 && uv1.y >= 0.0 && uv1.x <= 1.0 && uv1.y <= 1.0);
-                bool isDeck = (abs(wp.y) < 0.08 && geometricNormal.y > 0.95);
-                bool useAtlas = (_HasGI > 0.5) && (hasChart || isDeck);
-
-                float3 directAtlas = 0.0;
-                float3 indirectAtlas = 0.0;
-                float hasGI = useAtlas ? 1.0 : 0.0;
-                float openSky = 0.78;
-
-                UNITY_BRANCH
-                if (useAtlas)
-                {
-                    float2 threeDeckUV = float2(0.0, 0.5) +
-                        (float2(wp.x, wp.z * _ZFlip) + float2(32.0, 38.0)) / float2(64.0, 128.0);
-                    float2 threeChartUV = float2(saturate(uv1.x), saturate(uv1.y) * 0.5);
-                    float2 sampleUV = isDeck ? saturate(threeDeckUV) : threeChartUV;
-                    float2 atlasUV = float2(sampleUV.x, 1.0 - sampleUV.y);
-
-                    float4 directEncoded = SAMPLE_TEXTURE2D(
-                        _DirectAtlas,
-                        sampler_DirectAtlas,
-                        atlasUV
-                    );
-
-                    float4 indirectEncoded = SAMPLE_TEXTURE2D(
-                        _IndirectAtlas,
-                        sampler_IndirectAtlas,
-                        atlasUV
-                    );
-
-                    openSky = saturate(directEncoded.r);
-                    float lampPool = CS_DecodeHDR1(saturate(directEncoded.g));
-                    float3 bounceRGB = CS_DecodeHDR(saturate(indirectEncoded.rgb));
-                    float solarBounce = CS_DecodeHDR1(saturate(indirectEncoded.a));
-
-                    directAtlas = CS_AMBER * min(lampPool, 1.75) * _LampPower * 0.72;
-                    indirectAtlas = (bounceRGB + CS_SUN * solarBounce * 0.35) * lerp(0.45, 1.0, openSky);
-                }
-
-                float2 screenUV = GetNormalizedScreenSpaceUV(input.positionCS);
-
-                float4 shadowCoord;
-
-                #if defined(_MAIN_LIGHT_SHADOWS_SCREEN)
-                    shadowCoord = ComputeScreenPos(TransformWorldToHClip(wp));
-                #else
-                    shadowCoord = TransformWorldToShadowCoord(wp);
-                #endif
-
-                half4 shadowMask = half4(1.0h, 1.0h, 1.0h, 1.0h);
-
-                Light mainLight = GetMainLight(
-                    shadowCoord,
-                    wp,
-                    shadowMask
-                );
-
-                float3 color = CS_IndirectLighting(
-                    surface,
-                    indirectAtlas,
-                    directAtlas,
-                    hasGI
-                );
-
-                #if defined(_LIGHT_LAYERS)
-                    uint meshRenderingLayers = GetMeshRenderingLayer();
-
-                    if (IsMatchingLightLayer(
-                        mainLight.layerMask,
-                        meshRenderingLayers
-                    ))
-                #endif
-                {
-                    float mainAttenuation = mainLight.distanceAttenuation
-                        * mainLight.shadowAttenuation;
-
-                    float3 sunsetTint = lerp(
-                        float3(1.0, 1.0, 1.0),
-                        CS_SUN,
-                        0.58
-                    );
-
-                    float3 mainRadiance = mainLight.color
-                        * sunsetTint
-                        * mainAttenuation;
-
-                    color += CS_DirectBRDF(
+                    CS_ApplyStone(
                         surface,
-                        viewDirectionWS,
-                        mainLight.direction,
-                        mainRadiance
+                        projection,
+                        detail,
+                        wp,
+                        detailFade,
+
+                        edgeWear
                     );
                 }
-
-                #if defined(_ADDITIONAL_LIGHTS)
-                    InputData inputData = (InputData)0;
-                    inputData.positionWS = wp;
-                    inputData.normalWS = surface.normalWS;
-                    inputData.viewDirectionWS = viewDirectionWS;
-                    inputData.normalizedScreenSpaceUV = screenUV;
-                    inputData.shadowCoord = shadowCoord;
-
-                    #if USE_CLUSTER_LIGHT_LOOP
-                        UNITY_LOOP
-                        for (
-                            uint lightIndex = 0u;
-                            lightIndex < min(
-                                URP_FP_DIRECTIONAL_LIGHTS_COUNT,
-                                MAX_VISIBLE_LIGHTS
-                            );
-                            ++lightIndex
-                        )
-                        {
-                            CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
-
-                            Light additionalLight = GetAdditionalLight(
-                                lightIndex,
-                                wp,
-                                shadowMask
-                            );
-
-                            #if defined(_LIGHT_LAYERS)
-                                if (!IsMatchingLightLayer(
-                                    additionalLight.layerMask,
-                                    meshRenderingLayers
-                                ))
-                                {
-                                    continue;
-                                }
-                            #endif
-
-                            float3 radiance = additionalLight.color
-                                * additionalLight.distanceAttenuation
-                                * additionalLight.shadowAttenuation;
-
-                            color += CS_DirectBRDF(
-                                surface,
-                                viewDirectionWS,
-                                additionalLight.direction,
-                                radiance
-                            );
-                        }
-                    #endif
-
-                    uint pixelLightCount = GetAdditionalLightsCount();
-
-                    LIGHT_LOOP_BEGIN(pixelLightCount)
-                        Light additionalLight = GetAdditionalLight(
-                            lightIndex,
-                            wp,
-                            shadowMask
-                        );
-
-                        #if defined(_LIGHT_LAYERS)
-                            if (IsMatchingLightLayer(
-                                additionalLight.layerMask,
-                                meshRenderingLayers
-                            ))
-                        #endif
-                        {
-                            float3 lightColor = additionalLight.color;
-                            float warmLight = saturate(
-                                (lightColor.r - lightColor.b)
-                                / max(lightColor.r + lightColor.b, 0.001)
-                            );
-
-                            float3 radiance = lightColor
-                                * additionalLight.distanceAttenuation
-                                * additionalLight.shadowAttenuation;
-
-                            radiance *= lerp(
-                                1.0,
-                                _LampPower,
-                                warmLight
-                            );
-
-                            color += CS_DirectBRDF(
-                                surface,
-                                viewDirectionWS,
-                                additionalLight.direction,
-                                radiance
-                            );
-                        }
-                    LIGHT_LOOP_END
-                #endif
-
-                #if defined(_ADDITIONAL_LIGHTS_VERTEX)
-                    color += input.vertexLighting
-                        * surface.albedo
-                        * (1.0 - surface.metallic)
-                        * surface.occlusion
-                        * INV_PI;
-                #endif
-
-                color += CS_Environment(
-                    surface,
-                    wp,
-                    viewDirectionWS,
-                    screenUV,
-                    indirectAtlas * hasGI,
-                    directAtlas * hasGI,
-                    mainLight.direction
-                );
-
-                color += surface.emission;
-
-                if (kind == 7)
-                {
-                    float skyWrap = saturate(surface.normalWS.y * 0.5 + 0.5);
-                    color += surface.albedo * float3(0.095, 0.13, 0.22) * (0.5 + skyWrap);
-                }
-
-                float aerial = smoothstep(28.0, 155.0, viewDistance);
-                float heightFactor = exp2(-max(wp.y, 0.0) * 0.015);
-                float sunScatter = pow(saturate(dot(-viewDirectionWS, mainLight.direction)), 5.0);
-
-                float3 coolHaze = lerp(
-                    float3(0.068, 0.098, 0.192),
-                    float3(0.192, 0.210, 0.278),
-                    saturate(0.55 - viewDirectionWS.y)
-                );
-                float3 haze = lerp(coolHaze, float3(0.52, 0.34, 0.20), sunScatter * 0.68);
-
-                color = lerp(
-                    color,
-                    haze,
-                    aerial * heightFactor * 0.44
-                );
-
-                color = MixFog(color, input.fogFactor);
-
-                return half4(min(max(color, 0.0), 65504.0), 1.0h);
             }
 
-            ENDHLSL
+            if (kind == 0 || kind == 2 || kind == 6)
+                CS_ApplyScan(surface, projection, kind);
+
+            surface.normalWS = SafeNormalize(surface.normalWS);
+            surface.roughness = clamp(surface.roughness, 0.08, 1.0);
+            surface.metallic = saturate(surface.metallic);
+            surface.occlusion = saturate(surface.occlusion);
+            surface.f0 = saturate(surface.f0);
+            surface.albedo = max(surface.albedo, 0.0);
+
+            // WHY: direct_raw stores (openSky, lampPool, momentU, momentV) in transport.ts layout,
+            // not RGB color. Sampling TEXCOORD0 or treating B/A as color caused purple stripes.
+            float2 uv1 = input.uv1;
+            bool hasChart = (uv1.x >= 0.0 && uv1.y >= 0.0 && uv1.x <= 1.0 && uv1.y <= 1.0);
+            bool isDeck = (abs(wp.y) < 0.08 && geometricNormal.y > 0.95);
+            bool useAtlas = (_HasGI > 0.5) && (hasChart || isDeck);
+
+            float3 directAtlas = 0.0;
+            float3 indirectAtlas = 0.0;
+            float hasGI = useAtlas ? 1.0 : 0.0;
+            float openSky = 0.78;
+
+            UNITY_BRANCH
+            if (useAtlas)
+            {
+                float2 threeDeckUV = float2(0.0, 0.5) +
+                    (float2(wp.x, wp.z * _ZFlip) + float2(32.0, 38.0)) / float2(64.0, 128.0);
+                float2 threeChartUV = float2(saturate(uv1.x), saturate(uv1.y) * 0.5);
+                float2 sampleUV = isDeck ? saturate(threeDeckUV) : threeChartUV;
+                float2 atlasUV = float2(sampleUV.x, 1.0 - sampleUV.y);
+
+                float4 directEncoded = SAMPLE_TEXTURE2D(
+                    _DirectAtlas,
+                    sampler_DirectAtlas,
+                    atlasUV
+                );
+
+                float4 indirectEncoded = SAMPLE_TEXTURE2D(
+                    _IndirectAtlas,
+                    sampler_IndirectAtlas,
+                    atlasUV
+                );
+
+                openSky = saturate(directEncoded.r);
+                float lampPool = CS_DecodeHDR1(saturate(directEncoded.g));
+                float3 bounceRGB = CS_DecodeHDR(saturate(indirectEncoded.rgb));
+                float solarBounce = CS_DecodeHDR1(saturate(indirectEncoded.a));
+
+                directAtlas = CS_AMBER * min(lampPool, 1.75) * _LampPower * 0.72;
+                indirectAtlas = (bounceRGB + CS_SUN * solarBounce * 0.35) * lerp(0.45, 1.0, openSky);
+            }
+
+            float2 screenUV = GetNormalizedScreenSpaceUV(input.positionCS);
+
+
+            surface.occlusion *= CoastalAO(input.positionCS.xy);
+            CoastalLight mainLight = CoastalSun(input.positionCS.xy, wp, geometricNormal);
+            float3 color = CS_IndirectLighting(
+                surface,
+                indirectAtlas,
+                directAtlas,
+                hasGI
+            );
+
+
+            float3 sun = mainLight.color * mainLight.shadowAttenuation;
+            color += CS_DirectBRDF(surface, viewDirectionWS, mainLight.direction, sun);
+
+            uint start, count;
+            GetCountAndStart(CoastalPosition(input.positionCS, wp), LIGHTCATEGORY_PUNCTUAL, start, count);
+            UNITY_LOOP
+            for (uint i = 0; i < count; i++)
+            {
+                CoastalLight lamp = CoastalPunctual(start, i, wp);
+                float3 radiance = lamp.color * lamp.distanceAttenuation;
+                color += CS_DirectBRDF(surface, viewDirectionWS, lamp.direction, radiance);
+            }
+
+            color += CS_Environment(
+                surface,
+                wp,
+                viewDirectionWS,
+                screenUV,
+                indirectAtlas * hasGI,
+                directAtlas * hasGI,
+                mainLight.direction
+            );
+
+            color += surface.emission;
+
+            if (kind == 7)
+            {
+                float skyWrap = saturate(surface.normalWS.y * 0.5 + 0.5);
+                color += surface.albedo * float3(0.095, 0.13, 0.22) * (0.5 + skyWrap);
+            }
+
+            return half4(min(max(color, 0.0), 65504.0), 1.0h);
         }
+
+
+        ENDHLSL
 
         Pass
         {
-            Name "ShadowCaster"
-
-            Tags
-            {
-                "LightMode" = "ShadowCaster"
-            }
-
+            Name "ForwardOnly"
+            Tags { "LightMode" = "ForwardOnly" }
             Cull Off
             ZWrite On
             ZTest LEqual
-            ColorMask 0
 
             HLSLPROGRAM
-
-            #pragma target 3.5
-            #pragma vertex CS_ShadowVertex
-            #pragma fragment CS_ShadowFragment
-
+            #pragma target 4.5
             #pragma multi_compile_instancing
-            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
-
-            float3 _LightDirection;
-            float3 _LightPosition;
-
-            struct CS_ShadowAttributes
-            {
-                float4 positionOS : POSITION;
-                float3 normalOS : NORMAL;
-
-                UNITY_VERTEX_INPUT_INSTANCE_ID
-            };
-
-            struct CS_ShadowVaryings
-            {
-                float4 positionCS : SV_POSITION;
-
-                UNITY_VERTEX_INPUT_INSTANCE_ID
-                UNITY_VERTEX_OUTPUT_STEREO
-            };
-
-            CS_ShadowVaryings CS_ShadowVertex(CS_ShadowAttributes input)
-            {
-                CS_ShadowVaryings output = (CS_ShadowVaryings)0;
-
-                UNITY_SETUP_INSTANCE_ID(input);
-                UNITY_TRANSFER_INSTANCE_ID(input, output);
-                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
-
-                float3 positionWS = CS_AnimatePosition(input.positionOS.xyz);
-                float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
-
-                #if defined(_CASTING_PUNCTUAL_LIGHT_SHADOW)
-                    float3 lightDirectionWS = SafeNormalize(
-                        _LightPosition - positionWS
-                    );
-                #else
-                    float3 lightDirectionWS = _LightDirection;
-                #endif
-
-                UNITY_BRANCH
-                if (abs(_MatKind - 5.0) < 0.5 || _Cull < 0.5)
-                {
-                    normalWS *= dot(normalWS, lightDirectionWS) < 0.0
-                        ? -1.0
-                        : 1.0;
-                }
-
-                float3 biasedPositionWS = ApplyShadowBias(
-                    positionWS,
-                    normalWS,
-                    lightDirectionWS
-                );
-
-                float4 positionCS = TransformWorldToHClip(biasedPositionWS);
-
-                #if UNITY_REVERSED_Z
-                    positionCS.z = min(
-                        positionCS.z,
-                        positionCS.w * UNITY_NEAR_CLIP_VALUE
-                    );
-                #else
-                    positionCS.z = max(
-                        positionCS.z,
-                        positionCS.w * UNITY_NEAR_CLIP_VALUE
-                    );
-                #endif
-
-                output.positionCS = positionCS;
-
-                return output;
-            }
-
-            half4 CS_ShadowFragment(
-                CS_ShadowVaryings input,
-                FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC
-            ) : SV_Target
-            {
-                UNITY_SETUP_INSTANCE_ID(input);
-                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-
-                CS_ApplyCull(IS_FRONT_VFACE(face, true, false));
-
-                return 0.0h;
-            }
-
+            #pragma vertex CS_ForwardVertex
+            #pragma fragment CS_ForwardFragment
+            #pragma multi_compile_fragment USE_FPTL_LIGHTLIST USE_CLUSTERED_LIGHTLIST
             ENDHLSL
         }
 
         Pass
         {
             Name "DepthOnly"
-
-            Tags
-            {
-                "LightMode" = "DepthOnly"
-            }
-
+            Tags { "LightMode" = "DepthForwardOnly" }
             Cull Off
             ZWrite On
             ZTest LEqual
-            ColorMask R
+            Stencil { Ref 8 WriteMask 8 Comp Always Pass Replace }
 
             HLSLPROGRAM
-
-            #pragma target 3.5
-            #pragma vertex CS_DepthVertex
-            #pragma fragment CS_DepthFragment
-
+            #pragma target 4.5
             #pragma multi_compile_instancing
+            #pragma vertex CS_ForwardVertex
+            #pragma fragment CS_DepthFragment
+            ENDHLSL
+        }
 
-            struct CS_DepthAttributes
-            {
-                float4 positionOS : POSITION;
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            Cull Off
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+            ZClip [_ZClip]
 
-                UNITY_VERTEX_INPUT_INSTANCE_ID
-            };
-
-            struct CS_DepthVaryings
-            {
-                float4 positionCS : SV_POSITION;
-
-                UNITY_VERTEX_INPUT_INSTANCE_ID
-                UNITY_VERTEX_OUTPUT_STEREO
-            };
-
-            CS_DepthVaryings CS_DepthVertex(CS_DepthAttributes input)
-            {
-                CS_DepthVaryings output = (CS_DepthVaryings)0;
-
-                UNITY_SETUP_INSTANCE_ID(input);
-                UNITY_TRANSFER_INSTANCE_ID(input, output);
-                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
-
-                float3 positionWS = CS_AnimatePosition(input.positionOS.xyz);
-                output.positionCS = TransformWorldToHClip(positionWS);
-
-                return output;
-            }
-
-            float CS_DepthFragment(
-                CS_DepthVaryings input,
-                FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC
-            ) : SV_Target
-            {
-                UNITY_SETUP_INSTANCE_ID(input);
-                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-
-                CS_ApplyCull(IS_FRONT_VFACE(face, true, false));
-
-                return input.positionCS.z;
-            }
-
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma multi_compile_instancing
+            #pragma vertex CS_ForwardVertex
+            #pragma fragment CS_DepthFragment
             ENDHLSL
         }
     }

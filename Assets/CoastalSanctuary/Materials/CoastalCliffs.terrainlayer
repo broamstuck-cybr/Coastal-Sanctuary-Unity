@@ -7,17 +7,17 @@ TerrainLayer:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: CoastalCliffs
-  m_DiffuseTexture: {fileID: 2800000, guid: e3a549ac891be3d508a1162d3ecbf451, type: 3}
-  m_NormalMapTexture: {fileID: 2800000, guid: ed1526d7b9d9875deac231f0b8123d76, type: 3}
-  m_MaskMapTexture: {fileID: 2800000, guid: 1d59106ef153f3a60af4b0b761cc0f7b, type: 3}
-  m_TileSize: {x: 27, y: 27}
+  m_DiffuseTexture: {fileID: 2800000, guid: b0ebde914bfe5e11eb882077141c4c0e, type: 3}
+  m_NormalMapTexture: {fileID: 2800000, guid: 66ac042f7c2f0a70d84a270a6ed6bd18, type: 3}
+  m_MaskMapTexture: {fileID: 2800000, guid: 4b62da49ad3eb0aad9bcd29c0b5d52f0, type: 3}
+  m_TileSize: {x: 6.2, y: 6.2}
   m_TileOffset: {x: 0, y: 0}
   m_Specular: {r: 0, g: 0, b: 0, a: 0}
   m_Metallic: 0
-  m_Smoothness: 0.05
-  m_NormalScale: 0.61
+  m_Smoothness: 0.2
+  m_NormalScale: 0.85
   m_DiffuseRemapMin: {x: 0, y: 0, z: 0, w: 0}
   m_DiffuseRemapMax: {x: 1, y: 1, z: 1, w: 1}
-  m_MaskMapRemapMin: {x: 0, y: 0, z: 0, w: 0}
-  m_MaskMapRemapMax: {x: 1, y: 1, z: 1, w: 1}
+  m_MaskMapRemapMin: {x: 0, y: 0.08, z: 0, w: 0}
+  m_MaskMapRemapMax: {x: 0, y: 1, z: 1, w: 0.62}
   m_SmoothnessSource: 1

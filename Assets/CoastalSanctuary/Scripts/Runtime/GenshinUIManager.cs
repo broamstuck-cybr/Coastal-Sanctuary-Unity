@@ -19,6 +19,21 @@ namespace CoastalSanctuary.Runtime
         public Sprite[] EquipmentIcons = new Sprite[6];
         public Sprite[] RuneIcons = new Sprite[6];
         public Sprite[] SkillIcons = new Sprite[6];
+        [Header("Hand-Painted Google Flow Fantasy UI Kit")]
+        public Sprite UiBtnGold;
+        public Sprite UiHpFrame;
+        public Sprite UiCardFrame;
+        public Sprite UiDividerGold;
+        public Sprite UiMinimapRing;
+        public Sprite UiKeycap;
+        public Sprite HudCombatIcon;
+        public Sprite HudHeroesIcon;
+        public Sprite HudGearIcon;
+        public Sprite HudShopIcon;
+        public Sprite HudWeatherIcon;
+        public Sprite HudMapIcon;
+        public Sprite HudSettingsIcon;
+        public Sprite HudCloseIcon;
         public GenshinCombatController Combat;
         public GenshinCameraRig CameraRig;
         public SanctuaryWeatherManager Weather;
@@ -41,7 +56,8 @@ namespace CoastalSanctuary.Runtime
         static readonly Color Violet = new Color32(200, 164, 255, 255);
         static readonly string[] Difficulties = { "Normal", "Hard", "Hell" };
         static Color Tint(Color color, float opacity) => new Color(color.r, color.g, color.b, opacity);
-        static Color OnSurface(bool selected, Color normal) => selected ? Ink : normal;
+        static Color OnSurface(bool selected, Color normal, bool useGoldBtn = true) =>
+            selected ? (useGoldBtn ? new Color32(255,244,214,255) : Ink) : normal;
         static Sprite Icon(Sprite[] icons, int index) => icons != null && (uint)index < icons.Length ? icons[index] : null;
         readonly System.Collections.Generic.List<Sprite> assets = new();
         M screen, back = M.Title;
@@ -231,10 +247,13 @@ namespace CoastalSanctuary.Runtime
         {
             var image = Box(p,x,y,w,h).gameObject.AddComponent<Image>();
             image.sprite = s; image.color = color; image.raycastTarget = false;
-            if (s == glass || s == metal || s == card)
+            if (s == glass || s == metal || s == card || s == UiBtnGold || s == UiHpFrame || s == UiCardFrame)
             {
-                image.type = Image.Type.Sliced;
-                image.pixelsPerUnitMultiplier = Mathf.Clamp(canvas.scaleFactor,.75f,1.5f);
+                image.type = s == UiBtnGold ? Image.Type.Simple : Image.Type.Sliced;
+                if (s == UiBtnGold) image.preserveAspect = false;
+                image.pixelsPerUnitMultiplier = (s == UiHpFrame || s == UiCardFrame)
+                    ? 1.5f
+                    : Mathf.Clamp(canvas.scaleFactor,.75f,1.5f);
             }
             if (s == pill)
             {
@@ -262,9 +281,18 @@ namespace CoastalSanctuary.Runtime
 
         Image ButtonAt(Transform p,string name,float x,float y,float w,float h,Action click,bool hot=false)
         {
-            var bg = Art(p,hot?metal:card,Color.white,x,y,w,h);
+            Sprite btnSprite = hot ? (UiBtnGold ? UiBtnGold : metal) : (UiCardFrame ? UiCardFrame : card);
+            var bg = Art(p,btnSprite,Color.white,x,y,w,h);
+            if (!hot && UiCardFrame)
+            {
+                var fill = Art(bg.transform,glass,new Color(.05f,.08f,.14f,.86f),4,4,w-8,h-8);
+                fill.transform.SetAsFirstSibling();
+            }
             Bind(bg,name,click,hot);
-            if (name.Length > 0) Label(bg.transform,name,8,0,w-16,h,20,OnSurface(hot,White),false,hot);
+            Color labelCol = hot
+                ? (UiBtnGold ? new Color32(255,244,214,255) : Ink)
+                : White;
+            if (name.Length > 0) Label(bg.transform,name,16,0,w-32,h,20,labelCol,false,true);
             return bg;
         }
 
@@ -285,17 +313,24 @@ namespace CoastalSanctuary.Runtime
 
         void TabAt(Transform p,string name,float x,float y,float w,float h,Action click,bool active)
         {
-            var hit = Bind(Art(p,null,active ? Tint(Gold,.055f) : Color.clear,x,y,w,h),name,click);
-            var text = Label(hit.transform,name,6,0,w-12,h-8,21,active ? Gold : Muted,false,active);
+            var hit = Bind(Art(p,active ? halo : null,active ? Tint(Gold,.14f) : Color.clear,x,y,w,h),name,click);
+            var text = Label(hit.transform,name,6,0,w-12,h-10,22,active ? Gold : Muted,false,true);
             hit.GetComponent<Button>().targetGraphic = text;
-            Art(hit.transform,null,active ? Gold : Hairline,6,h-3,w-12,active ? 2 : 1);
-            if (active) Art(hit.transform,jewel,Gold,w/2-6,h-8,12,12);
+            if (active && UiDividerGold)
+                Art(hit.transform,UiDividerGold,Color.white,-10,h-18,w+20,26).preserveAspect = false;
+            else
+            {
+                Art(hit.transform,null,active ? Gold : Hairline,8,h-3,w-16,active ? 2 : 1);
+                if (active) Art(hit.transform,jewel,Gold,w/2-6,h-8,12,12);
+            }
         }
 
         void Chip(Transform parent,string text,float x,float y,float w,Color tint)
         {
-            Art(parent,pill,Tint(Ink,.8f),x,y,w,40);
-            Label(parent,text,x+6,y,w-12,40,17,tint);
+            Art(parent,pill,new Color(.04f,.06f,.10f,.92f),x,y,w,40);
+            Art(parent,null,Tint(Gold,.42f),x+18,y+1,w-36,1);
+            Art(parent,null,Tint(Gold,.28f),x+18,y+38,w-36,1);
+            Label(parent,text,x+8,y,w-16,40,17,tint,false,false);
         }
 
         void Stars(Transform parent,int count,int total,float cx,float y,float size,bool hot=false)
@@ -470,17 +505,31 @@ namespace CoastalSanctuary.Runtime
             else
             {
                 Art(page,null,new Color(.01f,.02f,.05f,.60f),0,0,width,height).raycastTarget=true;
-                panel = Art(page,glass,Color.white,(width-1440)/2,(height-800)/2,1440,800).rectTransform;
+                panel = Art(page,UiCardFrame ? UiCardFrame : glass,Color.white,(width-1440)/2,(height-800)/2,1440,800).rectTransform;
+                if (UiCardFrame) Art(panel,glass,new Color(.05f,.08f,.14f,.90f),14,14,1412,772).transform.SetAsFirstSibling();
                 Art(panel,halo,new Color(.14f,.46f,.82f,.18f),-140,-180,980,720);
                 Art(panel,halo,new Color(.82f,.52f,.22f,.10f),760,360,860,620);
-                Art(panel,null,new Color(0.89f,0.82f,0.68f,0.28f),46,96,1348,1);
-                var closeBtn = ButtonAt(panel,"",1350,24,48,48,()=>Go(back));
+                if (UiDividerGold)
+                    Art(panel,UiDividerGold,Color.white,46,82,1348,28).preserveAspect = false;
+                else
+                    Art(panel,null,new Color(0.89f,0.82f,0.68f,0.28f),46,96,1348,1);
+                var closeBtn = ButtonAt(panel,"",1344,18,56,56,()=>Go(back));
                 closeBtn.name = L("Đóng","Close");
-                closeBtn.sprite = disc; closeBtn.type = Image.Type.Simple;
-                closeBtn.color = new Color(1f,1f,1f,0.08f);
-                Art(closeBtn.transform,ring,new Color(0.92f,0.86f,0.74f,0.45f),0,0,48,48);
-                Stroke(closeBtn.transform,16,16,32,32,2,White);
-                Stroke(closeBtn.transform,16,32,32,16,2,White);
+                if (HudCloseIcon)
+                {
+                    closeBtn.sprite = HudCloseIcon;
+                    closeBtn.type = Image.Type.Simple;
+                    closeBtn.preserveAspect = true;
+                    closeBtn.color = Color.white;
+                }
+                else
+                {
+                    closeBtn.sprite = disc; closeBtn.type = Image.Type.Simple;
+                    closeBtn.color = new Color(1f,1f,1f,0.08f);
+                    Art(closeBtn.transform,ring,new Color(0.92f,0.86f,0.74f,0.45f),0,0,56,56);
+                    Stroke(closeBtn.transform,19,19,37,37,2,White);
+                    Stroke(closeBtn.transform,19,37,37,19,2,White);
+                }
                 if (screen==M.Campaign) Modes();
                 else if (screen==M.Heroes) Heroes();
                 else if (screen==M.Shop) ShopForge();
@@ -539,14 +588,19 @@ namespace CoastalSanctuary.Runtime
             Art(page,halo,Tint(Ink,.62f),-200,y-126,1060,420);
             var enter = ButtonAt(page,"",96,y,378,76,()=>Go(M.Play),true);
             enter.name = L("Vào Thánh Địa","Enter Sanctuary");
-            Label(enter.transform,enter.name,16,0,346,76,26,Ink,false,true);
+            Label(enter.transform,enter.name,24,0,330,76,26,UiBtnGold ? new Color32(255,244,214,255) : Ink,false,true);
             Art(enter.transform,jewel,Ink,28,31,10,14);
             Art(enter.transform,jewel,Ink,340,31,10,14);
+            // Subtle gilded framing around Title Screen nav pills
             void Nav(int glyph,string title,float x,float w,M target)
             {
-                var nav = Bind(Art(page,pill,Tint(Ink,.46f),x,y+98,w,54),title,()=>{tab=0;Go(target);});
-                Glyph(nav.transform,glyph,28,27,.8f,White);
-                Label(nav.transform,title,53,0,w-64,54,19,White,true);
+                var nav = Bind(Art(page,pill,new Color(.04f,.07f,.12f,.72f),x,y+98,w,54),title,()=>{tab=0;Go(target);});
+                Sprite[] tIcons = { HudCombatIcon, HudHeroesIcon, HudGearIcon, HudShopIcon, HudWeatherIcon, HudMapIcon, HudSettingsIcon };
+                if (glyph < tIcons.Length && tIcons[glyph])
+                    Art(nav.transform,tIcons[glyph],Color.white,14,13,28,28).preserveAspect = true;
+                else
+                    Glyph(nav.transform,glyph,28,27,.8f,White);
+                Label(nav.transform,title,50,0,w-60,54,19,White,true,true);
             }
             Nav(0,L("Chiến Dịch LoS1","LoS1 Campaign"),96,233,M.Campaign);
             Nav(1,L("Đội Hình","Party"),341,166,M.Heroes);
@@ -564,20 +618,27 @@ namespace CoastalSanctuary.Runtime
             float mid = width/2;
             Art(page,halo,Tint(Ink,.76f),-240,-148,820,360);
             Art(page,halo,Tint(Ink,.65f),width-600,-84,760,263);
-            var compass = Bind(Art(page,disc,new Color(.04f,.13f,.16f,.84f),26,22,102,102),L("Bản đồ","Map"),()=>Go(M.Map));
-            Art(compass.transform,ring,Gold,0,0,102,102);
-            Art(compass.transform,ring,Tint(Ice,.4f),14,14,74,74);
-            for (int i=0;i<12;i++)
+            var compass = Bind(Art(page,disc,new Color(.04f,.12f,.16f,.86f),24,20,108,108),L("Bản đồ","Map"),()=>Go(M.Map));
+            if (UiMinimapRing)
             {
-                float angle = i*Mathf.PI/6;
-                float dx = Mathf.Cos(angle), dy = Mathf.Sin(angle);
-                Stroke(compass.transform,51+dx*41,51+dy*41,51+dx*46,51+dy*46,i%3==0 ? 2 : 1,Gold);
+                Art(compass.transform,UiMinimapRing,Color.white,-8,-8,124,124).preserveAspect = true;
+            }
+            else
+            {
+                Art(compass.transform,ring,Gold,0,0,108,108);
+                Art(compass.transform,ring,Tint(Ice,.4f),14,14,80,80);
+                for (int i=0;i<12;i++)
+                {
+                    float angle = i*Mathf.PI/6;
+                    float dx = Mathf.Cos(angle), dy = Mathf.Sin(angle);
+                    Stroke(compass.transform,54+dx*44,54+dy*44,54+dx*49,54+dy*49,i%3==0 ? 2 : 1,Gold);
+                }
             }
             dots = new RectTransform[Weather.Landmarks.Length];
             for (int i=0;i<dots.Length;i++) dots[i] = Art(page,jewel,Ice,0,0,6,8).rectTransform;
             needle = Art(page,jewel,Gold,73,54,10,32).rectTransform;
-            needle.pivot = new Vector2(.5f,.16f); needle.anchoredPosition = new Vector2(77,-73);
-            Label(page,"N",62,7,30,24,15,White);
+            needle.pivot = new Vector2(.5f,.16f); needle.anchoredPosition = new Vector2(78,-74);
+            Label(page,"N",63,4,30,24,15,Gold,false,true);
             clock = Label(page,TimeLabel(),148,19,326,36,20,White,true);
             Label(page,$"{D.coins} "+L("Vàng","Gold")+$"   ·   {D.shards} "+L("Mảnh","Shards")+
                 $"   ·   {D.runeDust} "+L("Bụi","Dust"),148,54,362,30,16,Gold,true);
@@ -605,7 +666,7 @@ namespace CoastalSanctuary.Runtime
                 Label(btn.transform,btn.name,8,5,116,32,19,active ? Gold : White).alignment = TextAnchor.MiddleRight;
                 bars[i] = Bar(btn.transform,32,41,92,3,Jade);
                 Art(btn.transform,pill,active ? Gold : Ink,196,18,26,26);
-                Label(btn.transform,(i+1).ToString(),196,18,26,26,15,OnSurface(active,White));
+                Label(btn.transform,(i+1).ToString(),196,18,26,26,15,OnSurface(active,White,false));
             }
 
             bossBackdrop=Art(page,glass,new Color(0.04f,0.07f,0.12f,0.74f),mid-272,14,544,104).gameObject;
@@ -619,9 +680,11 @@ namespace CoastalSanctuary.Runtime
 
             streak=Label(page,"",width-320,height*0.30f,280,68,42,Gold);
             Art(page,halo,Tint(Ink,.67f),mid-356,height-104,712,188);
-            life = Label(page,"",mid-220,height-68,440,30,16,White);
-            hp = Bar(page,mid-176,height-35,352,5,Jade);
-            energy = Bar(page,mid-142,height-24,284,2,Gold);
+            life = Label(page,"",mid-220,height-76,440,30,17,White,false,true);
+            if (UiHpFrame)
+                Art(page,UiHpFrame,Color.white,mid-200,height-49,400,32).preserveAspect = false;
+            hp = Bar(page,mid-172,height-38,344,10,Jade);
+            energy = Bar(page,mid-138,height-14,276,3,Gold);
             SkillBar();
             for(int i=0;i<numbers.Length;i++) numbers[i]=Label(page,"",0,0,140,48,25,White);
             nextTick=0;
@@ -636,16 +699,21 @@ namespace CoastalSanctuary.Runtime
             var tooltip = Art(page,pill,Tint(Ink,.88f),width-300,78,276,40);
             var tip = Label(tooltip.transform,"",8,0,260,40,16,White);
             tooltip.gameObject.SetActive(false);
+            Sprite[] hudIcons = { HudCombatIcon, HudHeroesIcon, HudGearIcon, HudShopIcon, HudWeatherIcon, HudMapIcon, HudSettingsIcon };
             for (int i=0;i<names.Length;i++)
             {
                 int id = i;
-                var btn = Bind(Art(page,halo,Tint(Ink,.24f),width-420+i*57,18,54,54),names[i],()=>
+                var btn = Bind(Art(page,disc,new Color(.04f,.06f,.11f,.72f),width-420+i*57,18,48,48),names[i],()=>
                 {
                     tab = id == 2 ? 2 : 0;
                     if (id == 3) shopTab = 0;
                     Go(pages[id]);
                 });
-                Glyph(btn.transform,id,27,27,1,Color.white);
+                Art(btn.transform,ring,Tint(Gold,.42f),0,0,48,48);
+                if (hudIcons[id])
+                    Art(btn.transform,hudIcons[id],Color.white,6,6,36,36).preserveAspect = true;
+                else
+                    Glyph(btn.transform,id,24,24,.9f,Color.white);
                 var trigger = btn.gameObject.AddComponent<EventTrigger>();
                 void Tip(EventTriggerType type,bool show)
                 {
@@ -687,7 +755,13 @@ namespace CoastalSanctuary.Runtime
                 if (ultimate) Art(root,ring,Tint(Ice,.44f),-4,-4,size+8,size+8);
                 timers[slot] = Label(root,"",0,0,size,size,24,White);
                 timers[slot].fontStyle = FontStyle.Bold;
-                Label(page,Keys[slot],x,height-33,size,27,16,White);
+                float capW = slot == 5 ? 50 : 28;
+                float capX = x + (size - capW) / 2f;
+                if (UiKeycap)
+                    Art(page,UiKeycap,Color.white,capX-6,height-38,capW+12,32).preserveAspect = false;
+                else
+                    Art(page,pill,new Color(.05f,.07f,.12f,.92f),capX,height-33,capW,22);
+                Label(page,Keys[slot],capX,height-34,capW,24,13,new Color32(255,242,208,255),false,true);
             }
         }
 
@@ -939,7 +1013,8 @@ namespace CoastalSanctuary.Runtime
                 }
                 Label(panel,ModeTitle((int)mode),90,572,760,72,38,White,false,true);
             }
-            var info = Art(panel,card,Color.white,892,206,500,536).transform;
+            var info = Art(panel,UiCardFrame ? UiCardFrame : card,Color.white,892,206,500,536).transform;
+            if (UiCardFrame) Art(info,card,new Color(.05f,.09f,.16f,.86f),16,16,468,504).transform.SetAsFirstSibling();
             Art(info,halo,Tint(Ice,.09f),10,0,480,220);
             Label(info,campaign ? $"{ch+1} - {st+1}    /    {Difficulties[diff]}" : ModeTitle((int)mode),
                 28,24,444,38,19,Gold);
@@ -980,7 +1055,7 @@ namespace CoastalSanctuary.Runtime
                 bool chosen = diff==i;
                 var segment = Bind(Art(panel,pill,chosen ? Gold : Color.clear,52+i*177,210,177,52),
                     Difficulties[i],()=>{diff=row;Changed();},chosen);
-                Label(segment.transform,Difficulties[i],0,0,177,52,20,OnSurface(chosen,Muted),false,chosen);
+                Label(segment.transform,Difficulties[i],0,0,177,52,20,OnSurface(chosen,Muted,false),false,chosen);
                 float y = 298+i*118;
                 Label(panel,L("Chương ","Chapter ")+(i+1),48,y,160,102,23,Gold,true,true);
                 for (int j=0;j<3;j++)
@@ -1262,7 +1337,7 @@ namespace CoastalSanctuary.Runtime
                         new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(38+attempt*1.7f),232);
                 }
                 placed[i] = marker;
-                Color tint = OnSurface(hot,Gold);
+                Color tint = OnSurface(hot,Gold,false);
                 Art(chart,disc,hot ? Gold : Ink,284+marker.x,289+marker.y,36,36);
                 Art(chart,ring,Gold,284+marker.x,289+marker.y,36,36);
                 Label(chart,(i+1).ToString(),284+marker.x,289+marker.y,36,36,17,tint);
@@ -1275,7 +1350,7 @@ namespace CoastalSanctuary.Runtime
                     State.RecordLandmarkVisited(point.index);
                 },hot);
                 b.name=L(point.labelVi,point.labelEn);
-                Label(b.transform,(i+1).ToString("00"),8,0,56,h,20,tint,false,true);
+                Label(b.transform,(i+1).ToString("00"),8,0,56,h,20,OnSurface(hot,Gold,true),false,true);
                 Art(b.transform,null,hot ? Ink : Hairline,66,h/2-14,1,28);
                 Label(b.transform,b.name,82,0,252,h,19,OnSurface(hot,White),true,hot);
             }
@@ -1308,7 +1383,8 @@ namespace CoastalSanctuary.Runtime
                 for (int i = 0; i < items.Length; i++)
                 {
                     var it = items[i];
-                    var c = Art(panel,card,Color.white,48+i%2*684,204+i/2*282,660,258).transform;
+                    var c = Art(panel,UiCardFrame ? UiCardFrame : card,Color.white,48+i%2*684,204+i/2*282,660,258).transform;
+                    if (UiCardFrame) Art(c,card,new Color(.05f,.09f,.16f,.86f),16,16,628,226).transform.SetAsFirstSibling();
                     Color accent = i switch { 0=>Gold, 1=>Red, 2=>Violet, _=>Jade };
                     ShowcaseIcon(c,Icon(RuneIcons,it.iconIdx),accent,10,18,222);
                     Label(c,it.name,244,36,392,52,25,White,true,true);
@@ -1339,7 +1415,8 @@ namespace CoastalSanctuary.Runtime
                 {
                     int slot=i;
                     var fg = forgeList[slot];
-                    var c = Art(panel,card,Color.white,48+i*684,204,660,540).transform;
+                    var c = Art(panel,UiCardFrame ? UiCardFrame : card,Color.white,48+i*684,204,660,540).transform;
+                    if (UiCardFrame) Art(c,card,new Color(.05f,.09f,.16f,.86f),16,16,628,508).transform.SetAsFirstSibling();
                     ShowcaseIcon(c,fg.ic,i==0 ? Gold : Ice,202,6,256);
                     Label(c,fg.name,30,260,600,52,29,Gold,false,true);
                     Label(c,fg.desc,30,313,600,42,19,White);

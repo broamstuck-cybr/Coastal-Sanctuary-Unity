@@ -7,17 +7,17 @@ TerrainLayer:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: CoastalAlpineStone
-  m_DiffuseTexture: {fileID: 2800000, guid: e3a549ac891be3d508a1162d3ecbf451, type: 3}
-  m_NormalMapTexture: {fileID: 2800000, guid: ed1526d7b9d9875deac231f0b8123d76, type: 3}
-  m_MaskMapTexture: {fileID: 2800000, guid: 1d59106ef153f3a60af4b0b761cc0f7b, type: 3}
-  m_TileSize: {x: 35, y: 35}
+  m_DiffuseTexture: {fileID: 2800000, guid: 99e86fa4035d41e06aaf5aa4485229ae, type: 3}
+  m_NormalMapTexture: {fileID: 2800000, guid: ad6e231cf4685265fb77c36c0c47ad4e, type: 3}
+  m_MaskMapTexture: {fileID: 2800000, guid: 963aee94b40a28286824f9a67e7ebfdf, type: 3}
+  m_TileSize: {x: 7.8, y: 7.8}
   m_TileOffset: {x: 0, y: 0}
   m_Specular: {r: 0, g: 0, b: 0, a: 0}
   m_Metallic: 0
-  m_Smoothness: 0.04
-  m_NormalScale: 0.32
+  m_Smoothness: 0.2
+  m_NormalScale: 0.65
   m_DiffuseRemapMin: {x: 0, y: 0, z: 0, w: 0}
   m_DiffuseRemapMax: {x: 0.73, y: 0.82, z: 1, w: 1}
-  m_MaskMapRemapMin: {x: 0, y: 0, z: 0, w: 0}
-  m_MaskMapRemapMax: {x: 1, y: 1, z: 1, w: 1}
+  m_MaskMapRemapMin: {x: 0, y: 0.08, z: 0, w: 0}
+  m_MaskMapRemapMax: {x: 0, y: 1, z: 1, w: 0.62}
   m_SmoothnessSource: 1

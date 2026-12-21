@@ -7,18 +7,19 @@ Shader "CoastalSanctuary/GodRay"
     }
     SubShader
     {
-        Tags { "Queue"="Transparent+5" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" }
+        Tags { "Queue"="Transparent+5" "RenderType"="Transparent" "RenderPipeline"="HDRenderPipeline" }
         Cull Off ZWrite Off Blend SrcAlpha One
 
         Pass
         {
+            Name "ForwardOnly"
+            Tags { "LightMode"="ForwardOnly" }
             HLSLPROGRAM
-            #pragma target 3.5
+            #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "CoastalHDRP.hlsl"
 
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
             float _SanctuaryNight;
             float _SanctuaryCloud;
@@ -33,20 +34,20 @@ Shader "CoastalSanctuary/GodRay"
             Varyings vert(Attributes v)
             {
                 Varyings o;
-                o.worldPos = TransformObjectToWorld(v.positionOS.xyz);
+                o.worldPos = CoastalObjectToWorld(v.positionOS.xyz);
                 o.worldNormal = TransformObjectToWorldNormal(v.normalOS);
-                o.positionCS = TransformWorldToHClip(o.worldPos);
+                o.positionCS = CoastalWorldToHClip(o.worldPos);
                 o.uv = v.uv;
                 return o;
             }
 
             half4 frag(Varyings i) : SV_Target
             {
-                float3 V = GetWorldSpaceNormalizeViewDir(i.worldPos);
+                float3 V = CoastalViewDir(i.worldPos);
                 float facing = smoothstep(0.04, 0.64, abs(dot(normalize(i.worldNormal), V)));
                 float2 uv = GetNormalizedScreenSpaceUV(i.positionCS);
                 float sceneZ = LinearEyeDepth(SampleSceneDepth(uv), _ZBufferParams);
-                float rayZ = -TransformWorldToView(i.worldPos).z;
+                float rayZ = -CoastalWorldToView(i.worldPos).z;
                 float soft = smoothstep(0.0, 1.35, sceneZ - rayZ) * smoothstep(0.5, 2.5, rayZ);
                 float y = i.uv.y;
                 float x = (i.uv.x - 0.5) * lerp(1.8, 3.7, y);
@@ -56,7 +57,7 @@ Shader "CoastalSanctuary/GodRay"
                 float bands = 0.77 + 0.14 * sin(13.0 * x + _Time.y * 0.22)
                                    + 0.09 * sin(32.0 * x - _Time.y * 0.14);
                 float air = (1.0 - saturate(_SanctuaryNight)) * (1.0 - 0.88 * saturate(_SanctuaryCloud));
-                float a = _Color.a * facing * feather * border * bands * soft * air;
+                float a = 0.045 * _Color.a * facing * feather * border * bands * soft * air;
                 return half4(_Color.rgb, a);
             }
             ENDHLSL

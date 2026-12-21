@@ -5,7 +5,7 @@ using CoastalSanctuary.Runtime;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.Rendering.Universal;
+using UnityEngine.Rendering.HighDefinition;
 using Object = UnityEngine.Object;
 
 namespace CoastalSanctuary.Editor
@@ -31,13 +31,14 @@ namespace CoastalSanctuary.Editor
         private const string LightingPath = EnvironmentPath + "/Lighting";
         private const string GeneratedPath = BasePath + "/Art/Generated";
         private const string MaterialsPath = BasePath + "/Materials";
+        private const string ScanPath = BasePath + "/Art/PolyHaven";
         private const string ColabPath = BasePath + "/Art/ColabA100";
         private const string TerrainPath = GeneratedPath + "/CoastalTerrainData.asset";
 
         private const string WorldShader = "CoastalSanctuary/SanctuaryWorldLit";
         private const string GlassShader = "CoastalSanctuary/SanctuaryWorldGlass";
         private const string MirrorShader = "CoastalSanctuary/MirrorPool";
-        private const string TerrainShader = "Universal Render Pipeline/Terrain/Lit";
+        private const string TerrainShader = "HDRP/TerrainLit";
 
         private const float zFlip = -1f;
         private const float HubRadius = 36f;
@@ -119,8 +120,34 @@ namespace CoastalSanctuary.Editor
             public FoliageJson[] items;
         }
 
+        private sealed class Scan
+        {
+            public readonly Texture2D Albedo, Normal, Mask;
+
+            public Scan(string name)
+            {
+                const string folder = ScanPath + "/Textures";
+                Albedo = ImportTexture(folder, name + "_albedo", true);
+                Normal = ImportTexture(folder, name + "_normal", false, true);
+                Mask = ImportTexture(folder, name + "_mask", false);
+            }
+
+            public void Bind(Material material, string prefix)
+            {
+                material.SetTexture(prefix + "Albedo", Albedo);
+                material.SetTexture(prefix + "Normal", Normal);
+                material.SetTexture(prefix + "Mask", Mask);
+            }
+        }
+
         private sealed class SurfaceTextures
         {
+            public readonly Scan Paving = new Scan("slate_paving");
+            public readonly Scan Stone = new Scan("coastal_stone");
+            public readonly Scan Cedar = new Scan("cedar_wood");
+            public readonly Scan Bark = new Scan("tree_bark");
+            public readonly Scan Rock = new Scan("cliff_rock");
+            public readonly Scan Moss = new Scan("cliff_moss");
             public Texture2D CoastAlbedo;
             public Texture2D CoastNormal;
             public Texture2D DetailStone;
@@ -208,22 +235,21 @@ namespace CoastalSanctuary.Editor
                     root, terrainShader, textures);
 
                 BuildFoliage(
-                    root, foliageFilter, materials[5], landscape);
+                    root, materials[5], landscape, textures.Bark);
 
                 BuildRiftVortex(root, meta);
 
-                BuildGodRays(root, meta);
+                BuildScannedProps(root);
 
                 BuildOptionalOverlooks(root, landscape);
 
-                BuildShorelineDetails(root, landscape, materials[7], meta.waterline);
+                BuildShorelineDetails(root, landscape, meta.waterline);
 
                 WaterRefs water = BuildWater(
                     root, waterMat, mirrorShader, textures, meta.waterline);
 
                 Light sun = BuildSun(root);
                 Light[] lights = BuildLandmarkLights(root, meta);
-                Volume volume = BuildVolume(root);
 
                 Material skyMat = MaterialAsset("CoastalAfterlightSky", RequireShader("CoastalSanctuary/AfterlightSky"));
                 skyMat.SetVector("_SunDir", -sun.transform.forward);
@@ -233,7 +259,7 @@ namespace CoastalSanctuary.Editor
                 skyMat.SetFloat("_CloudCover", 0.56f);
                 skyMat.SetFloat("_Exposure", 1.0f);
                 EditorUtility.SetDirty(skyMat);
-                RenderSettings.skybox = skyMat;
+                Volume volume = BuildVolume(root, skyMat);
 
                 Transform markers = Node(root, "Landmarks");
 
@@ -290,7 +316,7 @@ namespace CoastalSanctuary.Editor
 
                 FaceTarget(heroSpawn, plaza.position);
 
-                Transform showcase = BuildShowcase(root, charShader);
+                Transform showcase = BuildShowcase(root);
 
                 Transform seats = Node(root, "SitAnchors");
 
@@ -353,7 +379,7 @@ namespace CoastalSanctuary.Editor
 
                 weather.SunLight = sun;
                 weather.GlobalVolume = volume;
-                weather.SkyMaterial = RenderSettings.skybox;
+                weather.SkyMaterial = skyMat;
                 weather.WaterMaterials = water.Materials;
                 weather.WaterRenderers = water.Renderers;
                 weather.WaterfallAnchors = water.WaterfallAnchors;
@@ -362,7 +388,7 @@ namespace CoastalSanctuary.Editor
                 weather.Lanterns = lights;
                 weather.LanternColor = new Color(1f, 0.54f, 0.22f);
                 weather.TimeOfDay = 16.8f;
-                weather.WeatherIndex = 1;
+                weather.WeatherIndex = 0;
                 weather.AutoCycleTime = false;
 
                 EditorUtility.SetDirty(weather);
@@ -487,6 +513,7 @@ namespace CoastalSanctuary.Editor
 
             int anisotropy = atlas ? 1 : 8;
 
+            bool preserveAlpha = keepAlpha || name.EndsWith("_mask", StringComparison.Ordinal);
             bool forceNoAlpha = srgb && !normal && !atlas && !keepAlpha;
             bool dirty =
                 importer.textureType != type ||
@@ -500,7 +527,7 @@ namespace CoastalSanctuary.Editor
                 importer.npotScale != TextureImporterNPOTScale.None ||
                 importer.maxTextureSize < 2048 ||
                 importer.alphaIsTransparency != keepAlpha ||
-                (keepAlpha && importer.alphaSource != TextureImporterAlphaSource.FromInput) ||
+                (preserveAlpha && importer.alphaSource != TextureImporterAlphaSource.FromInput) ||
                 (forceNoAlpha && importer.alphaSource != TextureImporterAlphaSource.None) ||
                 (normal && importer.convertToNormalmap) ||
                 (atlas && importer.crunchedCompression);
@@ -518,7 +545,7 @@ namespace CoastalSanctuary.Editor
                 importer.maxTextureSize = Mathf.Max(2048, importer.maxTextureSize);
                 importer.alphaIsTransparency = keepAlpha;
 
-                if (keepAlpha)
+                if (preserveAlpha)
                     importer.alphaSource = TextureImporterAlphaSource.FromInput;
                 else if (forceNoAlpha)
                     importer.alphaSource = TextureImporterAlphaSource.None;
@@ -548,7 +575,7 @@ namespace CoastalSanctuary.Editor
                 if (i == 4)
                 {
                     material.SetColor(
-                        "_BaseColor", new Color(0.72f, 0.90f, 0.98f, 0.42f));
+                        "_BaseColor", new Color(0.76f, 0.90f, 0.97f, 0.11f));
 
                     material.SetColor(
                         "_RimColor", new Color(0.95f, 0.84f, 0.68f, 1f));
@@ -561,97 +588,45 @@ namespace CoastalSanctuary.Editor
                     material.SetFloat("_HasGI", 1f);
                     material.SetFloat("_LampPower", 1.55f);
                     material.SetFloat("_BounceGain", 1.48f);
-                    material.SetFloat("_Wetness", i == 6 ? 0.62f : 0.12f);
+                    material.SetFloat("_Wetness", i == 6 ? 0.78f : 0.12f);
                     material.SetFloat("_WindStrength", i == 5 ? 0.45f : 0f);
                     material.SetFloat("_Cull", i == 5 ? 0f : 2f);
 
                     material.SetTexture("_DirectAtlas", textures.DirectAtlas);
                     material.SetTexture("_IndirectAtlas", textures.IndirectAtlas);
 
-                    BindTexture(material, "_CoastAlbedo", textures.CoastAlbedo);
-                    BindTexture(material, "_CoastNormal", textures.CoastNormal);
-                    BindTexture(material, "_DetailStone", textures.DetailStone);
-                    BindTexture(material, "_DetailWood", textures.DetailWood);
-                    BindTexture(material, "_DetailAlloy", textures.DetailAlloy);
-                    BindTexture(material, "_DetailSalt", textures.DetailSalt);
+                    material.SetTexture("_CoastAlbedo", textures.CoastAlbedo);
+                    material.SetTexture("_CoastNormal", textures.CoastNormal);
+                    material.SetTexture("_DetailStone", textures.DetailStone);
+                    material.SetTexture("_DetailWood", textures.DetailWood);
+                    material.SetTexture("_DetailAlloy", textures.DetailAlloy);
+                    material.SetTexture("_DetailSalt", textures.DetailSalt);
                     if (i == 5)
                     {
-                        BindTexture(material, "_LeafAtlas", textures.LeafAtlas);
+                        material.SetTexture("_LeafAtlas", textures.LeafAtlas);
                         material.SetFloat("_WindStrength", 0.55f);
                     }
                     if (i == 3)
                         material.SetFloat("_LampPower", 1.15f);
-                    if (i == 6)
-                        material.SetFloat("_Wetness", 0.78f);
+                    if (i == 0) textures.Stone.Bind(material, "_Scan");
+                    if (i == 2)
+                    {
+                        textures.Cedar.Bind(material, "_Scan");
+                        textures.Bark.Bind(material, "_Bark");
+                    }
+                    if (i == 6) textures.Paving.Bind(material, "_Scan");
+                    if (i == 7)
+                    {
+                        textures.Rock.Bind(material, "_Scan");
+                        textures.Moss.Bind(material, "_Moss");
+                    }
                 }
 
                 EditorUtility.SetDirty(material);
                 result[i] = material;
             }
 
-            if (!result[0].HasProperty("_CoastAlbedo") ||
-                !result[0].HasProperty("_CoastNormal") ||
-                !result[0].HasProperty("_DetailStone") ||
-                !result[0].HasProperty("_DetailWood") ||
-                !result[0].HasProperty("_DetailAlloy") ||
-                !result[0].HasProperty("_DetailSalt"))
-            {
-                Debug.LogWarning(
-                    "SanctuaryWorldLit does not expose all six PBR texture " +
-                    "properties. Their asset references have been serialized, " +
-                    "but the shader must declare and sample them to render " +
-                    "the authored surface detail.");
-            }
-
             return result;
-        }
-
-        private static void BindTexture(
-            Material material, string property, Texture2D texture)
-        {
-            if (material.HasProperty(property))
-            {
-                material.SetTexture(property, texture);
-                return;
-            }
-
-            var serialized = new SerializedObject(material);
-
-            SerializedProperty entries =
-                serialized.FindProperty("m_SavedProperties.m_TexEnvs");
-
-            if (entries == null || !entries.isArray)
-                throw new InvalidOperationException(
-                    "Cannot serialize material texture: " + property);
-
-            int index = -1;
-
-            for (int i = 0; i < entries.arraySize; i++)
-            {
-                SerializedProperty entry = entries.GetArrayElementAtIndex(i);
-
-                if (entry.FindPropertyRelative("first").stringValue == property)
-                {
-                    index = i;
-                    break;
-                }
-            }
-
-            if (index < 0)
-            {
-                index = entries.arraySize;
-                entries.InsertArrayElementAtIndex(index);
-            }
-
-            SerializedProperty pair = entries.GetArrayElementAtIndex(index);
-            pair.FindPropertyRelative("first").stringValue = property;
-
-            SerializedProperty value = pair.FindPropertyRelative("second");
-            value.FindPropertyRelative("m_Texture").objectReferenceValue = texture;
-            value.FindPropertyRelative("m_Scale").vector2Value = Vector2.one;
-            value.FindPropertyRelative("m_Offset").vector2Value = Vector2.zero;
-
-            serialized.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private static void BuildOriginalDistricts(
@@ -894,38 +869,22 @@ namespace CoastalSanctuary.Editor
                     textures.GrassNormal, textures.TerrainMatteMask,
                     16f, 0.04f, 0.72f),
 
-                TerrainLayerAsset(
-                    "CoastalCliffs", textures.CoastAlbedo,
-                    textures.CoastNormal, textures.TerrainMatteMask,
-                    27f, 0.05f, 0.61f),
-
-                TerrainLayerAsset(
-                    "CoastalAlpineStone", textures.CoastAlbedo,
-                    textures.CoastNormal, textures.TerrainMatteMask,
-                    35f, 0.04f, 0.32f)
+                ScanLayer("CoastalCliffs", textures.Rock, 6.2f, 0.85f),
+                ScanLayer("CoastalAlpineStone", textures.Stone, 7.8f, 0.65f),
+                ScanLayer("CoastalLichen", textures.Moss, 4.7f, 0.7f),
+                ScanLayer("LookoutPaving", textures.Paving, 2.6f, 0.8f),
+                ScanLayer("LookoutDeck", textures.Cedar, 2.4f, 0.48f),
+                ScanLayer("GroveMulch", textures.Bark, 1.6f, 0.5f)
             };
 
-            PaintTerrain(data);
-
-            Material terrainMaterial =
-                MaterialAsset("CoastalTerrainLit", shader);
-
+            Material terrainMaterial = MaterialAsset("CoastalTerrainLit", shader);
             terrainMaterial.enableInstancing = true;
-
-            if (terrainMaterial.HasProperty("_EnableHeightBlend"))
-                terrainMaterial.SetFloat("_EnableHeightBlend", 0f);
-
-            if (terrainMaterial.HasProperty("_EnableInstancedPerPixelNormal"))
-                terrainMaterial.SetFloat("_EnableInstancedPerPixelNormal", 1f);
-
-            for (int l = 0; l < 4; l++)
-            {
-                string smoothProp = "_Smoothness" + l;
-                if (terrainMaterial.HasProperty(smoothProp))
-                    terrainMaterial.SetFloat(smoothProp, l == 0 ? 0.28f : 0.05f);
-            }
-
-            terrainMaterial.EnableKeyword("_TERRAIN_INSTANCED_PERPIXEL_NORMAL");
+            terrainMaterial.SetFloat("_EnableHeightBlend", 0f);
+            terrainMaterial.SetFloat("_EnableInstancedPerPixelNormal", 1f);
+            HDMaterial.ValidateMaterial(terrainMaterial);
+            terrainMaterial.EnableKeyword("_TERRAIN_8_LAYERS");
+            terrainMaterial.EnableKeyword("_NORMALMAP");
+            terrainMaterial.EnableKeyword("_MASKMAP");
 
             EditorUtility.SetDirty(terrainMaterial);
             EditorUtility.SetDirty(data);
@@ -943,7 +902,6 @@ namespace CoastalSanctuary.Editor
             terrain.shadowCastingMode = ShadowCastingMode.On;
             terrain.allowAutoConnect = false;
             terrain.drawHeightmap = true;
-            terrain.Flush();
 
             TerrainCollider terrainCollider =
                 terrainObject.GetComponent<TerrainCollider>();
@@ -953,13 +911,16 @@ namespace CoastalSanctuary.Editor
 
             terrainCollider.terrainData = data;
 
-            return new TerrainRefs
+            var landscape = new TerrainRefs
             {
                 Terrain = terrain,
                 East = FindOverlook(terrain, new Vector2(92f, 13f), 15f),
                 West = FindOverlook(terrain, new Vector2(-96f, 18f), 18f),
                 North = FindOverlook(terrain, new Vector2(5f, 145f), 46f)
             };
+            PaintTerrain(data, landscape);
+            terrain.Flush();
+            return landscape;
         }
 
         private static float SculptHeight(float x, float z)
@@ -1148,6 +1109,16 @@ namespace CoastalSanctuary.Editor
             return t * t * (3f - 2f * t);
         }
 
+        private static TerrainLayer ScanLayer(
+            string name, Scan scan, float size, float strength)
+        {
+            TerrainLayer layer = TerrainLayerAsset(
+                name, scan.Albedo, scan.Normal, scan.Mask, size, 0.2f, strength);
+            layer.maskMapRemapMin = new Vector4(0f, 0.08f, 0f, 0f);
+            layer.maskMapRemapMax = new Vector4(0f, 1f, 1f, 0.62f);
+            return layer;
+        }
+
         private static TerrainLayer TerrainLayerAsset(
             string name, Texture2D albedo, Texture2D normal, Texture2D mask,
             float tileSize, float smoothness, float strength)
@@ -1179,10 +1150,16 @@ namespace CoastalSanctuary.Editor
             return layer;
         }
 
-        private static void PaintTerrain(TerrainData data)
+        private static void PaintTerrain(TerrainData data, TerrainRefs landscape)
         {
             int resolution = data.alphamapResolution;
-            float[,,] weights = new float[resolution, resolution, 4];
+            float[,,] weights = new float[resolution, resolution, data.terrainLayers.Length];
+
+            float Terrace(Vector3 center, float x, float z)
+            {
+                float edge = Mathf.Max(Mathf.Abs(x - center.x), Mathf.Abs(z - center.z));
+                return 1f - Smooth(3f, 4.25f, edge);
+            }
 
             for (int z = 0; z < resolution; z++)
             {
@@ -1211,12 +1188,23 @@ namespace CoastalSanctuary.Editor
                     float grass = (1f - shore) * (1f - cliff) * low;
                     float rock = cliff * low * (1f - shore * 0.16f);
 
-                    float sum = Mathf.Max(0.00001f, sand + grass + rock + alpine);
-
-                    weights[z, x, 0] = sand / sum;
-                    weights[z, x, 1] = grass / sum;
-                    weights[z, x, 2] = rock / sum;
-                    weights[z, x, 3] = alpine / sum;
+                    float wx = u * TerrainSize.x + TerrainOrigin.x;
+                    float wz = v * TerrainSize.z + TerrainOrigin.z;
+                    float level = 1f - Smooth(5f, 14f, slope);
+                    float paving = level * Terrace(landscape.East, wx, wz);
+                    float deck = level * Terrace(landscape.West, wx, wz);
+                    float moss = rock * (1f - Smooth(8f, 29f, y)) * Smooth(-0.32f, 0.27f, noise);
+                    float mulch = grass * Smooth(60f, 70f, Mathf.Abs(wx)) *
+                        (1f - Smooth(18f, 23f, y)) * Smooth(0.08f, 0.34f, noise) * 0.42f;
+                    float scale = (1f - paving - deck) / Mathf.Max(0.00001f, sand + grass + rock + alpine);
+                    weights[z, x, 0] = sand * scale;
+                    weights[z, x, 1] = (grass - mulch) * scale;
+                    weights[z, x, 2] = (rock - moss) * scale;
+                    weights[z, x, 3] = alpine * scale;
+                    weights[z, x, 4] = moss * scale;
+                    weights[z, x, 5] = paving;
+                    weights[z, x, 6] = deck;
+                    weights[z, x, 7] = mulch * scale;
                 }
             }
 
@@ -1281,8 +1269,7 @@ namespace CoastalSanctuary.Editor
         }
 
         private static void BuildFoliage(
-            Transform root, MeshFilter source, Material material,
-            TerrainRefs landscape)
+            Transform root, Material material, TerrainRefs landscape, Scan barkScan)
         {
             string path = WorldPath + "/sanctuary_foliage_instances.json";
 
@@ -1364,12 +1351,17 @@ namespace CoastalSanctuary.Editor
 
             Material bark = MaterialAsset(
                 "CoastalDarkBark",
-                RequireShader("Universal Render Pipeline/Lit"));
+                RequireShader("HDRP/Lit"));
 
-            bark.SetColor("_BaseColor", new Color(0.18f, 0.105f, 0.063f));
+            bark.SetColor("_BaseColor", Color.white);
+            bark.SetTexture("_BaseColorMap", barkScan.Albedo);
+            bark.SetTexture("_NormalMap", barkScan.Normal);
+            bark.SetTexture("_MaskMap", barkScan.Mask);
+            bark.SetFloat("_SmoothnessRemapMax", 0.48f);
             bark.SetFloat("_Smoothness", 0.18f);
             bark.SetFloat("_Metallic", 0f);
             bark.enableInstancing = true;
+            HDMaterial.ValidateMaterial(bark);
             EditorUtility.SetDirty(bark);
 
             BuildSectors(
@@ -1722,6 +1714,8 @@ namespace CoastalSanctuary.Editor
 
                     if (!hasNormals)
                         mesh.RecalculateNormals();
+                    if (hasUV && material.HasProperty("_NormalMap"))
+                        mesh.RecalculateTangents();
 
                     mesh.RecalculateBounds();
 
@@ -1797,6 +1791,109 @@ namespace CoastalSanctuary.Editor
             }
         }
 
+        private static void BuildScannedProps(Transform root)
+        {
+            const string models = ScanPath + "/Models/";
+            Transform cafe = Node(root, "CafeTerrace");
+            Vector3 table = new Vector3(16.5f, -0.043f, -3.8f);
+            PlaceOptionalOnGround(cafe, models + "ph_cafe_table.glb", "CedarTable",
+                table, 0.735f, -8f);
+            PlaceOptionalOnGround(cafe, models + "ph_cafe_chair.glb", "SeawardChair",
+                table + new Vector3(-0.42f, 0f, -0.79f), 1.08f, 176f);
+            PlaceOptionalOnGround(cafe, models + "ph_cafe_chair.glb", "HarborChair",
+                table + new Vector3(0.45f, 0f, 0.78f), 1.08f, 6f);
+            PlaceOptionalOnGround(cafe, models + "ph_potted_plant.glb", "TerraceFern",
+                table + new Vector3(-1.55f, 0f, -0.17f), 1.35f, 42f);
+
+            // Warm under-pergola practical fill so Poly Haven cedar table/chairs glow softly like Afterlight
+            var cafeFillGo = new GameObject("CafeTerraceWarmFill");
+            cafeFillGo.transform.SetParent(cafe, false);
+            cafeFillGo.transform.position = table + new Vector3(-0.35f, 2.25f, 0.2f);
+            var cafeLight = cafeFillGo.AddComponent<Light>();
+            cafeLight.type = LightType.Point;
+            cafeLight.color = new Color(1.0f, 0.76f, 0.49f);
+            cafeLight.range = 8.5f;
+            cafeLight.shadows = LightShadows.None;
+            var hdCafe = cafeFillGo.AddComponent<HDAdditionalLightData>();
+            hdCafe.intensity = 950f;
+            hdCafe.lightUnit = LightUnit.Lumen;
+            hdCafe.volumetricDimmer = 0.15f;
+
+            Transform garden = Node(root, "WinterGardenRockery");
+            PlaceOptionalOnGround(garden, models + "ph_coastal_rocks.glb", "GardenOutcrop",
+                new Vector3(-15.48f, -0.135f, -3.86f), 0.32f, -9f);
+            PlaceOptionalOnGround(garden, models + "ph_coastal_fir.glb", "FirSaplings",
+                new Vector3(-15.66f, -0.06f, -3.98f), 1.64f, 68f);
+        }
+
+        internal static void UpgradeModelMaterials(GameObject instance, string glbPath)
+        {
+            Shader lit = RequireShader("HDRP/Lit");
+            string stem = Path.GetFileNameWithoutExtension(glbPath);
+            var converted = new Dictionary<Material, Material>();
+            foreach (Renderer renderer in instance.GetComponentsInChildren<Renderer>(true))
+            {
+                Material[] slots = renderer.sharedMaterials;
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    Material source = slots[i];
+                    if (source == null)
+                        throw new InvalidDataException($"Missing material in {glbPath} on {renderer.name}");
+                    if (!converted.TryGetValue(source, out Material target))
+                    {
+                        target = MaterialAsset(stem + "_" + converted.Count, lit);
+                        converted.Add(source, target);
+                        // WHY: UniGLTF imports Standard or URP slots depending on which renderer was active at import.
+                        string colorMap = source.HasProperty("_BaseMap") ? "_BaseMap" : "_MainTex";
+                        string tint = source.HasProperty("_BaseColor") ? "_BaseColor" : "_Color";
+                        Texture baseTex = source.HasProperty(colorMap) ? source.GetTexture(colorMap) : null;
+                        target.SetTexture("_BaseColorMap", baseTex);
+                        Color baseTint = source.HasProperty(tint) ? source.GetColor(tint) : Color.white;
+                        // WHY: Poly Haven furniture/foliage GLBs often pack very dark linear wood/leaf values that black-out under HDRP shadows.
+                        bool isCafeWood = stem.Contains("ph_cafe_table") || stem.Contains("ph_cafe_chair");
+                        bool isFoliage = stem.Contains("ph_potted_plant") || stem.Contains("ph_coastal_fir");
+                        if (isCafeWood)
+                        {
+                            baseTint = new Color(
+                                Mathf.Clamp(baseTint.r * 2.35f, 0.48f, 1.0f),
+                                Mathf.Clamp(baseTint.g * 2.05f, 0.36f, 0.92f),
+                                Mathf.Clamp(baseTint.b * 1.75f, 0.25f, 0.80f), 1f);
+                        }
+                        else if (isFoliage)
+                        {
+                            baseTint = new Color(
+                                Mathf.Clamp(baseTint.r * 2.4f, 0.36f, 1.0f),
+                                Mathf.Clamp(baseTint.g * 2.4f, 0.38f, 1.0f),
+                                Mathf.Clamp(baseTint.b * 2.2f, 0.28f, 0.95f), 1f);
+                        }
+                        target.SetColor("_BaseColor", baseTint);
+                        target.SetFloat("_DoubleSidedEnable", 1f);
+                        target.SetFloat("_AlphaCutoffEnable", source.IsKeywordEnabled("_ALPHATEST_ON") ? 1f : 0f);
+                        target.SetFloat("_AlphaCutoff", source.HasProperty("_Cutoff") ? source.GetFloat("_Cutoff") : 0.5f);
+                        target.SetFloat("_Metallic", isCafeWood || isFoliage ? 0f : (source.HasProperty("_Metallic") ? source.GetFloat("_Metallic") : 0f));
+                        string smooth = source.HasProperty("_Smoothness") ? "_Smoothness" : "_Glossiness";
+                        target.SetFloat("_Smoothness", isCafeWood ? 0.32f : (isFoliage ? 0.22f : (source.HasProperty(smooth) ? source.GetFloat(smooth) : 0.3f)));
+                        Texture normTex = source.HasProperty("_BumpMap") ? source.GetTexture("_BumpMap")
+                            : (source.HasProperty("_NormalMap") ? source.GetTexture("_NormalMap") : null);
+                        target.SetTexture("_NormalMap", normTex);
+                        target.SetFloat("_NormalScale", source.HasProperty("_BumpScale") ? source.GetFloat("_BumpScale") : 1f);
+                        // WHY: UniGLTF repacks glTF ORM to metallic R, occlusion G and smoothness A.
+                        target.SetTexture("_MaskMap", (isCafeWood || isFoliage) ? null : (source.HasProperty("_MetallicGlossMap") ? source.GetTexture("_MetallicGlossMap") : null));
+                        Texture emission = source.HasProperty("_EmissionMap") ? source.GetTexture("_EmissionMap") : null;
+                        target.SetTexture("_EmissiveColorMap", emission);
+                        Color glow = source.HasProperty("_EmissionColor") ? source.GetColor("_EmissionColor").linear : Color.black;
+                        target.SetColor("_EmissiveColor", glow * 1000f);
+                        HDMaterial.ValidateMaterial(target);
+                        EditorUtility.SetDirty(target);
+                    }
+                    slots[i] = target;
+                }
+
+                renderer.sharedMaterials = slots;
+                RecordPrefabChanges(renderer);
+            }
+        }
+
         private static void PlaceOptionalOnGround(
             Transform parent, string path, string name,
             Vector3 target, float desiredHeight, float yaw)
@@ -1806,13 +1903,11 @@ namespace CoastalSanctuary.Editor
             instance.name = name;
             instance.transform.position = target;
             instance.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            UpgradeModelMaterials(instance, path);
 
             Renderer[] renderers = instance.GetComponentsInChildren<Renderer>(true);
             if (renderers.Length == 0)
-            {
-                Object.DestroyImmediate(instance);
-                return;
-            }
+                throw new InvalidDataException("No geometry in " + path);
 
             Bounds bounds = RendererBounds(renderers);
             if (bounds.size.y > 0.0001f)
@@ -1821,7 +1916,7 @@ namespace CoastalSanctuary.Editor
             bounds = RendererBounds(renderers);
             instance.transform.position += new Vector3(
                 target.x - bounds.center.x,
-                target.y - bounds.min.y - 0.02f,
+                target.y - bounds.min.y - 0.004f,
                 target.z - bounds.center.z);
 
             RecordPrefabChanges(instance.transform);
@@ -1829,44 +1924,22 @@ namespace CoastalSanctuary.Editor
         }
 
         private static void BuildShorelineDetails(
-            Transform root, TerrainRefs landscape, Material rockMat, float waterline)
+            Transform root, TerrainRefs landscape, float waterline)
         {
             Transform parent = Node(root, "ShorelineBoulders");
-
-            Material foamMat = MaterialAsset(
-                "ShorelineFoamRing", RequireShader("Universal Render Pipeline/Unlit"));
-            foamMat.SetColor("_BaseColor", new Color(0.84f, 0.94f, 0.99f, 0.34f));
-            foamMat.SetFloat("_Surface", 1f);
-            foamMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            foamMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            foamMat.SetFloat("_ZWrite", 0f);
-            foamMat.renderQueue = 3000;
-            EditorUtility.SetDirty(foamMat);
-
             for (int i = 0; i < 20; i++)
             {
                 float angle = (i / 20f) * Mathf.PI * 2f + 0.14f;
                 float radius = 56f + ((i * 17) % 36);
                 float x = Mathf.Cos(angle) * radius;
                 float z = Mathf.Sin(angle) * radius;
-                float groundY = landscape.Terrain.SampleHeight(new Vector3(x, 0f, z))
-                    + landscape.Terrain.transform.position.y;
+                Vector3 point = Ground(landscape.Terrain, x, z);
+                if (point.y < waterline - 0.35f || point.y > waterline + 1.35f)
+                    continue;
 
-                // Only place boulders tightly hugging the actual coastal cliff waterline (no floating bay dots!)
-                if (groundY < waterline - 0.35f || groundY > waterline + 1.35f) continue;
-
-                GameObject rock = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                rock.name = "ShoreBoulder_" + i;
-                rock.transform.SetParent(parent, false);
-                float sx = 2.6f + ((i * 7) % 5) * 0.65f;
-                float sy = 1.1f + ((i * 3) % 4) * 0.35f;
-                float sz = 2.2f + ((i * 11) % 5) * 0.55f;
-                rock.transform.position = new Vector3(x, waterline - 0.25f + sy * 0.32f, z);
-                rock.transform.rotation = Quaternion.Euler(
-                    ((i * 13) % 18) - 9f, (i * 47) % 360, ((i * 9) % 16) - 8f);
-                rock.transform.localScale = new Vector3(sx, sy, sz);
-                rock.GetComponent<Renderer>().sharedMaterial = rockMat;
-                Object.DestroyImmediate(rock.GetComponent<Collider>());
+                point.y -= 0.24f;
+                PlaceOptionalOnGround(parent, ScanPath + "/Models/ph_coastal_rocks.glb",
+                    "ShoreBoulder_" + i, point, 0.72f + 0.13f * (i % 4), (i * 47) % 360);
             }
         }
 
@@ -1934,87 +2007,13 @@ namespace CoastalSanctuary.Editor
             mr.receiveShadows = false;
         }
 
-        private static void BuildGodRays(Transform root, WorldMetaJson meta)
-        {
-            Shader rayShader = RequireShader("CoastalSanctuary/GodRay");
-            Material mat = MaterialAsset("AfterlightGodRay", rayShader);
-            mat.SetColor("_Color", new Color(1.35f, 0.96f, 0.56f, 0.20f));
-            mat.SetFloat("_Softness", 1.55f);
-            EditorUtility.SetDirty(mat);
-
-            Transform parent = Node(root, "VolumetricGodRays");
-            Vector3 gardenPos = meta.landmarks.winterGarden.ToUnity();
-            Vector3 cafePos = meta.landmarks.cafe.ToUnity();
-            Vector3[] anchors =
-            {
-                gardenPos + new Vector3(-1.4f, 5.4f, 0.5f),
-                gardenPos + new Vector3(0.8f, 5.9f, -1.6f),
-                gardenPos + new Vector3(2.4f, 5.2f, 1.8f),
-                cafePos + new Vector3(-2.6f, 5.2f, 1.2f),
-                cafePos + new Vector3(0.4f, 5.4f, -0.4f),
-                cafePos + new Vector3(2.1f, 5.0f, 1.0f),
-                meta.landmarks.pergola.ToUnity() + new Vector3(1.4f, 4.4f, 1.2f),
-                meta.landmarks.pergola.ToUnity() + new Vector3(-1.6f, 4.8f, -0.6f),
-                new Vector3(-7.8f, 6.8f, 8.2f),
-                new Vector3(6.6f, 7.2f, 11.4f),
-                new Vector3(11.8f, 6.4f, 3.8f)
-            };
-            for (int i = 0; i < anchors.Length; i++)
-            {
-                var ray = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                ray.name = "SunShaft_" + i;
-                ray.transform.SetParent(parent, false);
-                ray.transform.position = anchors[i];
-                Vector3 axis = new Vector3(0.78f, 1f, 0.62f).normalized;
-                Vector3 normal = Vector3.ProjectOnPlane(Vector3.forward, axis).normalized;
-                ray.transform.rotation = Quaternion.AngleAxis((i % 3 - 1) * 27f, axis)
-                    * Quaternion.LookRotation(normal, axis);
-                ray.transform.localScale = new Vector3(3.8f + (i % 3) * 1.1f, 17.5f, 1f);
-                var mr = ray.GetComponent<MeshRenderer>();
-                mr.sharedMaterial = mat;
-                mr.shadowCastingMode = ShadowCastingMode.Off;
-                mr.receiveShadows = false;
-                Object.DestroyImmediate(ray.GetComponent<Collider>());
-            }
-        }
-
         private static void PlaceOptionalModel(
             Transform parent, Terrain terrain, string path,
             string name, Vector3 target, float desiredHeight)
         {
-            GameObject asset = RequireAsset<GameObject>(path);
-            GameObject instance = InstantiateModel(asset, parent);
-
-            instance.name = name;
-
             Vector3 ground = Ground(terrain, target.x, target.z);
-            instance.transform.position = ground;
-            FaceHub(instance.transform);
-
-            Renderer[] renderers =
-                instance.GetComponentsInChildren<Renderer>(true);
-
-            if (renderers.Length == 0)
-            {
-                Object.DestroyImmediate(instance);
-                Debug.LogWarning("No renderable geometry in " + path);
-                return;
-            }
-
-            Bounds bounds = RendererBounds(renderers);
-
-            if (bounds.size.y > 0.0001f)
-                instance.transform.localScale *= desiredHeight / bounds.size.y;
-
-            bounds = RendererBounds(renderers);
-
-            instance.transform.position += new Vector3(
-                ground.x - bounds.center.x,
-                ground.y - bounds.min.y - 0.045f,
-                ground.z - bounds.center.z);
-
-            RecordPrefabChanges(instance.transform);
-            RecordPrefabChanges(instance);
+            float yaw = Mathf.Atan2(-ground.x, -ground.z) * Mathf.Rad2Deg;
+            PlaceOptionalOnGround(parent, path, name, ground - Vector3.up * 0.04f, desiredHeight, yaw);
         }
 
         private static Bounds RendererBounds(Renderer[] renderers)
@@ -2072,7 +2071,7 @@ namespace CoastalSanctuary.Editor
                 poolRenderer.gameObject.AddComponent<PlanarMirrorReflection>();
 
             reflection.TargetRenderer = poolRenderer;
-            reflection.TextureResolution = 768;
+            reflection.TextureResolution = 432;
             reflection.ClipPlaneOffset = 0.04f;
 
             Material cascadeMaterial = MaterialAsset(
@@ -2342,32 +2341,24 @@ namespace CoastalSanctuary.Editor
 
             transform.localRotation = Quaternion.Euler(15f, -128f, 0f);
 
-            Light sun = transform.gameObject.AddComponent<Light>();
-            sun.type = LightType.Directional;
+            HDAdditionalLightData additional = transform.gameObject.AddHDLight(LightType.Directional);
+            Light sun = transform.GetComponent<Light>();
+            sun.lightUnit = LightUnit.Lux;
             sun.color = Hex("#FFB46A");
-            sun.intensity = 2.50f;
+            sun.intensity = 2500f;
             sun.shadows = LightShadows.Soft;
             sun.shadowStrength = 0.88f;
             sun.shadowBias = 0.025f;
             sun.shadowNormalBias = 0.25f;
             sun.lightmapBakeType = LightmapBakeType.Realtime;
 
-            UniversalAdditionalLightData additional =
-                sun.GetUniversalAdditionalLightData();
-
-            additional.usePipelineSettings = false;
-
+            additional.SetShadowResolutionOverride(true);
+            additional.SetShadowResolution(2048);
+            additional.useContactShadow.useOverride = true;
+            additional.useContactShadow.@override = true;
+            additional.affectsVolumetric = true;
+            additional.volumetricDimmer = 0.74f;
             RenderSettings.sun = sun;
-            RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.22f, 0.34f, 0.56f);
-            RenderSettings.ambientEquatorColor = new Color(0.32f, 0.28f, 0.38f);
-            RenderSettings.ambientGroundColor = new Color(0.055f, 0.068f, 0.13f);
-
-            RenderSettings.fog = true;
-            RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = Hex("#9697B6");
-            RenderSettings.fogDensity = 0.0055f;
-
             return sun;
         }
 
@@ -2380,12 +2371,13 @@ namespace CoastalSanctuary.Editor
                 string name, Vector3 position,
                 Color color, float intensity, float range)
             {
-                Light light = Node(parent, name, position)
-                    .gameObject.AddComponent<Light>();
-
-                light.type = LightType.Point;
+                GameObject lamp = Node(parent, name, position).gameObject;
+                HDAdditionalLightData data = lamp.AddHDLight(LightType.Point);
+                data.affectsVolumetric = false;
+                Light light = lamp.GetComponent<Light>();
+                light.lightUnit = LightUnit.Candela;
                 light.color = color;
-                light.intensity = Mathf.Clamp(intensity, 0f, 12f);
+                light.intensity = Mathf.Clamp(intensity, 0f, 12f) * 300f;
                 light.range = range;
                 light.shadows = LightShadows.None;
                 light.lightmapBakeType = LightmapBakeType.Realtime;
@@ -2425,7 +2417,7 @@ namespace CoastalSanctuary.Editor
             return lanterns.ToArray();
         }
 
-        private static Volume BuildVolume(Transform root)
+        private static Volume BuildVolume(Transform root, Material skyMat)
         {
             const string path = MaterialsPath + "/SanctuaryAtmosphere.asset";
 
@@ -2440,19 +2432,69 @@ namespace CoastalSanctuary.Editor
             }
 
             profile.components.RemoveAll(component => component == null);
+            foreach (VolumeComponent component in profile.components.ToArray())
+            {
+                if (component.GetType().Namespace != "UnityEngine.Rendering.Universal")
+                    continue;
+                profile.components.Remove(component);
+                if (AssetDatabase.GetAssetPath(component) == path)
+                    Object.DestroyImmediate(component, true);
+            }
+
+            VisualEnvironment environment = VolumeComponentAsset<VisualEnvironment>(profile);
+            environment.skyType.Override(AfterlightSky.Id);
+            VolumeComponentAsset<AfterlightSky>(profile).skyMaterial.Override(skyMat);
+
+            Exposure exposure = VolumeComponentAsset<Exposure>(profile);
+            exposure.mode.Override(ExposureMode.Fixed);
+            exposure.fixedExposure.Override(10f);
+
+            Fog fog = VolumeComponentAsset<Fog>(profile);
+            fog.enabled.Override(true);
+            fog.enableVolumetricFog.Override(true);
+            fog.anisotropy.Override(0.72f);
+            fog.meanFreePath.Override(162f);
+            fog.baseHeight.Override(2.0f);
+            fog.maximumHeight.Override(62f);
+            fog.depthExtent.Override(78f);
+            fog.albedo.Override(new Color(0.84f, 0.87f, 0.94f));
+            fog.quality.Override((int)ScalableSettingLevelParameter.Level.Low);
+
+            HDShadowSettings shadows = VolumeComponentAsset<HDShadowSettings>(profile);
+            shadows.maxShadowDistance.Override(120f);
+            shadows.cascadeShadowSplitCount.Override(4);
+            ContactShadows contact = VolumeComponentAsset<ContactShadows>(profile);
+            contact.enable.Override(true);
+            contact.length.Override(0.13f);
+            contact.opacity.Override(0.68f);
+            contact.maxDistance.Override(25f);
+            contact.quality.Override((int)ScalableSettingLevelParameter.Level.Low);
+
+            ScreenSpaceReflection reflections = VolumeComponentAsset<ScreenSpaceReflection>(profile);
+            reflections.enabled.Override(true);
+            reflections.tracing.Override(RayCastingMode.RayMarching);
+            reflections.quality.Override((int)ScalableSettingLevelParameter.Level.Low);
+
+            ScreenSpaceAmbientOcclusion ao = VolumeComponentAsset<ScreenSpaceAmbientOcclusion>(profile);
+            ao.rayTracing.Override(false);
+            ao.intensity.Override(1.12f);
+            ao.directLightingStrength.Override(0.34f);
+            ao.radius.Override(0.55f);
+            ao.quality.Override((int)ScalableSettingLevelParameter.Level.Low);
 
             Tonemapping tone = VolumeComponentAsset<Tonemapping>(profile);
             tone.mode.Override(TonemappingMode.ACES);
 
             Bloom bloom = VolumeComponentAsset<Bloom>(profile);
             bloom.threshold.Override(0.98f);
-            bloom.intensity.Override(0.38f);
+            bloom.intensity.Override(0.25f);
+            bloom.quality.Override((int)ScalableSettingLevelParameter.Level.Low);
             bloom.scatter.Override(0.62f);
             bloom.tint.Override(Hex("#FFD6AD"));
 
             SplitToning split = VolumeComponentAsset<SplitToning>(profile);
-            split.shadows.Override(Hex("#263C66"));
-            split.highlights.Override(Hex("#FFCA8A"));
+            split.shadows.Override(Hex("#707882"));
+            split.highlights.Override(Hex("#958675"));
             split.balance.Override(-12f);
 
             Vignette vignette = VolumeComponentAsset<Vignette>(profile);
@@ -2466,11 +2508,8 @@ namespace CoastalSanctuary.Editor
             color.contrast.Override(13f);
             color.saturation.Override(10f);
 
-            EditorUtility.SetDirty(tone);
-            EditorUtility.SetDirty(bloom);
-            EditorUtility.SetDirty(split);
-            EditorUtility.SetDirty(vignette);
-            EditorUtility.SetDirty(color);
+            foreach (VolumeComponent component in profile.components)
+                EditorUtility.SetDirty(component);
             EditorUtility.SetDirty(profile);
 
             Volume volume = Node(root, "Global Volume")
@@ -2502,39 +2541,17 @@ namespace CoastalSanctuary.Editor
             return component;
         }
 
-        private static Transform BuildShowcase(
-            Transform root, Shader charShader)
+        private static Transform BuildShowcase(Transform root)
         {
             Transform showcase = Node(
                 root, "ShowcasePedestal", new Vector3(0f, 180f, -320f));
 
-            Material obsidian = AssetDatabase.LoadAssetAtPath<Material>(
-                MaterialsPath + "/Obsidian.mat");
-
-            if (obsidian == null)
-            {
-                Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-
-                if (shader == null)
-                    shader = charShader;
-
-                if (shader == null)
-                    throw new InvalidOperationException("No showcase shader.");
-
-                obsidian = MaterialAsset("Obsidian", shader);
-
-                if (obsidian.HasProperty("_BaseColor"))
-                    obsidian.SetColor(
-                        "_BaseColor", new Color(0.035f, 0.047f, 0.068f));
-
-                if (obsidian.HasProperty("_Metallic"))
-                    obsidian.SetFloat("_Metallic", 0.38f);
-
-                if (obsidian.HasProperty("_Smoothness"))
-                    obsidian.SetFloat("_Smoothness", 0.71f);
-
-                EditorUtility.SetDirty(obsidian);
-            }
+            Material obsidian = MaterialAsset("Obsidian", RequireShader("HDRP/Lit"));
+            obsidian.SetColor("_BaseColor", new Color(0.035f, 0.047f, 0.068f));
+            obsidian.SetFloat("_Metallic", 0.38f);
+            obsidian.SetFloat("_Smoothness", 0.71f);
+            HDMaterial.ValidateMaterial(obsidian);
+            EditorUtility.SetDirty(obsidian);
 
             Mesh platform = CreateRoundMesh(
                 "ShowcaseObsidianPlatform", 96, 2.14f, 2.04f, 0.24f);

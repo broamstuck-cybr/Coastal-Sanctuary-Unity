@@ -23,6 +23,18 @@ Material:
   m_SavedProperties:
     serializedVersion: 3
     m_TexEnvs:
+    - _BarkAlbedo:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BarkMask:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BarkNormal:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _CoastAlbedo:
         m_Texture: {fileID: 2800000, guid: e3a549ac891be3d508a1162d3ecbf451, type: 3}
         m_Scale: {x: 1, y: 1}
@@ -57,6 +69,30 @@ Material:
         m_Offset: {x: 0, y: 0}
     - _LeafAtlas:
         m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MossAlbedo:
+        m_Texture: {fileID: 2800000, guid: 73d30b91d84845543bc1d97efce770cd, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MossMask:
+        m_Texture: {fileID: 2800000, guid: df9b6c4440d2755a991c42aa493223d4, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MossNormal:
+        m_Texture: {fileID: 2800000, guid: e927a4c3e174960238669ccad8edb307, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _ScanAlbedo:
+        m_Texture: {fileID: 2800000, guid: b0ebde914bfe5e11eb882077141c4c0e, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _ScanMask:
+        m_Texture: {fileID: 2800000, guid: 4b62da49ad3eb0aad9bcd29c0b5d52f0, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _ScanNormal:
+        m_Texture: {fileID: 2800000, guid: 66ac042f7c2f0a70d84a270a6ed6bd18, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []

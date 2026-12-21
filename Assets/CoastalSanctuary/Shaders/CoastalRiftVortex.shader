@@ -7,16 +7,18 @@ Shader "CoastalSanctuary/RiftVortex"
     }
     SubShader
     {
-        Tags { "Queue"="Transparent" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" }
+        Tags { "Queue"="Transparent" "RenderType"="Transparent" "RenderPipeline"="HDRenderPipeline" }
         Cull Off ZWrite Off Blend SrcAlpha OneMinusSrcAlpha
 
         Pass
         {
+            Name "ForwardOnly"
+            Tags { "LightMode"="ForwardOnly" }
             HLSLPROGRAM
-            #pragma target 3.5
+            #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "CoastalHDRP.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 float _Intensity;
@@ -24,7 +26,7 @@ Shader "CoastalSanctuary/RiftVortex"
             CBUFFER_END
 
             struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; };
 
             Varyings vert(Attributes v)
             {
@@ -34,7 +36,8 @@ Shader "CoastalSanctuary/RiftVortex"
                 float hollow = 1.0 - smoothstep(0.0, 1.0, r);
                 float3 pos = v.positionOS.xyz;
                 pos.z -= hollow * (0.95 + 0.05 * sin(10.0 * r - _Time.y * 1.17));
-                o.positionCS = TransformObjectToHClip(pos);
+                o.positionWS = CoastalObjectToWorld(pos);
+                o.positionCS = CoastalWorldToHClip(o.positionWS);
                 o.uv = v.uv;
                 return o;
             }
@@ -65,7 +68,6 @@ Shader "CoastalSanctuary/RiftVortex"
                      + RiftNoise(p * 21.0) * 0.035;
             }
 
-            // Ported 1:1 from tidelights/Project/src/hub/optics/rift.glsl
             half4 frag(Varyings i) : SV_Target
             {
                 float2 p = i.uv * 2.0 - 1.0;
@@ -98,7 +100,7 @@ Shader "CoastalSanctuary/RiftVortex"
                 c += float3(0.96, 1.95, 2.75) * furnace;
 
                 float alpha = 1.0 - smoothstep(0.94, 1.0, r);
-                return half4(c * _Intensity, alpha);
+                return half4(CoastalFog(c * _Intensity, i.positionCS, i.positionWS), alpha);
             }
             ENDHLSL
         }

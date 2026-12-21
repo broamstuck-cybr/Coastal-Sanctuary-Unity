@@ -2,39 +2,39 @@ Shader "CoastalSanctuary/SanctuaryWorldGlass"
 {
     Properties
     {
-        _BaseColor ("Glass Tint", Color) = (0.72, 0.90, 0.98, 0.42)
-        _RimColor ("Reflection Color", Color) = (0.95, 0.84, 0.68, 1.0)
+        _BaseColor ("Glass Tint", Color) = (0.76, 0.90, 0.97, 0.11)
+        _RimColor ("Reflection Color", Color) = (0.98, 0.88, 0.72, 1.0)
+        _SkyTint ("Sky Reflection", Color) = (0.58, 0.76, 0.96, 1.0)
     }
 
     SubShader
     {
         Tags
         {
-            "RenderPipeline" = "UniversalPipeline"
+            "RenderPipeline" = "HDRenderPipeline"
             "RenderType" = "Transparent"
             "Queue" = "Transparent"
         }
 
         Pass
         {
-            Name "ForwardGlass"
-            Tags { "LightMode" = "UniversalForward" }
+            Name "ForwardOnly"
+            Tags { "LightMode" = "ForwardOnly" }
             Cull Off
             ZWrite Off
             Blend SrcAlpha OneMinusSrcAlpha
 
             HLSLPROGRAM
-            #pragma target 3.5
+            #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
-            #pragma multi_compile_fog
 
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "CoastalHDRP.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseColor;
                 float4 _RimColor;
+                float4 _SkyTint;
             CBUFFER_END
 
             struct Attributes
@@ -50,28 +50,42 @@ Shader "CoastalSanctuary/SanctuaryWorldGlass"
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS   : TEXCOORD1;
                 float4 color      : COLOR;
-                half fogFactor    : TEXCOORD2;
             };
 
             Varyings vert(Attributes input)
             {
                 Varyings o = (Varyings)0;
-                o.positionWS = TransformObjectToWorld(input.positionOS.xyz);
-                o.positionCS = TransformWorldToHClip(o.positionWS);
+                o.positionWS = CoastalObjectToWorld(input.positionOS.xyz);
+                o.positionCS = CoastalWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 o.color = input.color;
-                o.fogFactor = ComputeFogFactor(o.positionCS.z);
                 return o;
             }
 
-            half4 frag(Varyings input, half facing : VFACE) : SV_Target
+            half4 frag(Varyings input, bool facing : SV_IsFrontFace) : SV_Target
             {
-                float3 N = normalize(input.normalWS * (facing < 0.0 ? -1.0 : 1.0));
-                float3 V = GetWorldSpaceNormalizeViewDir(input.positionWS);
-                float fresnel = pow(1.0 - max(0.0, dot(N, V)), 2.8);
-                float3 tint = lerp(input.color.rgb * _BaseColor.rgb, _RimColor.rgb, fresnel * 0.65);
-                float alpha = saturate(_BaseColor.a + fresnel * 0.36);
-                tint = MixFog(tint, input.fogFactor);
+                float3 N = normalize(input.normalWS * (facing ? 1.0 : -1.0));
+                float3 V = CoastalViewDir(input.positionWS);
+                float3 R = reflect(-V, N);
+                CoastalLight sun = CoastalSun();
+
+                // Physically-inspired Schlick Fresnel for clear architectural conservatory glass
+                float NoV = saturate(dot(N, V));
+                float fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 4.0);
+
+                float skyBand = smoothstep(-0.15, 0.72, R.y);
+                float3 envReflect = lerp(_RimColor.rgb * 0.65, _SkyTint.rgb, skyBand);
+
+                float3 H = SafeNormalize(sun.direction + V);
+                float spec = pow(saturate(dot(N, H)), 128.0) * 1.45;
+                float glint = pow(saturate(dot(R, sun.direction)), 48.0) * 0.45;
+
+                // Very light subtle edge/frame tint so interior stays crystal clear
+                float3 tint = lerp(input.color.rgb * _BaseColor.rgb * 0.85, envReflect, saturate(fresnel * 0.92));
+                tint += _RimColor.rgb * (spec + glint);
+
+                float alpha = saturate(_BaseColor.a + fresnel * 0.48 + (spec + glint) * 0.42);
+                tint = CoastalFog(tint, input.positionCS, input.positionWS);
                 return half4(tint, alpha);
             }
             ENDHLSL

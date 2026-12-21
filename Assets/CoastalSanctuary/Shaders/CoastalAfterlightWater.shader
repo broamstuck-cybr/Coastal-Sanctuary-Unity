@@ -27,7 +27,7 @@ Shader "CoastalSanctuary/AfterlightWater"
     {
         Tags
         {
-            "RenderPipeline" = "UniversalPipeline"
+            "RenderPipeline" = "HDRenderPipeline"
             "RenderType" = "Transparent"
             "Queue" = "Transparent"
             "IgnoreProjector" = "True"
@@ -38,7 +38,7 @@ Shader "CoastalSanctuary/AfterlightWater"
         Pass
         {
             Name "AfterlightWater"
-            Tags { "LightMode" = "UniversalForward" }
+            Tags { "LightMode" = "ForwardOnly" }
 
             Blend SrcAlpha OneMinusSrcAlpha
             ZWrite Off
@@ -47,18 +47,12 @@ Shader "CoastalSanctuary/AfterlightWater"
 
             HLSLPROGRAM
 
-            #pragma target 3.5
+            #pragma target 4.5
             #pragma vertex WaterVertex
             #pragma fragment WaterFragment
             #pragma multi_compile_instancing
-            #pragma multi_compile_fog
 
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
-
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "CoastalHDRP.hlsl"
 
             float _SanctuaryWind;
             float _SanctuaryNight;
@@ -90,7 +84,6 @@ Shader "CoastalSanctuary/AfterlightWater"
             {
                 float4 positionCS : SV_POSITION;
                 float3 positionWS : TEXCOORD0;
-                half fogFactor    : TEXCOORD1;
 
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
@@ -265,7 +258,7 @@ Shader "CoastalSanctuary/AfterlightWater"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
                 float3 positionWS =
-                    TransformObjectToWorld(input.positionOS.xyz);
+                    CoastalObjectToWorld(input.positionOS.xyz);
 
                 float time = _Time.y * _WaveSpeed;
 
@@ -275,8 +268,7 @@ Shader "CoastalSanctuary/AfterlightWater"
                 positionWS.y += waves.z * _WaveHeight;
 
                 output.positionWS = positionWS;
-                output.positionCS = TransformWorldToHClip(positionWS);
-                output.fogFactor = ComputeFogFactor(output.positionCS.z);
+                output.positionCS = CoastalWorldToHClip(positionWS);
 
                 return output;
             }
@@ -291,13 +283,13 @@ Shader "CoastalSanctuary/AfterlightWater"
                 float3 positionWS = input.positionWS;
 
                 float3 V =
-                    GetWorldSpaceNormalizeViewDir(positionWS);
+                    CoastalViewDir(positionWS);
 
                 float2 screenUV =
                     GetNormalizedScreenSpaceUV(input.positionCS);
 
                 float surfaceEyeDepth =
-                    -TransformWorldToView(positionWS).z;
+                    -CoastalWorldToView(positionWS).z;
 
                 float thickness =
                     WaterThickness(screenUV, surfaceEyeDepth);
@@ -373,19 +365,7 @@ Shader "CoastalSanctuary/AfterlightWater"
                     ? sunDirection * rsqrt(max(sunLength, 0.0001))
                     : normalize(float3(0.42, 0.24, 0.87));
 
-                float4 shadowCoord;
-
-                #if defined(_MAIN_LIGHT_SHADOWS_SCREEN)
-                    shadowCoord =
-                        ComputeScreenPos(
-                            TransformWorldToHClip(positionWS)
-                        );
-                #else
-                    shadowCoord =
-                        TransformWorldToShadowCoord(positionWS);
-                #endif
-
-                Light mainLight = GetMainLight(shadowCoord);
+                CoastalLight mainLight = CoastalSun(input.positionCS.xy, positionWS, N);
 
                 float shadow =
                     lerp(0.38, 1.0, mainLight.shadowAttenuation);
@@ -571,7 +551,7 @@ Shader "CoastalSanctuary/AfterlightWater"
 
                 alpha *= intersectionFade;
 
-                color = MixFog(color, input.fogFactor);
+                color = CoastalFog(color, input.positionCS, positionWS);
 
                 return half4(
                     max(color, 0.0),

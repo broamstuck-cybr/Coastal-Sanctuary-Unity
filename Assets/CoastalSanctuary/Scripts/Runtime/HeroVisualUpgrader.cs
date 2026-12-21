@@ -41,6 +41,7 @@ namespace CoastalSanctuary.Runtime
             GoldMetal = 4
         }
 
+        private static readonly int HdrpBaseMapId = Shader.PropertyToID("_BaseColorMap");
         private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
         private static readonly int MainTexId = Shader.PropertyToID("_MainTex");
         private static readonly int EmissionMapId = Shader.PropertyToID("_EmissionMap");
@@ -249,6 +250,7 @@ namespace CoastalSanctuary.Runtime
         private readonly PoseBone rightUpperArmPose = new();
         private readonly PoseBone leftLowerArmPose = new();
         private readonly PoseBone rightLowerArmPose = new();
+        private readonly PoseBone rightHandPose = new();
         private readonly PoseBone spinePose = new();
         private Transform leftUpperArmBone;
         private Transform rightUpperArmBone;
@@ -318,6 +320,7 @@ namespace CoastalSanctuary.Runtime
             rightUpperArmPose.Bone = rightUpperArmBone;
             leftLowerArmPose.Bone = leftLowerArmBone;
             rightLowerArmPose.Bone = rightLowerArmBone;
+            rightHandPose.Bone = rightHandBone;
             spinePose.Bone = spineBone;
 
             if (head && neck && !head.IsChildOf(neck))
@@ -357,7 +360,7 @@ namespace CoastalSanctuary.Runtime
 
             Shader shader = Shader.Find(ShaderName);
 
-            if (!shader || !shader.isSupported)
+            if (!shader || (!shader.isSupported && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null))
             {
                 Debug.LogWarning(
                     $"[{HeroName}] Character shader is missing or unsupported: {ShaderName}",
@@ -376,6 +379,8 @@ namespace CoastalSanctuary.Runtime
             foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
             {
                 if (renderer is not MeshRenderer && renderer is not SkinnedMeshRenderer)
+                    continue;
+                if (boundWeapon && renderer.transform.IsChildOf(boundWeapon))
                     continue;
 
                 Material[] materials = renderer.sharedMaterials;
@@ -470,6 +475,7 @@ namespace CoastalSanctuary.Runtime
         private Material CreateMaterial(Material source, Shader shader, bool transient)
         {
             TextureBinding baseMap = new(source, BaseMapId);
+            if (!baseMap.Texture) baseMap = new TextureBinding(source, HdrpBaseMapId);
             TextureBinding mainTex = new(source, MainTexId);
             TextureBinding emission = new(source, EmissionMapId);
 
@@ -483,10 +489,10 @@ namespace CoastalSanctuary.Runtime
                 ? source.GetColor(EmissionColorId)
                 : Color.black;
 
-            Material instance = new(source)
+            // WHY: MToon and GLB importers can leave an incompatible queue or disabled passes on a cloned material.
+            Material instance = new(shader)
             {
                 name = $"{HeroName} - {source.name}",
-                shader = shader,
                 hideFlags = transient ? HideFlags.DontSave : HideFlags.None
             };
 
@@ -498,9 +504,6 @@ namespace CoastalSanctuary.Runtime
             SetColor(instance, BaseColorId, baseColor);
             SetColor(instance, ColorId, baseColor);
             SetColor(instance, EmissionColorId, emissionColor);
-
-            if (emission.Texture || emissionColor.maxColorComponent > 0f)
-                instance.EnableKeyword("_EMISSION");
 
             return instance;
         }
@@ -876,9 +879,15 @@ namespace CoastalSanctuary.Runtime
 
             if (!animator || !animator.isActiveAndEnabled || !animator.runtimeAnimatorController)
                 ApplyGracefulIdleFallback();
-            else if (boundWeapon && boundWeapon.gameObject.activeInHierarchy && animator.isInitialized
-                && animator.GetCurrentAnimatorStateInfo(0).IsName("Locomotion") && !animator.IsInTransition(0))
-                HoldAstrolabe();
+            else if (animator.isInitialized)
+            {
+                AnimatorStateInfo state = animator.GetCurrentAnimatorStateInfo(0);
+                if (IsGoddess && state.IsName("SkillQ"))
+                    ApplyCastingArc(state.normalizedTime);
+                else if (boundWeapon && boundWeapon.gameObject.activeInHierarchy &&
+                    state.IsName("Locomotion") && !animator.IsInTransition(0))
+                    HoldAstrolabe();
+            }
             UpdateGaze(deltaTime);
 
             if (enableSecondarySway && swayStrength > 0f && (!secondaryMotion || !secondaryMotion.isActiveAndEnabled))
@@ -888,6 +897,33 @@ namespace CoastalSanctuary.Runtime
                 UpdateBlink(deltaTime);
 
             UpdateFaceVectors();
+        }
+
+        private void ApplyCastingArc(float phase)
+        {
+            if (!rightUpperArmBone || !rightLowerArmBone || !rightHandBone)
+                return;
+
+            // WHY: The spinning clip straightens the elbow at release. Let the wrist follow the elbow with a slight delay.
+            float Arc(float delay) =>
+                Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.13f + delay, .29f + delay, phase)) *
+                Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(.53f + delay, .78f + delay, phase));
+
+            Vector3 upper = rightLowerArmBone.position - rightUpperArmBone.position;
+            Vector3 lift = Vector3.Cross(upper, transform.up).normalized;
+            Rotate(rightUpperArmPose, lift, -16f * Arc(0f));
+
+            Vector3 forearm = rightHandBone.position - rightLowerArmBone.position;
+            Vector3 curl = Vector3.Cross(forearm, transform.up).normalized;
+            Rotate(rightLowerArmPose, curl, 34f * Arc(.035f));
+            Rotate(rightHandPose, curl, -10f * Arc(.07f));
+
+            static void Rotate(PoseBone pose, Vector3 axis, float degrees)
+            {
+                if (axis.sqrMagnitude < .001f) return;
+                Vector3 localAxis = pose.Bone.InverseTransformDirection(axis);
+                pose.Apply(pose.Bone.localRotation * Quaternion.AngleAxis(degrees, localAxis));
+            }
         }
 
         private Transform ResolveBoneByNames(params string[] names)
@@ -1093,6 +1129,7 @@ namespace CoastalSanctuary.Runtime
         {
             weaponPose.Restore();
             leftLowerArmPose.Restore();
+            rightHandPose.Restore();
             rightLowerArmPose.Restore();
             leftUpperArmPose.Restore();
             rightUpperArmPose.Restore();

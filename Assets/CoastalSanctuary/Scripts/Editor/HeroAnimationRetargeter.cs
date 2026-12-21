@@ -14,7 +14,8 @@ namespace CoastalSanctuary.Editor
         const string Dir = Art + "Animations/";
         const string Output = Dir + "Retargeted/";
         const string Path = Dir + "CoastalHeroController.controller";
-        const float Fade = 0.12f;
+        const string VersionTag = "v13b_genshin_poise";
+        const float Fade = 0.14f;
 
         static readonly string[] Heroes =
         {
@@ -31,11 +32,12 @@ namespace CoastalSanctuary.Editor
 
         static readonly float[] Seconds =
         {
-            4f, 1f, 0.64f, 0.74f, 4f,
-            0.52f, 0.56f, 0.68f,
-            0.92f, 1.08f, 1.2f, 1.68f
+            4.2f, 1.05f, 0.66f, 0.78f, 4.0f,
+            0.54f, 0.58f, 0.72f,
+            0.96f, 1.08f, 1.24f, 1.72f
         };
 
+        // Indices 0..19: core humanoid bones (always required)
         static readonly string[] Bones =
         {
             "C_Hips", "C_Spine", "C_Chest",
@@ -46,11 +48,30 @@ namespace CoastalSanctuary.Editor
             "R_Hand", "R_UpperLeg", "R_LowerLeg", "R_Foot"
         };
 
+        // Optional toes + fingers (curled per-rig when present; eliminates flat paddle hands)
+        static readonly string[] FingerNames =
+        {
+            "Thumb1", "Thumb2",
+            "Index1", "Index2", "Index3",
+            "Middle1", "Middle2", "Middle3",
+            "Ring1", "Ring2", "Ring3",
+            "Little1", "Little2", "Little3"
+        };
+
         sealed class Rig
         {
             public readonly Transform[] joints;
             public readonly string[] paths;
             public readonly Quaternion[] basis;
+            public readonly Transform leftToe, rightToe;
+            public readonly string leftToePath, rightToePath;
+            public readonly Quaternion leftToeBasis, rightToeBasis;
+            public readonly Transform[] leftFingers = new Transform[FingerNames.Length];
+            public readonly Transform[] rightFingers = new Transform[FingerNames.Length];
+            public readonly string[] leftFingerPaths = new string[FingerNames.Length];
+            public readonly string[] rightFingerPaths = new string[FingerNames.Length];
+            public readonly Quaternion[] leftFingerBasis = new Quaternion[FingerNames.Length];
+            public readonly Quaternion[] rightFingerBasis = new Quaternion[FingerNames.Length];
 
             public Rig(GameObject model)
             {
@@ -71,19 +92,53 @@ namespace CoastalSanctuary.Editor
 
                 basis = joints.Select(t =>
                     Quaternion.Inverse(t.rotation) * frame).ToArray();
+
+                Transform Find(string n) => all.FirstOrDefault(t => t.name == "J_Bip_" + n);
+
+                leftToe = Find("L_ToeBase");
+                if (leftToe)
+                {
+                    leftToePath = AnimationUtility.CalculateTransformPath(leftToe, model.transform);
+                    leftToeBasis = Quaternion.Inverse(leftToe.rotation) * frame;
+                }
+
+                rightToe = Find("R_ToeBase");
+                if (rightToe)
+                {
+                    rightToePath = AnimationUtility.CalculateTransformPath(rightToe, model.transform);
+                    rightToeBasis = Quaternion.Inverse(rightToe.rotation) * frame;
+                }
+
+                for (int f = 0; f < FingerNames.Length; f++)
+                {
+                    var lf = Find("L_" + FingerNames[f]);
+                    if (lf)
+                    {
+                        leftFingers[f] = lf;
+                        leftFingerPaths[f] = AnimationUtility.CalculateTransformPath(lf, model.transform);
+                        leftFingerBasis[f] = Quaternion.Inverse(lf.rotation) * frame;
+                    }
+                    var rf = Find("R_" + FingerNames[f]);
+                    if (rf)
+                    {
+                        rightFingers[f] = rf;
+                        rightFingerPaths[f] = AnimationUtility.CalculateTransformPath(rf, model.transform);
+                        rightFingerBasis[f] = Quaternion.Inverse(rf.rotation) * frame;
+                    }
+                }
             }
         }
 
         [MenuItem("Tools/Coastal Sanctuary/Build Hero Controller")]
         static void Build()
         {
-            Selection.activeObject = BuildOrLoadController();
+            Selection.activeObject = BuildOrLoadController(true);
         }
 
         [MenuItem("Tools/Coastal Sanctuary/Animate Selected Heroes")]
         static void Bind()
         {
-            var controller = BuildOrLoadController();
+            var controller = BuildOrLoadController(false);
 
             foreach (var model in Selection.gameObjects)
             {
@@ -116,7 +171,7 @@ namespace CoastalSanctuary.Editor
             }
         }
 
-        public static RuntimeAnimatorController BuildOrLoadController()
+        public static RuntimeAnimatorController BuildOrLoadController(bool forceRebuild = false)
         {
             var sources = new[]
             {
@@ -143,7 +198,10 @@ namespace CoastalSanctuary.Editor
             var existing = AssetDatabase
                 .LoadAssetAtPath<AnimatorController>(Path);
 
-            if (existing && Moves.All(n =>
+            bool versionMatches = existing
+                && existing.parameters.Any(p => p.name == VersionTag);
+
+            if (!forceRebuild && existing && versionMatches && Moves.All(n =>
                 existing.animationClips.Any(c =>
                     c && AssetDatabase.GetAssetPath(c)
                         == Output + n + ".anim")))
@@ -208,6 +266,10 @@ namespace CoastalSanctuary.Editor
                 controller.layers = Array.Empty<AnimatorControllerLayer>();
                 controller.AddLayer("Base Layer");
             }
+
+            // Version marker parameter so future builds know v13 fluid clips are baked
+            controller.AddParameter(
+                VersionTag, AnimatorControllerParameterType.Bool);
 
             controller.AddParameter(
                 "Speed", AnimatorControllerParameterType.Float);
@@ -346,7 +408,7 @@ namespace CoastalSanctuary.Editor
                 int dimensions,
                 Func<int, Vector4> sample)
             {
-                if (!seen.Add(path + ":" + property))
+                if (string.IsNullOrEmpty(path) || !seen.Add(path + ":" + property))
                     return;
 
                 var values = new Vector4[count + 1];
@@ -412,6 +474,63 @@ namespace CoastalSanctuary.Editor
                     });
                 }
 
+                // Toes (natural push-off & planted contact)
+                if (rig.leftToe)
+                {
+                    Quaternion rest = rig.leftToe.localRotation;
+                    Quaternion basis = rig.leftToeBasis;
+                    Write(rig.leftToePath, "m_LocalRotation", 4, k =>
+                    {
+                        var delta = basis * Quaternion.Euler(poses[k][21]) * Quaternion.Inverse(basis);
+                        var q = rest * delta;
+                        return new Vector4(q.x, q.y, q.z, q.w);
+                    });
+                }
+
+                if (rig.rightToe)
+                {
+                    Quaternion rest = rig.rightToe.localRotation;
+                    Quaternion basis = rig.rightToeBasis;
+                    Write(rig.rightToePath, "m_LocalRotation", 4, k =>
+                    {
+                        var delta = basis * Quaternion.Euler(poses[k][22]) * Quaternion.Inverse(basis);
+                        var q = rest * delta;
+                        return new Vector4(q.x, q.y, q.z, q.w);
+                    });
+                }
+
+                // Graceful Genshin-style finger curls (replaces stiff flat paddle hands!)
+                bool gripRight = move >= 5;
+                for (int f = 0; f < FingerNames.Length; f++)
+                {
+                    if (rig.leftFingers[f])
+                    {
+                        Quaternion rest = rig.leftFingers[f].localRotation;
+                        Quaternion basis = rig.leftFingerBasis[f];
+                        Vector3 euler = FingerEuler(-1f, f, move, false);
+                        Write(rig.leftFingerPaths[f], "m_LocalRotation", 4, k =>
+                        {
+                            float breathe = Sin(2f * PI * k / count) * 3.5f;
+                            var e = euler + new Vector3(0f, 0f, -breathe);
+                            var q = rest * (basis * Quaternion.Euler(e) * Quaternion.Inverse(basis));
+                            return new Vector4(q.x, q.y, q.z, q.w);
+                        });
+                    }
+                    if (rig.rightFingers[f])
+                    {
+                        Quaternion rest = rig.rightFingers[f].localRotation;
+                        Quaternion basis = rig.rightFingerBasis[f];
+                        Vector3 euler = FingerEuler(1f, f, move, gripRight);
+                        Write(rig.rightFingerPaths[f], "m_LocalRotation", 4, k =>
+                        {
+                            float breathe = Sin(2f * PI * k / count + 0.4f) * (gripRight ? 1.5f : 3.5f);
+                            var e = euler + new Vector3(0f, 0f, breathe);
+                            var q = rest * (basis * Quaternion.Euler(e) * Quaternion.Inverse(basis));
+                            return new Vector4(q.x, q.y, q.z, q.w);
+                        });
+                    }
+                }
+
                 // WHY: Shared VRM paths have different pelvis heights but a common zero-offset Root.
                 var root = rig.joints[0].parent;
 
@@ -436,135 +555,213 @@ namespace CoastalSanctuary.Editor
             clip.EnsureQuaternionContinuity();
         }
 
+        // Soft asymmetrical Anime/Genshin hand poise (or weapon grip during attacks/skills)
+        static Vector3 FingerEuler(float side, int index, int move, bool grip)
+        {
+            float curl = 0f;
+            float splay = 0f;
+            if (grip)
+            {
+                curl = index switch
+                {
+                    0 => 22f, 1 => 34f,
+                    2 => 58f, 3 => 66f, 4 => 42f,
+                    5 => 64f, 6 => 72f, 7 => 46f,
+                    8 => 68f, 9 => 74f, 10 => 48f,
+                    _ => 72f
+                };
+            }
+            else if (move == 2)
+            {
+                curl = index switch
+                {
+                    0 => 14f, 1 => 18f,
+                    2 => 26f, 3 => 34f, 4 => 22f,
+                    5 => 32f, 6 => 40f, 7 => 26f,
+                    8 => 38f, 9 => 44f, 10 => 28f,
+                    _ => 42f
+                };
+            }
+            else
+            {
+                // Elegant tapered Genshin resting hand: index relaxed, pinky softly curled
+                curl = index switch
+                {
+                    0 => 12f, 1 => 16f,
+                    2 => 14f, 3 => 20f, 4 => 14f,
+                    5 => 24f, 6 => 28f, 7 => 18f,
+                    8 => 32f, 9 => 34f, 10 => 22f,
+                    _ => 38f
+                };
+                splay = index == 2 ? -4f : index == 11 ? 4f : 0f;
+            }
+            // In our canonical basis frame, curling fingers bends toward palm around Z (left: -, right: +)
+            return new Vector3(0f, side * splay, side * curl);
+        }
+
+        // Indices: 0..19 = Bones, 20 = Hip offset, 21 = L_ToeBase, 22 = R_ToeBase
         static Vector3[] Pose(int m, float t)
         {
-            var p = new Vector3[21];
+            var p = new Vector3[23];
 
             float phase = 2f * PI * t;
             float wave = Sin(phase);
             float breath = Cos(phase);
+            float lagWave = Sin(phase - 0.45f);
+            float wristWave = Sin(phase - 0.85f);
 
+            bool idle = m == 0;
+            bool walk = m == 1;
             bool run = m == 2;
-            bool gait = run || m == 1;
+            bool gait = run || walk;
+            bool jump = m == 3;
             bool sit = m == 4;
 
-            float air = m == 3 ? Sin(PI * t) : 0f;
+            float air = jump ? Sin(PI * t) : 0f;
 
             float Ease(float a, float b) =>
                 SmoothStep(0f, 1f, InverseLerp(a, b, t));
 
-            float wind = m >= 5
-                ? Ease(0f, 0.26f) * (1f - Ease(0.26f, 0.48f))
-                : 0f;
+            // Snappier Genshin combat timing: deliberate anticipation -> explosive release -> wide hold -> soft recovery
+            float wind = 0f;
+            float hit = 0f;
+            if (m >= 5)
+            {
+                float wIn = Ease(0f, 0.24f);
+                float wOut = Ease(0.24f, 0.42f);
+                wind = Pow(wIn, 1.35f) * (1f - wOut);
 
-            float hit = m >= 5
-                ? Ease(0.26f, 0.49f) * (1f - Ease(0.57f, 1f))
-                : 0f;
+                float hIn = Ease(0.22f, 0.40f);
+                float hOut = Ease(0.62f, 1f);
+                hit = Pow(hIn, 0.65f) * (1f - hOut);
+            }
 
             float power = wind + hit;
-
             float turn = 0f;
             float reach = 0f;
             float raise = 0f;
             float spread = 0f;
             float lift = 0f;
-
-            float lean = run ? 17f : gait ? 6f : sit ? 4f : 1f;
+            float lean = run ? 18f : walk ? 5.5f : sit ? 4f : 2.5f;
 
             switch (m)
             {
-                case 5:
-                    turn = 48f * wind - 64f * hit;
-                    raise = 124f * wind + 44f * hit;
-                    reach = 62f * hit;
+                case 5: // Attack1: crisp diagonal slash + counter-balance off-arm
+                    turn = 52f * wind - 68f * hit;
+                    raise = 112f * wind + 46f * hit;
+                    reach = 66f * hit;
+                    spread = 24f * wind + 14f * hit;
                     break;
 
-                case 6:
-                    turn = -54f * wind + 70f * hit;
-                    raise = 52f * wind + 102f * hit;
-                    reach = 58f * wind;
-                    spread = 46f * hit;
+                case 6: // Attack2: fluid rising backhand arc
+                    turn = -56f * wind + 74f * hit;
+                    raise = 48f * wind + 108f * hit;
+                    reach = 60f * wind;
+                    spread = 48f * hit;
                     break;
 
-                case 7:
-                    turn = 35f * wind - 36f * hit;
-                    raise = 12f * wind + 80f * hit;
-                    lean += 24f * hit;
+                case 7: // Attack3: sweeping lunge finisher with airborne crescent
+                    turn = 38f * wind - 42f * hit;
+                    raise = 18f * wind + 92f * hit;
+                    lift = 0.08f * hit;
+                    lean += 22f * hit;
+                    spread = 26f * hit;
                     break;
 
-                case 8:
-                    turn = 46f * wind - 30f * hit;
-                    spread = 68f * power;
-                    raise = 20f * hit;
-                    p[0].y = -360f * Ease(0.17f, 0.79f);
+                case 8: // SkillQ: graceful spinning starlight cast
+                    turn = 48f * wind - 34f * hit;
+                    spread = 64f * power;
+                    raise = 34f * wind + 82f * hit;
+                    lift = 0.05f * wind;
+                    p[0].y = -360f * Ease(0.16f, 0.78f);
                     break;
 
-                case 9:
-                    lean += 24f * wind - 14f * hit;
-                    raise = 153f * hit;
-                    lift = 0.23f * hit;
+                case 9: // SkillX: poised piercing lance thrust
+                    lean += 20f * wind - 12f * hit;
+                    raise = 136f * hit;
+                    lift = 0.18f * hit;
                     break;
 
-                case 10:
-                    lift = 0.38f * wind;
-                    raise = 156f * wind + 34f * hit;
-                    lean += 46f * hit;
+                case 10: // SkillE: levitating sanctuary halo invocation
+                    lift = 0.34f * wind;
+                    raise = 138f * wind + 44f * hit;
+                    spread = 40f * wind;
+                    lean += 36f * hit;
                     break;
 
-                case 11:
-                    lift = 0.15f * power;
-                    raise = 138f * wind + 92f * hit;
-                    spread = 34f * wind;
-                    lean += -16f * wind + 9f * hit;
+                case 11: // SkillR: celestial ultimate rise & heroic release
+                    lift = 0.18f * power;
+                    raise = 132f * wind + 88f * hit;
+                    spread = 46f * wind;
+                    lean += -18f * wind + 11f * hit;
                     break;
             }
 
-            float sway = sit ? 0.2f * wave : gait ? breath : wave;
+            if (idle)
+            {
+                // Iconic Genshin female contrapposto S-curve idle (zero robotic symmetry!)
+                float b = breath;
+                p[20] = new Vector3(
+                    0.024f + 0.006f * wave,
+                    -0.018f + 0.007f * b,
+                    0.0f);
 
+                p[0] = new Vector3(2.2f, -6.5f + 1.6f * wave, -3.8f + 0.9f * wave);
+                p[1] = new Vector3(1.4f - 0.8f * b, 2.8f - 0.8f * wave, 2.2f - 0.5f * wave);
+                p[2] = new Vector3(-1.2f - 2.2f * b, 3.6f - 0.8f * wave, 2.0f - 0.5f * wave);
+                p[3] = new Vector3(-0.6f - 1.4f * b, 2.0f, 1.0f);
+                p[4] = new Vector3(-1.2f + 0.8f * b, -1.6f, -1.1f);
+                p[5] = new Vector3(-2.4f + 1.5f * b, -1.2f + 2.1f * lagWave, -2.0f - 0.8f * wave);
+
+                // Right leg bears weight (straighter, grounded)
+                p[17] = new Vector3(-2.5f, 3.0f, 2.2f);
+                p[18] = new Vector3(4.5f, 0f, 0f);
+                p[19] = new Vector3(-2.0f, 0f, -2.0f);
+                p[22] = new Vector3(0f, 0f, 0f);
+
+                // Left leg relaxed slightly forward & outward (staggered silhouette)
+                p[10] = new Vector3(-11.5f, -10.0f, -4.2f);
+                p[11] = new Vector3(18.5f, 0f, 0f);
+                p[12] = new Vector3(-7.0f, 4.0f, 3.2f);
+                p[21] = new Vector3(-1.5f, 0f, 0f);
+
+                // Arms relaxed softly down along sides, slightly forward & clear of waist skirt wings (serene Genshin poise!)
+                // Note: In our canonical rig basis, +Z on L_UpperArm drops arm down toward hip; elbow Y curls forearm inward/forward.
+                // Left arm: softly dropped beside hip, gentle inward elbow drape, palm facing inward toward thigh
+                p[6] = new Vector3(0f, -1.5f, 10f - 1.0f * b);
+                p[7] = new Vector3(-6f - 1.5f * lagWave, 8f, 60f + 1.5f * b);
+                p[8] = new Vector3(0f, -18f - 2.5f * wristWave, -10f);
+                p[9] = new Vector3(3f * wristWave, -12f, 8f - 2f * wristWave);
+
+                // Right arm: poised slightly forward balancing Astrolabe clear of dress edge, palm inward
+                p[13] = new Vector3(0f, 1.5f, -9f + 1.0f * b);
+                p[14] = new Vector3(-11f + 1.4f * lagWave, -8f, -62f - 1.4f * b);
+                p[15] = new Vector3(0f, 22f + 2.2f * wristWave, 10f);
+                p[16] = new Vector3(-2f * wristWave, 12f, -8f + 2f * wristWave);
+                return p;
+            }
+
+            float sway = sit ? 0.2f * wave : gait ? breath : wave;
             float twist = gait
-                ? (run ? 12f : 8f) * wave
+                ? (run ? 14f : 9f) * wave
                 : 2f * wave;
 
             p[20] = new Vector3(
-                0.016f * sway,
+                0.018f * sway,
                 sit
                     ? -0.38f
                     : gait
-                        ? (run ? 0.041f : 0.018f)
-                            * Cos(2f * phase) - 0.025f
-                        : lift - 0.043f * wind
-                            - (m == 10 ? 0.16f : 0.032f) * hit,
-                m == 7 ? 0.16f * hit : 0f);
+                        ? (run ? 0.045f : 0.021f) * Cos(2f * phase) - 0.022f
+                        : lift - 0.046f * wind
+                            - (m == 10 ? 0.14f : 0.03f) * hit,
+                m == 7 ? 0.18f * hit : 0f);
 
-            p[0] += new Vector3(
-                0f,
-                twist + 0.36f * turn,
-                2f * sway);
-
-            p[1] = new Vector3(
-                0.44f * lean + 8f * air,
-                -0.6f * twist + 0.24f * turn,
-                -sway);
-
-            p[2] = new Vector3(
-                0.36f * lean - 1.5f * breath,
-                -0.8f * twist + 0.28f * turn,
-                -1.4f * sway);
-
-            p[3] = new Vector3(
-                0.2f * lean - breath,
-                -0.4f * twist + 0.12f * turn,
-                0.5f * sway);
-
-            p[4] = new Vector3(
-                -0.25f * lean,
-                -0.2f * turn,
-                0f);
-
-            p[5] = new Vector3(
-                -0.36f * lean + 1.6f * breath,
-                3f * sway - 0.25f * turn,
-                -1.4f * sway);
+            p[0] += new Vector3(0f, twist + 0.36f * turn, (run ? 3.2f : 2.4f) * sway);
+            p[1] = new Vector3(0.42f * lean + 8f * air, -0.58f * twist + 0.24f * turn, -1.2f * sway);
+            p[2] = new Vector3(0.35f * lean - 1.5f * breath, -0.82f * twist + 0.28f * turn, -1.5f * sway);
+            p[3] = new Vector3(0.20f * lean - breath, -0.45f * twist + 0.12f * turn, 0.5f * sway);
+            p[4] = new Vector3(-0.24f * lean, -0.22f * turn, 0f);
+            p[5] = new Vector3(-0.36f * lean + 1.6f * breath, 3f * lagWave - 0.25f * turn, -1.4f * sway);
 
             for (int s = -1; s <= 1; s += 2)
             {
@@ -572,78 +769,95 @@ namespace CoastalSanctuary.Editor
 
                 float stride = s * wave;
                 float swing = gait ? Max(0f, s * breath) : 0f;
+                float pushOff = gait ? Max(0f, -s * wave) : 0f;
 
                 float knee = sit
                     ? 92f
                     : gait
-                        ? 9f + (run ? 82f : 44f) * swing * swing
-                        : 5f + 2f * s * sway
-                            + (s > 0 ? 104f : 65f) * air
-                            + 32f * wind + 20f * hit;
+                        ? 8f + (run ? 86f : 48f) * swing * swing
+                        : 6f + 2f * s * sway
+                            + (s > 0 ? 102f : 64f) * air
+                            + 30f * wind + 18f * hit;
 
                 if (m == 10)
-                    knee += 45f * hit;
+                    knee += 42f * hit;
 
                 float thigh = sit
                     ? -91f
-                    : -0.52f * knee
-                        - stride * (run ? 48f : gait ? 27f : 1f)
+                    : -0.50f * knee
+                        - stride * (run ? 50f : gait ? 29f : 1f)
                         - (s > 0 ? 28f : 2f) * air
-                        - s * (m == 7 ? 38f : 13f) * hit;
+                        - s * (m == 7 ? 38f : 14f) * hit;
 
                 p[j + 4] = new Vector3(
                     thigh,
                     s * (sit ? 1f : 4f),
-                    s * (sit ? -3f : 2f + 9f * power));
+                    s * (sit ? -3f : 2.5f + 9f * power));
 
                 p[j + 5].x = knee;
 
                 p[j + 6].x =
                     -thigh - knee
-                    + (run ? 39f : 22f) * swing
-                    + 23f * air;
+                    + (run ? 42f : 24f) * swing
+                    + 22f * air;
 
-                float weight = s > 0 || m >= 10 ? 1f : 0.42f;
+                // Toe push-off bend during walk/run/jump
+                p[s < 0 ? 21 : 22].x = gait
+                    ? -(run ? 34f : 22f) * pushOff
+                    : -14f * air;
+
+                float weight = s > 0 || m >= 10 ? 1f : 0.45f;
 
                 float forward = sit
                     ? 10f
-                    : -6f
-                        - (run ? 54f : gait ? 24f : 2f) * stride
-                        + 62f * air
+                    : -4f
+                        - (run ? 56f : gait ? 26f : 2f) * stride
+                        + 58f * air
                         + raise * weight;
 
                 float down = sit
-                    ? 85f
-                    : 64f + 2f * breath
-                        - 48f * air
+                    ? 84f
+                    : 58f + 2f * breath
+                        - 46f * air
                         - spread * weight;
 
-                float elbow = sit
-                    ? 69f
-                    : run
-                        ? 83f + 12f * stride
-                        : 19f + 5f * stride
-                            + 17f * air
-                            + (m == 7 ? 81f : 33f) * wind
-                            - 14f * hit;
+                // ANATOMICAL CLAVICLE-ARM SHARING (eliminates shoulder/armpit/sleeve pinching!)
+                // Total elevation lift splits ~32% to Shoulder (clavicle) and ~68% to UpperArm
+                float elev = Max(0f, forward) + Max(0f, 58f - down) * 0.65f;
+                float clavicleShare = Clamp(elev * 0.28f, 0f, 32f);
+                float upperArmDown = Max(down - clavicleShare * 0.55f, 8f);
+                float humeralTwist = Clamp((forward - 55f) * 0.35f, -18f, 28f);
 
-                p[j].z = -s * (
-                    6f - breath - 9f * air - 8f * power);
+                float elbow = sit
+                    ? 68f
+                    : run
+                        ? 86f + 14f * lagWave * s
+                        : walk
+                            ? 28f + 9f * lagWave * s
+                            : 22f + 5f * stride
+                                + 18f * air
+                                + (m == 7 ? 76f : 34f) * wind
+                                - 12f * hit;
+
+                p[j] = new Vector3(
+                    -clavicleShare * 0.35f,
+                    -s * (clavicleShare * 0.22f),
+                    -s * (10f - breath * 0.8f - clavicleShare * 0.65f - 6f * air));
 
                 p[j + 1] = new Vector3(
-                    -forward,
-                    -s * (reach * weight + (sit ? 34f : 0f)),
-                    -s * down);
+                    -forward * 0.84f,
+                    -s * (reach * weight + humeralTwist + (sit ? 32f : 0f)),
+                    -s * upperArmDown);
 
                 p[j + 2] = new Vector3(
                     0f,
                     -s * elbow,
-                    -s * (sit ? 22f : 10f));
+                    -s * (sit ? 20f : 10f));
 
                 p[j + 3] = new Vector3(
-                    5f * sway,
-                    -s * (6f + 12f * wind),
-                    s * (4f + 16f * hit));
+                    5f * wristWave,
+                    -s * (8f + 14f * wind),
+                    s * (6f + 14f * hit));
             }
 
             return p;
