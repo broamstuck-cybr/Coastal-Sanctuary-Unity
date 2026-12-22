@@ -168,7 +168,10 @@ namespace CoastalSanctuary.Runtime
         private float _distanceVelocity;
         private float _collisionDistance;
         private float _collisionVelocity;
+        private float _smoothedFov;
         private float _fovVelocity;
+        private float _burstElapsed;
+        private float _burstDuration;
 
         private int _showcasePreset;
         private float _showcaseAngularVelocity;
@@ -313,6 +316,34 @@ namespace CoastalSanctuary.Runtime
             _snapPending = true;
             _skipMouseDelta = true;
             _shakeAmount = 0f;
+            _burstDuration = 0f;
+        }
+
+        public void TriggerBurstCamera(float duration = 0.95f)
+        {
+            if (!isActiveAndEnabled || ReducedMotion || Mode != CameraMode.GameplayOrbit ||
+                !float.IsFinite(duration) || duration <= 0f) return;
+
+            _burstElapsed = 0f;
+            _burstDuration = duration;
+        }
+
+        private float UpdateBurst(float dt)
+        {
+            if (ReducedMotion) _burstDuration = 0f;
+            if (_burstDuration <= 0f) return 0f;
+
+            float peak = _burstDuration * (0.42f / 0.95f);
+            float previous = _burstElapsed;
+            _burstElapsed += dt;
+            if (previous < peak && _burstElapsed >= peak) AddShake(0.36f);
+            if (_burstElapsed < peak) return Mathf.SmoothStep(0f, 1f, _burstElapsed / peak);
+            if (_burstElapsed >= _burstDuration)
+            {
+                _burstDuration = 0f;
+                return 0f;
+            }
+            return Mathf.SmoothStep(1f, 0f, (_burstElapsed - peak) / (_burstDuration - peak));
         }
 
         public void AddShake(float amount)
@@ -595,7 +626,7 @@ namespace CoastalSanctuary.Runtime
                 _viewPitch = pitch;
                 _smoothedDistance = distance;
                 _collisionDistance = distance;
-                _camera.fieldOfView = fov;
+                _smoothedFov = fov;
                 _snapPending = false;
             }
             else
@@ -632,8 +663,8 @@ namespace CoastalSanctuary.Runtime
                     Mathf.Infinity,
                     dt);
 
-                _camera.fieldOfView = Mathf.SmoothDamp(
-                    _camera.fieldOfView,
+                _smoothedFov = Mathf.SmoothDamp(
+                    _smoothedFov,
                     fov,
                     ref _fovVelocity,
                     distanceTime,
@@ -641,6 +672,8 @@ namespace CoastalSanctuary.Runtime
                     dt);
             }
 
+            float burst = resolveCollision ? UpdateBurst(dt) : 0f;
+            _camera.fieldOfView = _smoothedFov - 6f * burst;
             Quaternion rotation = Quaternion.Euler(_viewPitch, _viewYaw, 0f);
             Vector3 offset = rotation * Vector3.back * _smoothedDistance;
 
@@ -694,7 +727,9 @@ namespace CoastalSanctuary.Runtime
                     _collisionDistance = Mathf.Min(_collisionDistance, safeDistance);
                 }
 
-                position = _smoothedFocus + direction * _collisionDistance;
+                // WHY: Keep the cinematic offset out of collision recovery and the player's zoom.
+                float framedDistance = Mathf.Min(_collisionDistance, desiredDistance - 0.75f * burst);
+                position = _smoothedFocus + direction * framedDistance;
             }
             else
             {
@@ -827,6 +862,7 @@ namespace CoastalSanctuary.Runtime
         private void ResetMotion()
         {
             ResetSmoothing();
+            _burstDuration = 0f;
 
             _showcaseAngularVelocity = 0f;
             _showcaseDragging = false;

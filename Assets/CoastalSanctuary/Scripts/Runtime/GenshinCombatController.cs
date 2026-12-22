@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.HighDefinition;
+using BlendMode = UnityEngine.Rendering.BlendMode;
 
 namespace CoastalSanctuary.Runtime
 {
@@ -42,8 +44,10 @@ namespace CoastalSanctuary.Runtime
         [Min(0.1f)] public float MeleeRange = 3.4f;
         [Min(1f)] public float ProjectileSpeed = 24f;
         [Min(1f)] public float ProjectileRange = 38f;
-        public Material CombatEffectMaterial;
         public Texture2D VfxSlashArc, VfxAstrolabe, VfxShockwave, VfxStarFlare;
+        public Texture2D VfxSlashRibbon, VfxAegisHex, VfxVortexCurtain, VfxImpactBurst, VfxBurstMandala;
+        public Material SkillVfxRibbonAdd, SkillVfxShieldDome, SkillVfxVortexAdd;
+        public Material SkillVfxBurstAdd, SkillVfxMandalaAdd, SkillVfxRingAdd;
 
         public GameScreenMode ActiveMode { get; private set; } = GameScreenMode.Loading;
         public float Stamina { get; private set; } = 100f;
@@ -64,6 +68,8 @@ namespace CoastalSanctuary.Runtime
         const float CoyoteDuration = 0.12f;
         const float WeaponStowDelay = 4.5f;
         const float ComboWindow = 0.95f;
+        const float SlamImpact = 0.52f;
+        const float SlamDuration = 0.78f;
 
         static readonly float[] Cooldowns = { 0.31f, 7f, 9f, 12f, 20f };
         static readonly float[] Damage = { 18f, 46f, 62f, 85f, 145f };
@@ -129,12 +135,13 @@ namespace CoastalSanctuary.Runtime
         Transform liftRoot;
         Vector3 liftRest;
 
-        sealed class Effect
+        struct Effect
         {
             public Vector3 Origin, Direction, Center;
             public float Age, Duration, ImpactAge, Radius, Damage;
             public int Slot, Combo, Hero;
             public bool Projectile;
+            public bool Slam => Slot == 0 && Combo == 2;
         }
 
         readonly List<Effect> effects = new(12);
@@ -567,6 +574,15 @@ namespace CoastalSanctuary.Runtime
             }
         }
 
+        public void ResetCooldownsForCapture()
+        {
+            Array.Clear(SkillCooldowns, 0, SkillCooldowns.Length);
+            combo = 0;
+            dashTimer = hitstop = attackLock = comboTimer = aegisUntil = 0f;
+            RestoreAnimatorSpeed();
+            ClearEffects();
+        }
+
         public void TriggerSkill(int slot)
         {
             if (!CanAct || (uint)slot >= 5u || SkillCooldowns[slot] > 0f ||
@@ -591,7 +607,8 @@ namespace CoastalSanctuary.Runtime
 
             SkillCooldowns[slot] = SkillMaxCooldowns[slot];
             if (slot == 3) aegisUntil = Time.time + 6f;
-            attackLock = slot == 0 ? 0.21f : 0.34f;
+            attackLock = slot != 0 ? 0.34f : hit == 2 ? SlamDuration : 0.21f;
+            if (slot == 4 && CameraRig) CameraRig.TriggerBurstCamera(0.95f);
             weaponTimer = WeaponStowDelay;
             RefreshWeapon();
             SpawnEffect(slot, damage, hit);
@@ -610,6 +627,8 @@ namespace CoastalSanctuary.Runtime
             float reach = MeleeRange + slot * 0.32f;
             Vector3 center = slot switch
             {
+                0 when projectile && hit == 2 => origin + direction *
+                    (aimed && Vector3.Dot(direction, offset) > 0f ? offset.magnitude : ProjectileRange),
                 2 => aimed ? target : origin + direction * 6f,
                 4 when Ranged => aimed ? target : origin + direction * 5f,
                 _ => origin
@@ -618,9 +637,11 @@ namespace CoastalSanctuary.Runtime
             effects.Add(new Effect
             {
                 Slot = slot, Combo = hit, Hero = activeHero, Origin = origin, Center = center, Direction = direction,
-                Duration = projectile ? flight + 0.42f : slot switch
+                Duration = slot switch
                 {
-                    0 => 0.38f, 2 => 1.48f, 3 => 6f, _ => 2.15f
+                    0 when hit == 2 => SlamDuration,
+                    _ when projectile => flight + 0.42f,
+                    0 => 0.43f, 2 => 1.48f, 3 => 6f, _ => 2.15f
                 },
                 Radius = projectile ? (slot == 1 ? 2.25f : 0.85f) : reach,
                 Projectile = projectile, Damage = damage, ImpactAge = -1f
@@ -636,10 +657,10 @@ namespace CoastalSanctuary.Runtime
             return (point - transform.position).sqrMagnitude <= ProjectileRange * ProjectileRange;
         }
 
-        void ResolveImpact(Effect e, float lastAge)
+        void ResolveImpact(ref Effect e, float lastAge)
         {
             if (e.ImpactAge >= 0f) return;
-            if (e.Projectile)
+            if (e.Projectile && !e.Slam)
             {
                 float travel = Mathf.Min(ProjectileRange, e.Age * ProjectileSpeed);
                 Vector3 tip = e.Origin + e.Direction * travel;
@@ -656,10 +677,14 @@ namespace CoastalSanctuary.Runtime
                 e.Center = tip;
                 e.Duration = e.Age + 0.42f;
             }
-            else if (e.Age < (e.Slot switch { 2 => 0.39f, 4 => 0.47f, _ => 0.085f })) return;
+            else if (e.Age < (e.Slot switch
+            {
+                0 when e.Slam => SlamImpact, 2 => 0.39f, 4 => 0.47f, _ => 0.085f
+            })) return;
+
+            if (e.Slot == 0 && !e.Projectile) e.Origin = e.Center = transform.position;
 
             e.ImpactAge = e.Age;
-            if (e.Slot == 4 && CameraRig) CameraRig.AddShake(0.38f);
             if (!BossDirector || !BossDirector.IsActive) return;
             if (e.Slot == 0 && !e.Projectile &&
                 (!TryTarget(out Vector3 foe) || Vector3.Dot(e.Direction, (foe - e.Origin).normalized) < -0.05f))
@@ -680,15 +705,13 @@ namespace CoastalSanctuary.Runtime
         void UpdateEffects(float dt)
         {
             if (effects.Count == 0) return;
-            if (fx == null) fx = new ElementalMesh(this);
-            fx.Begin(view ? view.forward : transform.forward);
             float lift = 0f;
             for (int i = effects.Count - 1; i >= 0; i--)
             {
                 Effect e = effects[i];
                 float lastAge = e.Age;
                 e.Age += dt;
-                ResolveImpact(e, lastAge);
+                ResolveImpact(ref e, lastAge);
                 // WHY: A killing blow can finish the encounter and teleport during ApplyPlayerHit.
                 if (effects.Count == 0) return;
                 if (e.Age >= e.Duration)
@@ -699,11 +722,25 @@ namespace CoastalSanctuary.Runtime
                 if (e.Slot == 4 && e.Age < 0.92f)
                 {
                     float arc = Mathf.Sin(Mathf.PI * e.Age / 0.92f);
-                    lift = 0.48f * arc * arc;
+                    lift = 0.55f * arc * arc;
                 }
-                fx.Draw(e, transform.position, ProjectileSpeed);
+                effects[i] = e;
             }
             SetCastLift(lift);
+        }
+
+        void OnEnable()
+        {
+            fx = new ElementalMesh(this);
+        }
+
+        // WHY: DrawMesh needs a submission even on frames where hit stop freezes effect age.
+        void LateUpdate()
+        {
+            if (fx == null) return;
+            fx.Begin();
+            for (int i = 0; i < effects.Count; i++)
+                fx.Draw(effects[i], transform.position, ProjectileSpeed);
             fx.Flush();
         }
 
@@ -721,58 +758,224 @@ namespace CoastalSanctuary.Runtime
 
         sealed class ElementalMesh : IDisposable
         {
-            const int Slash = 0, Rune = 1, Ring = 2, Flare = 3, Crystal = 4;
             const float Tau = Mathf.PI * 2f;
             static readonly Vector3 Up = Vector3.up;
             static readonly (Color main, Color accent)[] Elements =
             {
-                (new Color(.15f, 2.3f, 1.25f), new Color(.72f, 2.5f, 1.9f)), // Traveler
-                (new Color(3.6f, .94f, .12f), new Color(3.1f, .09f, .21f)), // Yuna
-                (new Color(.28f, .95f, 3.6f), new Color(2.65f, 1.65f, .58f)), // Alicia
-                (new Color(.14f, 2.1f, 2.65f), new Color(.16f, .83f, 3.1f)), // Mira
-                (new Color(2.45f, 1.01f, .34f), new Color(3.1f, 2.1f, .42f)), // Orla
-                (new Color(1.34f, .32f, 3.65f), new Color(2.75f, .65f, 2.82f)) // Lyra
+                (new Color(.035f, 1.43f, .87f), new Color(.51f, 1.82f, 1.14f)),
+                (new Color(2.05f, .48f, .035f), new Color(1.85f, .032f, .095f)),
+                (new Color(.045f, .96f, 1.92f), new Color(1.92f, 1.22f, .41f)),
+                (new Color(.22f, .91f, 1.72f), new Color(1.03f, 1.45f, 1.78f)),
+                (new Color(1.89f, .97f, .14f), new Color(1.38f, .43f, .095f)),
+                (new Color(.72f, .16f, 1.91f), new Color(1.63f, .34f, 1.47f))
             };
+            static readonly int Tint = Shader.PropertyToID("_BaseColor");
+            static readonly int Rim = Shader.PropertyToID("_RimColor");
+            static readonly int Map = Shader.PropertyToID("_MainTex");
+            static readonly int Mask = Shader.PropertyToID("_SoftMask");
 
-            readonly FlowBatch batch;
-            Vector3 right, vertical;
+            readonly GenshinCombatController owner;
+            readonly MaterialPropertyBlock props = new();
+            readonly List<Mesh> shapes = new(12);
+            readonly Mesh sweep, cleave, arch, trail, globe, curtain, spiral, disc, ripple, flash, crystal;
+            readonly Light[] lights = new Light[2];
+            readonly (Vector3 point, Color tint, float cd)[] pulses = new (Vector3, Color, float)[2];
             Color main, accent;
 
             public ElementalMesh(GenshinCombatController owner)
             {
-                batch = new FlowBatch("Elemental skills", owner.CombatEffectMaterial, owner.VfxSlashArc, owner.VfxAstrolabe,
-                    owner.VfxShockwave, owner.VfxStarFlare, Texture2D.whiteTexture);
-            }
-
-            public void Dispose() => batch.Dispose();
-            public void Flush() => batch.Flush();
-
-            public void Begin(Vector3 forward)
-            {
-                batch.Begin();
-                right = Vector3.Cross(Up, forward).normalized;
-                if (right.sqrMagnitude < .01f) right = Vector3.right;
-                vertical = Vector3.Cross(forward, right).normalized;
+                this.owner = owner;
+                sweep = Arc(174f);
+                cleave = Arc(220f);
+                arch = Surface("Tidal arch", 32, 6, (u, v) =>
+                {
+                    float a = (u - .5f) * 2.85f;
+                    float crest = Mathf.Cos(a), w = v - .5f;
+                    return new Vector3(Mathf.Sin(a) * (2.38f + w * .45f),
+                        crest * (1.03f + w * 1.68f), (crest - 1f) * 1.56f + .28f - w*w*1.52f);
+                });
+                trail = Surface("Comet wake", 24, 6, (u, v) =>
+                {
+                    float a = u * 4.3f + v * 4.9f;
+                    return Up * (u * 6.4f) + Vector3.right * (u*u*1.35f) + Polar(a) * (.13f + .31f*u);
+                });
+                globe = Surface("Aegis", 32, 18, (u, v) =>
+                {
+                    float latitude = (v - .5f) * Mathf.PI;
+                    return Polar(u*Tau) * Mathf.Cos(latitude) + Up * Mathf.Sin(latitude);
+                }, sphere: true);
+                curtain = Surface("Nebula", 36, 12, (u, v) =>
+                    Polar(u*Tau + v*.76f) * Mathf.Lerp(2.3f, 3.6f, v) + Up*(v*6.5f));
+                spiral = Surface("Helix", 56, 4, (u, v) =>
+                    Polar(u*Tau*1.42f + .36f*v) * (1.34f + u*1.34f + .19f*Mathf.Sin(v*Mathf.PI))
+                    + Up*(u*6.15f + v*.98f));
+                disc = Surface("Seal", 48, 1, (u, v) => Polar(u*Tau)*v, radial: true);
+                ripple = Surface("Shock front", 48, 10, (u, v) =>
+                    Polar(u*Tau)*v + Up*(.16f*Mathf.Exp(-58f*(v-.77f)*(v-.77f))), radial: true);
+                flash = Surface("Crystal impact", 24, 5, (u, v) =>
+                    Polar(u*Tau)*v + Up*(.31f*(1f-v*v)), radial: true);
+                crystal = FacetedCrystal();
+                for (int i = 0; i < lights.Length; i++)
+                {
+                    var lamp = new GameObject(i == 0 ? "Skill radiance" : "Skill impact");
+                    lamp.transform.SetParent(owner.transform, false);
+                    lamp.AddHDLight(LightType.Point).affectsVolumetric = false;
+                    var light = lights[i] = lamp.GetComponent<Light>();
+                    light.enabled = false;
+                    light.shadows = LightShadows.None;
+                    light.range = i == 0 ? 12f : 10f;
+                    light.lightUnit = LightUnit.Candela;
+                    light.useColorTemperature = false;
+                }
             }
 
             static Vector3 Polar(float a) => new(Mathf.Cos(a), 0f, Mathf.Sin(a));
-            static float Fade(float t) => Mathf.Clamp01(1f-t) * Mathf.Clamp01(10f*t);
+            static Quaternion Yaw(float degrees) => Quaternion.AngleAxis(degrees, Up);
 
-            void Star(Vector3 p, float size, Color tint, float glow)
+            Mesh Arc(float angle) => Surface("Crescent", 28, 6, (u, v) =>
             {
-                batch.Quad(Flare, p, right*size, vertical*size, tint, glow);
+                float a = (u-.5f)*angle*Mathf.Deg2Rad;
+                float w = (v-.5f)*Mathf.Sin(u*Mathf.PI);
+                float radius = 1f + .39f*w + .055f*Mathf.Cos(w*Mathf.PI);
+                return new Vector3(radius*Mathf.Sin(a), w*(.42f + .33f*Mathf.Sin(a)) + .12f*w*w,
+                    radius*Mathf.Cos(a));
+            });
+
+            Mesh Surface(string name, int columns, int rows, Func<float, float, Vector3> point,
+                bool radial = false, bool sphere = false)
+            {
+                int stride = columns + 1;
+                var vertices = new Vector3[stride * (rows + 1)];
+                var uv = new Vector2[vertices.Length];
+                var colors = new Color[vertices.Length];
+                var triangles = new List<int>(columns * rows * 6);
+                for (int y = 0; y <= rows; y++)
+                for (int x = 0; x <= columns; x++)
+                {
+                    int k = y * stride + x;
+                    float u = (float)x / columns, v = (float)y / rows;
+                    Vector3 p = vertices[k] = point(u, v);
+                    uv[k] = radial ? new Vector2(.5f + .5f*p.x, .5f + .5f*p.z) : new Vector2(u, v);
+                    colors[k] = Color.white;
+                    if (x == columns || y == rows) continue;
+                    if (y > 0 || !(sphere || radial))
+                    {
+                        triangles.Add(k); triangles.Add(k+stride); triangles.Add(k+1);
+                    }
+                    if (!sphere || y < rows-1)
+                    {
+                        triangles.Add(k+1); triangles.Add(k+stride); triangles.Add(k+stride+1);
+                    }
+                }
+                var mesh = new Mesh { name = name, vertices = vertices, uv = uv, colors = colors };
+                mesh.SetTriangles(triangles, 0);
+                if (sphere) mesh.normals = vertices;
+                else mesh.RecalculateNormals();
+                mesh.UploadMeshData(true);
+                shapes.Add(mesh);
+                return mesh;
             }
 
-            void Burst(Vector3 p, float t, int count)
+            Mesh FacetedCrystal()
             {
-                if (t < 0f || t >= 1f) return;
-                Star(p, 1.12f - t, accent, 1f-t);
-                for (int i = 0; i < count; i++)
+                var vertices = new Vector3[24];
+                var colors = new Color[24];
+                var indices = new int[24];
+                for (int face = 0; face < 8; face++)
                 {
-                    Vector3 v = Polar(i*2.4f) * (1f + i%5*.62f) + Up*(.85f + i%4*.73f);
-                    Star(p + v*t - Up*(2.7f*t*t), (.14f + i%3*.08f)*(1f-t),
-                        i%3 == 0 ? accent : main, Fade(t));
+                    int k = 3*face;
+                    float sign = face < 4 ? 1f : -1f;
+                    vertices[k] = Up*sign;
+                    vertices[k+1] = Polar(face*Tau/4f) + Up*.17f;
+                    vertices[k+2] = Polar((face+sign)*Tau/4f) + Up*.17f;
+                    float value = .24f + .29f*((face*3)%4);
+                    colors[k] = new Color(1.3f, 1.3f, 1.3f);
+                    colors[k+1] = new Color(value, value, value);
+                    colors[k+2] = new Color(.46f*value, .46f*value, .46f*value);
                 }
+                for (int i = 0; i < indices.Length; i++) indices[i] = i;
+                var mesh = new Mesh { name = "Star crystal", vertices = vertices, colors = colors, triangles = indices };
+                mesh.RecalculateNormals();
+                mesh.UploadMeshData(true);
+                shapes.Add(mesh);
+                return mesh;
+            }
+
+            public void Dispose()
+            {
+                HideLights();
+                foreach (Light lamp in lights)
+                    if (lamp) UnityEngine.Object.Destroy(lamp.gameObject);
+                foreach (Mesh mesh in shapes) UnityEngine.Object.Destroy(mesh);
+            }
+
+            public void HideLights()
+            {
+                foreach (Light lamp in lights)
+                    if (lamp) lamp.enabled = false;
+            }
+
+            public void Begin() => pulses[0] = pulses[1] = default;
+
+            void Pulse(int index, Vector3 point, Color tint, float cd)
+            {
+                if (cd > pulses[index].cd) pulses[index] = (point, tint, cd);
+            }
+
+            public void Flush()
+            {
+                for (int i = 0; i < lights.Length; i++)
+                {
+                    var (point, tint, cd) = pulses[i];
+                    var lamp = lights[i];
+                    bool active = cd > 1f;
+                    if (lamp.enabled != active) lamp.enabled = active;
+                    if (!active) continue;
+                    lamp.transform.position = point;
+                    lamp.color = (tint / tint.maxColorComponent).gamma;
+                    lamp.intensity = cd;
+                }
+            }
+
+            void Render(Mesh mesh, Material material, Vector3 p, Quaternion rotation, Vector3 scale,
+                Color color, float alpha, Texture texture = null)
+            {
+                if (!material || alpha <= .001f) return;
+                props.Clear();
+                color.a = Mathf.Clamp01(alpha);
+                props.SetVector(Tint, color);
+                props.SetVector(Rim, accent);
+                if (texture) props.SetTexture(Map, texture);
+                if (mesh == crystal) props.SetFloat(Mask, 0f);
+                Graphics.DrawMesh(mesh, Matrix4x4.TRS(p, rotation, scale), material, owner.gameObject.layer,
+                    null, 0, props, ShadowCastingMode.Off, false, null, LightProbeUsage.Off);
+            }
+
+            void Shard(Vector3 p, Vector3 axis, float width, float length, Color tint, float glow, float spin)
+            {
+                Render(crystal, owner.SkillVfxBurstAdd, p, Quaternion.FromToRotation(Up, axis)*Yaw(spin),
+                    new Vector3(width, length, width), tint, glow, Texture2D.whiteTexture);
+            }
+
+            void Ring(Vector3 p, float radius, float age, Color tint, float glow)
+            {
+                Render(ripple, owner.SkillVfxRingAdd, p, Yaw(100f*age), new Vector3(radius, 1f, radius), tint, glow);
+            }
+
+            void Impact(Vector3 p, float life, float size, float cd)
+            {
+                if (life < 0f || life >= 1f) return;
+                float fade = 1f - life;
+                Vector3 axis = owner.view ? owner.view.position - p : Up;
+                Render(flash, owner.SkillVfxBurstAdd, p, Quaternion.FromToRotation(Up, axis),
+                    Vector3.one * size * (.52f + life), main, fade*fade);
+                for (int i = 0; i < 8; i++)
+                {
+                    Vector3 v = Polar(i*2.4f) * (.6f + i%3*.68f) + Up*(.76f + i%4*.7f);
+                    Shard(p + (v - Up*(life*2.15f))*life*size, v-Up*(life*4.3f),
+                        .032f*fade, .16f*fade, i%3 == 0 ? main : accent, fade*.72f, i*61f);
+                }
+                Pulse(1, p + Up*.41f, main, cd*fade*fade*fade);
             }
 
             public void Draw(Effect e, Vector3 hero, float speed)
@@ -781,115 +984,136 @@ namespace CoastalSanctuary.Runtime
                 Vector3 floor = e.Center + Up*.065f;
                 switch (e.Slot)
                 {
-                    case 0:
-                    case 1: DrawCrescent(e, floor, speed); break;
+                    case 0: DrawCrescent(e, hero, speed); break;
+                    case 1: DrawWave(e, speed); break;
                     case 2: DrawStarfall(floor, e.Age, e.Direction); break;
                     case 3: DrawAegis(hero, e.Age); break;
                     case 4: DrawVortex(e, floor); break;
                 }
             }
 
-            void DrawCrescent(Effect e, Vector3 floor, float speed)
+            void DrawCrescent(Effect e, Vector3 hero, float speed)
             {
-                bool wave = e.Slot == 1;
-                float t = e.Age;
-                float fade = Mathf.Clamp01((e.Duration-t)/.22f);
-                float hand = e.Combo == 1 ? -1f : 1f;
-                float sweep = e.Projectile ? 0f : hand*Mathf.Lerp(-64f, 73f, t/e.Duration);
-                Vector3 dir = Quaternion.AngleAxis(sweep, Up)*e.Direction;
-                Vector3 side = Vector3.Cross(Up, dir);
-                Vector3 tip = e.ImpactAge >= 0f ? e.Center : e.Origin + dir*(e.Projectile ? t*speed : 0f);
-                float span = wave ? 3.5f : e.Projectile ? 1.45f : e.Radius*(e.Combo == 2 ? 1f : .81f);
-                Vector3 pivot = tip + Up*(wave ? .72f : 1.02f) + dir*(e.Projectile ? -.55f : .68f);
-                // WHY: The crescent bows towards negative U. Orient its leading edge along travel.
-                batch.Quad(Slash, pivot, -dir*(span*.91f), side*(span*hand) + Up*.82f, main, fade);
-                if (wave || e.Combo == 2)
-                    batch.Quad(Slash, pivot, -dir*span*.8f + Up*.52f, -side*span + Up*.63f, accent, fade*.83f);
-                if (wave)
-                    batch.Ground(Ring, tip + Up*.08f, 2.85f + .3f*Mathf.Sin(t*8f), t*135f, main, fade*.8f);
+                bool slam = e.Slam;
+                float t = e.Age - (slam ? .29f : 0f);
+                if (t <= 0f) return;
+                float progress = Mathf.SmoothStep(0f, 1f, t/(slam ? .31f : .34f));
+                float glow = Mathf.Clamp01(t*18f)*Mathf.Clamp01((e.Duration-e.Age)/.16f);
+                float tilt = slam ? -85f : e.Combo == 1 ? 0f : 32f;
+                float yaw = slam ? Mathf.Lerp(-59f, 17f, progress) : Mathf.Lerp(-56f, 57f, progress);
+                if (e.Combo == 1) yaw *= -1.4f;
+                Quaternion plane = Quaternion.LookRotation(e.Direction) * Quaternion.AngleAxis(tilt, Vector3.forward);
+                Quaternion rotation = plane * Yaw(yaw);
+                Vector3 pos = hero + Up*(slam ? 1.32f : 1.03f);
+                float radius = slam ? 2.18f : e.Combo == 1 ? 2.24f : 1.98f;
+                Mesh arc = e.Combo == 1 ? cleave : sweep;
+                if (e.Projectile)
+                {
+                    Vector3 tip = slam ? Vector3.Lerp(e.Origin, e.Center, Mathf.InverseLerp(.33f, SlamImpact, e.Age))
+                        : e.ImpactAge < 0f ? e.Origin + e.Direction*(e.Age*speed) : e.Center;
+                    Render(arc, owner.SkillVfxRibbonAdd, tip + Up, plane, Vector3.one*1.2f, main, glow*.79f);
+                    glow *= Mathf.Clamp01(((slam ? SlamDuration : .43f)-e.Age)/.16f);
+                }
+                Render(arc, owner.SkillVfxRibbonAdd, pos, rotation, Vector3.one*radius, main, glow);
+                Render(arc, owner.SkillVfxRibbonAdd, pos, rotation*Yaw(6f),
+                    new Vector3(.88f, .41f, .88f)*radius, accent, glow*.86f);
                 if (e.ImpactAge < 0f) return;
-                float impact = (t-e.ImpactAge)/(e.Duration-e.ImpactAge);
-                if (wave) batch.Ground(Ring, floor, 1f+impact*4f, -90f*impact, accent, Fade(impact));
-                Burst(e.Projectile ? floor + Up*.76f : floor + e.Direction*2f + Up, impact, wave ? 16 : 10);
+                Vector3 contact = e.Projectile ? e.Center : e.Origin + e.Direction*2f;
+                Impact(contact + Up*(slam ? .34f : 1f), (e.Age-e.ImpactAge)/(e.Duration-e.ImpactAge),
+                    slam ? 1.52f : 1f, slam ? 535f : 325f);
+            }
+
+            void DrawWave(Effect e, float speed)
+            {
+                Vector3 p = (e.ImpactAge < 0f ? e.Origin + e.Direction*(e.Age*speed) : e.Center) + Up*.09f;
+                Quaternion facing = Quaternion.LookRotation(e.Direction);
+                float glow = Mathf.Clamp01((e.Duration-e.Age)/.36f);
+                Render(arch, owner.SkillVfxRibbonAdd, p, facing, Vector3.one, main, glow);
+                Render(arch, owner.SkillVfxRibbonAdd, p - e.Direction*.28f, facing,
+                    new Vector3(.92f, 1.26f, .94f), accent, glow*.67f);
+                Render(sweep, owner.SkillVfxRibbonAdd, p - e.Direction*2.1f, facing,
+                    new Vector3(2.68f, .28f, 2.05f), main, glow*.78f);
+                if (e.ImpactAge < 0f) return;
+                float life = (e.Age-e.ImpactAge)/.42f;
+                Ring(p, 1f + life*4f, life, accent, 1f-life);
+                Impact(p + Up*.74f, life, 1.96f, 610f);
             }
 
             void DrawStarfall(Vector3 floor, float t, Vector3 direction)
             {
-                batch.Ground(Rune, floor, 3.9f, -t*72f, accent, Fade(t/1.48f));
-                for (int j = 0; j < 5; j++)
+                float fade = Mathf.Clamp01(t*7f)*Mathf.Clamp01((1.48f-t)*3f);
+                Render(disc, owner.SkillVfxMandalaAdd, floor, Yaw(-t*72f), Vector3.one*2.1f, main, fade);
+                Vector3 side = Vector3.Cross(Up, direction);
+                for (int i = 0; i < 5; i++)
                 {
-                    float age = t - j*.124f;
+                    float age = t - i*.09f;
                     if (age < 0f || age >= .95f) continue;
-                    Vector3 p = floor + Polar(j*2.4f)*(j == 0 ? 0f : 1.68f);
+                    Vector3 p = floor + Polar(i*2.4f)*(i == 0 ? 0f : 1.42f);
                     float flight = age/.39f;
                     if (flight < 1f)
                     {
-                        Vector3 path = Up*12f + Vector3.Cross(Up, direction)*(5.4f+j*.3f) - direction*4f;
-                        Vector3 q = p + path*(1f-flight*flight);
-                        Vector3 trail = path*.19f;
-                        Vector3 width = Vector3.Cross(Vector3.Cross(right, vertical), path).normalized*.64f;
-                        batch.Quad(Flare, q+trail*.7f, width, trail, main, .83f);
-                        Star(q, .87f, accent, 1f);
+                        Vector3 path = Up*8.5f + side*(4.2f+i*.36f) - direction*3.4f;
+                        Vector3 tip = p + path*(1f-flight*(.68f+.32f*flight));
+                        Quaternion tilt = Quaternion.FromToRotation(Up, path);
+                        Render(trail, owner.SkillVfxRibbonAdd, tip, tilt*Yaw(i*71f), Vector3.one, main, .92f);
+                        Shard(tip, path, .23f, .64f, main, .82f, age*560f);
+                        Shard(tip, path, .14f, .72f, accent, .47f, -age*370f);
                     }
                     else
                     {
-                        float impact = (age-.39f)/.56f;
-                        batch.Ground(Ring, p, .35f+impact*3.4f, 150f*impact, main, Fade(impact));
-                        Burst(p + Up*.21f, impact, 9);
+                        float life = (age-.39f)/.56f;
+                        Ring(p, .32f+life*2.58f, life, main, .73f*(1f-life));
+                        Impact(p + Up*.24f, life, 1.17f, 488f);
                     }
                 }
             }
 
             void DrawAegis(Vector3 hero, float t)
             {
-                float glow = Mathf.Clamp01(t*6f) * Mathf.Clamp01((6f-t)*3f);
-                Vector3 p = hero + Up;
-                batch.Ground(Rune, hero + Up*.06f, 2.12f, t*36f, accent, glow*.83f);
+                float glow = Mathf.Clamp01(t*6f)*Mathf.Clamp01((6f-t)*3f);
+                Vector3 center = hero + Up*.98f;
+                Render(globe, owner.SkillVfxShieldDome, center, Quaternion.identity, Vector3.one*1.48f, main, glow);
+                Render(disc, owner.SkillVfxMandalaAdd, hero + Up*.06f, Yaw(t*36f),
+                    Vector3.one*1.66f, accent, glow*.67f, owner.VfxAstrolabe);
                 for (int i = 0; i < 6; i++)
                 {
-                    float a = Tau*i/6f + t*.32f;
-                    Vector3 normal = Polar(a), side = Polar(a+Tau*.25f);
-                    Vector3 mid = p + normal*1.28f;
-                    Color tint = i%2 == 0 ? main : Color.Lerp(main, accent, .24f);
-                    batch.Panel(Crystal, mid-side*.55f-Up*.96f, mid+side*.55f-Up*.96f,
-                        mid-side*.73f, mid+side*.73f, tint, glow*.078f);
-                    Vector3 cap = p + normal*.72f + Up*1.09f;
-                    batch.Panel(Crystal, mid-side*.73f, mid+side*.73f, cap-side*.41f, cap+side*.41f,
-                        tint, glow*.092f);
-                    Vector3 peak = p + Up*1.42f;
-                    batch.Panel(Crystal, cap-side*.41f, cap+side*.41f, peak, peak, tint, glow*.12f);
-                    float orbit = a+t*1.2f;
-                    Star(p + Polar(orbit)*1.52f + Up*(.76f*Mathf.Sin(orbit*2f+t)), .25f, accent, glow);
+                    float a = Tau*i/6f + t*1.46f;
+                    Vector3 radial = Polar(a);
+                    Vector3 pos = center + radial*1.56f + Up*(.54f*Mathf.Sin(a*2f+t));
+                    Shard(pos, Up + radial*.26f, .106f, .29f, i%2 == 0 ? main : accent, glow*.67f, t*148f+i*31f);
                 }
+                Pulse(0, center + Up*.27f + owner.transform.forward*.87f, main, 118f*glow);
             }
 
             void DrawVortex(Effect e, Vector3 floor)
             {
                 float t = e.Age;
-                float glow = Mathf.Clamp01(t*3f) * Mathf.Clamp01((e.Duration-t)*1.6f);
-                float radius = e.Radius * Mathf.SmoothStep(.1f, 1f, t/.47f);
-                batch.Ground(Rune, floor, radius*1.22f, -t*96f, accent, glow);
-                for (int i = 0; i < 3; i++)
+                float glow = Mathf.SmoothStep(0f, 1f, t/.35f) * Mathf.Clamp01((e.Duration-t)*1.7f);
+                float open = Mathf.SmoothStep(.14f, 1f, t/.46f);
+                Vector3 scale = new(open, open, open);
+                Render(disc, owner.SkillVfxMandalaAdd, floor, Yaw(-t*65f), scale*4.6f, main, glow);
+                Render(disc, owner.SkillVfxMandalaAdd, floor + Up*.025f, Yaw(t*92f), scale*3.12f,
+                    accent, glow*.69f, owner.VfxAstrolabe);
+                Render(curtain, owner.SkillVfxVortexAdd, floor, Yaw(-t*58f), scale, main, glow*.71f);
+                for (int i = 0; i < 2; i++)
                 {
-                    float life = Mathf.Repeat((t-.15f)*.86f + i/3f, 1f);
-                    float h = life*4.6f;
-                    batch.Ground(Ring, floor + Up*h, radius*(.78f + life*.37f), 160f*t + i*60f,
-                        i == 1 ? accent : main, Fade(life)*glow*.69f);
-                    Vector3 dir = Polar(i*Tau/3 + t*4.2f);
-                    batch.Quad(Slash, floor + dir*(radius*.32f) + Up*(.82f+i*.27f),
-                        -dir*radius*.7f, Vector3.Cross(Up, dir)*radius*.72f + Up*.66f,
-                        i == 2 ? accent : main, glow*.72f);
+                    Render(spiral, owner.SkillVfxRibbonAdd, floor, Yaw(t*148f + i*180f), scale,
+                        i == 0 ? main : accent, glow*.68f);
+                    float life = (t - .23f - i*.26f)/1.18f;
+                    if (life > 0f && life < 1f)
+                        Ring(floor + Up*(life*.82f), .75f+life*5.35f, life, i == 0 ? accent : main, glow*(1f-life));
                 }
-                for (int i = 0; i < 6; i++)
+                for (int i = 0; i < 14; i++)
                 {
-                    Vector3 p = floor + Polar(t*.51f + i*Tau/6f)*radius*.86f;
-                    float h = Mathf.Clamp01((t-.23f)*2.7f)*(4.3f + Mathf.Sin(i+t*5f));
-                    if (h <= 0f) continue;
-                    Color tint = i%2 == 0 ? main : accent;
-                    batch.Quad(Flare, p + Up*(h*.5f), right*.64f, Up*h*.66f, tint, glow*.78f);
-                    Star(p + Up*h, .39f, tint, glow);
-                    Star(p + Up*.22f, .58f, accent, glow);
+                    float life = Mathf.Repeat(t*.74f + i*.37f, 1f);
+                    Vector3 radial = Polar(i*2.4f - t*1.6f);
+                    Vector3 p = floor + (radial*(1.35f + life*1.62f) + Up*(life*6.15f))*open;
+                    Shard(p, Up + radial*.46f, .076f, .18f + .074f*(i%3), i%3 == 0 ? accent : main,
+                        glow*Mathf.Sin(life*Mathf.PI)*.68f, t*155f + i*74f);
                 }
+                float peak = glow*(.29f + .71f*Mathf.Exp(-8f*Mathf.Abs(t-.47f)));
+                Pulse(0, floor + Up*1.43f + Vector3.Cross(Up, e.Direction)*1.06f, main, 716f*peak);
+                Pulse(1, floor + Up*1.12f + e.Direction*2.65f, accent, 472f*peak);
             }
         }
 
@@ -985,8 +1209,7 @@ namespace CoastalSanctuary.Runtime
         {
             effects.Clear();
             SetCastLift(0f);
-            fx?.Dispose();
-            fx = null;
+            fx?.HideLights();
         }
 
         void OnDisable()
@@ -994,12 +1217,15 @@ namespace CoastalSanctuary.Runtime
             hitstop = 0f;
             RestoreAnimatorSpeed();
             ClearEffects();
+            fx?.Dispose();
+            fx = null;
         }
 
         void OnDestroy()
         {
             RestoreShowcase();
             ClearEffects();
+            fx?.Dispose();
         }
     }
 
@@ -1015,13 +1241,8 @@ namespace CoastalSanctuary.Runtime
         readonly Material[] materials;
 
         public FlowBatch(string name, params Texture2D[] textures)
-            : this(name, null, textures) { }
-
-        public FlowBatch(string name, Material template, params Texture2D[] textures)
         {
-            const string particle = "CoastalSanctuary/Particles";
-            Shader shader = template && template.shader && template.shader.name == particle
-                ? template.shader : Shader.Find(particle);
+            Shader shader = Shader.Find("CoastalSanctuary/Particles");
             if (!shader)
             {
                 Debug.LogError("Missing CoastalSanctuary/Particles shader.");

@@ -3,6 +3,7 @@
   "project": "Coastal Sanctuary Unity v4",
   "engine": "Unity 6.3 LTS (6000.3.31f1, URP 17.3, Vulkan)",
   "assets": [
+    { "path": "Assets/CoastalSanctuary/Art/Animations/HumanoidCC0/GenshinFeminineAnims.fbx", "origin": "13 original Blender 5.3 actions at 30 fps on the QuaterniusHumanoidAnims.fbx Rig", "license": "project-original motion, CC0 Quaternius skeleton" },
     { "path": "Assets/CoastalSanctuary/Art/ColabA100/boss_2204_a100.glb", "origin": "generated (Hunyuan3D-2.1 Colab L4 + Blender Cycles PBR bake)", "license": "project-original" },
     { "path": "Assets/CoastalSanctuary/Art/ColabA100/coastal_torii_a100.glb", "origin": "generated (Hunyuan3D-2.1 Colab L4 + Blender Cycles PBR bake)", "license": "project-original" },
     { "path": "Assets/CoastalSanctuary/Art/ColabA100/coastal_pine_a100.glb", "origin": "generated (Hunyuan3D-2.1 Colab L4 + Blender Cycles PBR bake)", "license": "project-original" },

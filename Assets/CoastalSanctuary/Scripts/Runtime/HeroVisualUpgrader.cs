@@ -246,7 +246,6 @@ namespace CoastalSanctuary.Runtime
         private readonly PoseBone rightUpperArmPose = new();
         private readonly PoseBone leftLowerArmPose = new();
         private readonly PoseBone rightLowerArmPose = new();
-        private readonly PoseBone rightHandPose = new();
         private readonly PoseBone spinePose = new();
         private readonly PoseBone waistPose = new();
         private readonly PoseBone leftShoulderPose = new();
@@ -266,6 +265,7 @@ namespace CoastalSanctuary.Runtime
         private Transform spineBone;
         private Transform boundWeapon;
         private readonly PoseBone weaponPose = new();
+        private float drawWeight;
 
         private bool reverseFacing;
         private HeroSecondaryMotion secondaryMotion;
@@ -336,7 +336,6 @@ namespace CoastalSanctuary.Runtime
             rightUpperArmPose.Bone = rightUpperArmBone;
             leftLowerArmPose.Bone = leftLowerArmBone;
             rightLowerArmPose.Bone = rightLowerArmBone;
-            rightHandPose.Bone = rightHandBone;
             spinePose.Bone = spineBone;
 
             if (head && neck && !head.IsChildOf(neck))
@@ -364,7 +363,9 @@ namespace CoastalSanctuary.Runtime
             }
 
             CacheBlinkBindings();
-            CacheSwayBones();
+            var vrm = GetComponentInChildren<UniVRM10.Vrm10Instance>(true);
+            if (!(vrm && vrm.SpringBone.Springs.Count > 0) && !GetComponentInChildren<VRM.VRMSpringBone>(true))
+                CacheSwayBones();
 
             blinkTimer = UnityEngine.Random.Range(3.5f, 5.2f);
             windTime = UnityEngine.Random.Range(0f, 6.283185f);
@@ -385,14 +386,22 @@ namespace CoastalSanctuary.Runtime
                     bones.Add((Copy(bone), id));
             }
 
+            // WHY: Lyra's GLB can import with a 180-degree Armature yaw. Align the rest pose before Unity derives the muscle axes.
+            Transform armature = animator.transform.Find("Armature");
+            bool turn = armature && copies.ContainsKey(armature) && bones.Count == 22 &&
+                bones.Find(b => b.Item2 == HumanBodyBones.RightUpperLeg).Item1.position.x <
+                bones.Find(b => b.Item2 == HumanBodyBones.LeftUpperLeg).Item1.position.x;
+            if (turn)
+                copies[armature].localRotation = Quaternion.Euler(0f, 180f, 0f) * armature.localRotation;
             if (bones.Count == 22)
                 runtimeAvatar = UniHumanoid.HumanoidLoader.BuildHumanAvatarFromMap(root.transform, bones);
-            Destroy(root);
             if (runtimeAvatar && runtimeAvatar.isValid && runtimeAvatar.isHuman)
             {
+                if (turn) armature.localRotation = copies[armature].localRotation;
                 animator.avatar = runtimeAvatar;
                 animator.Rebind();
             }
+            Destroy(root);
 
             Transform Copy(Transform source)
             {
@@ -819,16 +828,36 @@ namespace CoastalSanctuary.Runtime
             // WHY: The child mesh retains the GLB's display offset (-0.34, 0.99, 0) after attaching the root.
             Transform shaft = weapon.Find("Astrolabe");
             if (shaft) shaft.localPosition = Vector3.zero;
-            weapon.localPosition = new Vector3(0.045f, 0.01f, -0.012f);
+
+            var index = HumanoidBone(HumanBodyBones.RightIndexProximal) ?? ResolveBoneByNames("J_Bip_R_Index1", "RightHandIndex1");
+            var little = HumanoidBone(HumanBodyBones.RightLittleProximal) ?? ResolveBoneByNames("J_Bip_R_Little1", "RightHandPinky1");
+            if (!index || !little)
+            {
+                weapon.localPosition = new Vector3(0.045f, 0.01f, -0.012f);
+                return;
+            }
+
+            // WHY: The shaft's +Y runs from pinky to index. Calibrate once so the wrist drives the full swing.
+            Transform socket = weapon.parent;
+            Vector3 wrist = socket.InverseTransformPoint(rightHandBone.position);
+            Vector3 indexBase = socket.InverseTransformPoint(index.position);
+            Vector3 littleBase = socket.InverseTransformPoint(little.position);
+            Vector3 axis = (indexBase - littleBase).normalized;
+            Vector3 fingers = Vector3.ProjectOnPlane((indexBase + littleBase) * 0.5f - wrist, axis);
+            if (axis.sqrMagnitude < 0.001f || fingers.sqrMagnitude < 0.000001f) return;
+            Vector3 grip = wrist + fingers * 0.88f + Vector3.Cross(fingers, axis) * 0.35f;
+            weapon.SetLocalPositionAndRotation(grip, Quaternion.LookRotation(fingers, axis));
         }
 
-        private void HoldAstrolabe()
+        private void HoldAstrolabe(float weight)
         {
             Vector3 side = reverseFacing ? -transform.right : transform.right;
             Vector3 forward = reverseFacing ? -transform.forward : transform.forward;
             Vector3 axis = (transform.up + side * 0.18f - forward * 0.16f).normalized;
-            Quaternion hold = Quaternion.LookRotation(Vector3.ProjectOnPlane(forward, axis), axis);
-            weaponPose.Apply(Quaternion.Inverse(boundWeapon.parent.rotation) * hold);
+            Quaternion tilt = Quaternion.FromToRotation(boundWeapon.up, axis);
+            tilt = Quaternion.RotateTowards(Quaternion.identity, tilt, 16f);
+            Quaternion correction = Quaternion.Slerp(Quaternion.identity, tilt, weight * Mathf.Lerp(0.7f, 0.2f, motion.x));
+            weaponPose.Apply(Quaternion.Inverse(boundWeapon.parent.rotation) * correction * boundWeapon.rotation);
         }
 
         public void ApplyGaze(Vector3 worldTarget, float weight = 1f)
@@ -976,13 +1005,7 @@ namespace CoastalSanctuary.Runtime
                 ApplyGracefulIdleFallback();
             else if (animator.isInitialized)
             {
-                AnimatorStateInfo state = animator.GetCurrentAnimatorStateInfo(0);
-                ApplyUpperBody(state, deltaTime);
-                if (state.IsName("SkillQ"))
-                    ApplyCastingArc(state.normalizedTime);
-                else if (boundWeapon && boundWeapon.gameObject.activeInHierarchy &&
-                    state.IsName("Locomotion") && !animator.IsInTransition(0))
-                    HoldAstrolabe();
+                ApplyUpperBody(deltaTime);
             }
             UpdateGaze(deltaTime);
 
@@ -995,23 +1018,31 @@ namespace CoastalSanctuary.Runtime
             UpdateFaceVectors();
         }
 
-        private void ApplyUpperBody(AnimatorStateInfo state, float dt)
+        private void ApplyUpperBody(float dt)
         {
-            var target = motionFrame == Time.frameCount && state.IsName("Locomotion")
-                ? requestedMotion : Vector2.zero;
-            motion = Vector2.Lerp(motion, target, 1f - Mathf.Exp(-10f * dt));
-            float stride = Mathf.Sin(state.normalizedTime * Mathf.PI * 2f) * motion.x;
-            Vector3 cast = CastPosture(state);
+            AnimatorStateInfo state = animator.GetCurrentAnimatorStateInfo(0);
+            float weight = state.IsName("Locomotion") ? 1f : 0f;
             if (animator.IsInTransition(0))
             {
-                float blend = animator.GetAnimatorTransitionInfo(0).normalizedTime;
-                cast = Vector3.Lerp(cast, CastPosture(animator.GetNextAnimatorStateInfo(0)), blend);
+                var next = animator.GetNextAnimatorStateInfo(0);
+                float t = animator.GetAnimatorTransitionInfo(0).normalizedTime;
+                weight = Mathf.SmoothStep(weight, next.IsName("Locomotion") ? 1f : 0f, t);
+                if (next.IsName("Locomotion")) state = next;
             }
 
-            ApplyPosture(stride, cast);
+            var target = motionFrame == Time.frameCount ? requestedMotion * weight : Vector2.zero;
+            motion = Vector2.Lerp(motion, target, 1f - Mathf.Exp(-10f * dt));
+            bool drawn = boundWeapon && boundWeapon.gameObject.activeInHierarchy;
+            drawWeight = drawn ? Mathf.MoveTowards(drawWeight, 1f, dt / 0.12f) : 0f;
+            if (weight <= 0f) return;
+
+            float stride = Mathf.Sin(state.normalizedTime * Mathf.PI * 2f) * motion.x;
+            ApplyPosture(stride, weight);
+            if (drawn)
+                HoldAstrolabe(weight * Mathf.SmoothStep(0f, 1f, drawWeight));
         }
 
-        private void ApplyPosture(float stride, Vector3 cast)
+        private void ApplyPosture(float stride, float weight)
         {
             float phase = Time.time * 1.76f;
             float ease = 1f - 0.55f * motion.x;
@@ -1021,16 +1052,16 @@ namespace CoastalSanctuary.Runtime
 
             // WHY: Counter-rotate above the hip joint so the Animator's planted feet and pelvis remain untouched.
             Offset(waistPose, new Vector3(0f, stride * 2.3f, 1.5f * stride - 3.4f * motion.y));
-            Offset(spinePose, cast + new Vector3(-0.95f * breath, -1.4f * stride + 0.62f * sway,
+            Offset(spinePose, new Vector3(-0.95f * breath, -1.4f * stride + 0.62f * sway,
                 -0.8f * stride - 2f * motion.y + 0.42f * sway));
             float turn = 0.76f * sway - 1.25f * stride;
-            Offset(leftShoulderPose, new Vector3(0f, turn, 2.2f - 0.82f * lift + cast.x * 0.30f));
-            Offset(rightShoulderPose, new Vector3(0f, turn, -1.3f + 0.72f * lift - cast.x * 0.55f));
+            Offset(leftShoulderPose, new Vector3(0f, turn, 2.2f - 0.82f * lift));
+            Offset(rightShoulderPose, new Vector3(0f, turn, -1.3f + 0.72f * lift));
 
             if (spineBone)
             {
                 chestRest = spineBone.localPosition;
-                spineBone.position += transform.up * (0.0032f * breath);
+                spineBone.position += transform.up * (0.0032f * breath * weight);
                 chestRaised = spineBone.localPosition;
                 raisedChest = true;
             }
@@ -1040,45 +1071,7 @@ namespace CoastalSanctuary.Runtime
                 if (!pose.Bone) return;
                 var basis = transform.rotation * (reverseFacing ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity);
                 var local = Quaternion.Inverse(pose.Bone.rotation) * basis;
-                pose.Apply(pose.Bone.localRotation * local * Quaternion.Euler(angles) * Quaternion.Inverse(local));
-            }
-        }
-
-        private static Vector3 CastPosture(AnimatorStateInfo state)
-        {
-            float t = Mathf.Clamp01(state.normalizedTime);
-            float open = Mathf.SmoothStep(0f, 1f, t / 0.34f) * Mathf.SmoothStep(1f, 0f, (t - 0.56f) / 0.44f);
-            if (state.IsName("SkillQ")) return new Vector3(-3f, -8f, 3f) * open;
-            if (state.IsName("SkillX")) return new Vector3(-6f, 5f, -3f) * open;
-            if (state.IsName("SkillE")) return new Vector3(-4.5f, -2f, 1f) * open;
-            if (state.IsName("SkillR")) return new Vector3(-9f, 4f, -2f) * open;
-            return Vector3.zero;
-        }
-
-        private void ApplyCastingArc(float phase)
-        {
-            if (!rightUpperArmBone || !rightLowerArmBone || !rightHandBone)
-                return;
-
-            // WHY: The spinning clip straightens the elbow at release. Let the wrist follow the elbow with a slight delay.
-            float Arc(float delay) =>
-                Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.13f + delay, .29f + delay, phase)) *
-                Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(.53f + delay, .78f + delay, phase));
-
-            Vector3 upper = rightLowerArmBone.position - rightUpperArmBone.position;
-            Vector3 lift = Vector3.Cross(upper, transform.up).normalized;
-            Rotate(rightUpperArmPose, lift, -16f * Arc(0f));
-
-            Vector3 forearm = rightHandBone.position - rightLowerArmBone.position;
-            Vector3 curl = Vector3.Cross(forearm, transform.up).normalized;
-            Rotate(rightLowerArmPose, curl, 34f * Arc(.035f));
-            Rotate(rightHandPose, curl, -10f * Arc(.07f));
-
-            static void Rotate(PoseBone pose, Vector3 axis, float degrees)
-            {
-                if (axis.sqrMagnitude < .001f) return;
-                Vector3 localAxis = pose.Bone.InverseTransformDirection(axis);
-                pose.Apply(pose.Bone.localRotation * Quaternion.AngleAxis(degrees, localAxis));
+                pose.Apply(pose.Bone.localRotation * local * Quaternion.Euler(angles * weight) * Quaternion.Inverse(local));
             }
         }
 
@@ -1134,10 +1127,7 @@ namespace CoastalSanctuary.Runtime
             }
 
             if (Application.isPlaying)
-                ApplyPosture(0f, Vector3.zero);
-
-            if (boundWeapon)
-                HoldAstrolabe();
+                ApplyPosture(0f, 1f);
         }
 
         private void UpdateGaze(float deltaTime)
@@ -1297,7 +1287,6 @@ namespace CoastalSanctuary.Runtime
         {
             weaponPose.Restore();
             leftLowerArmPose.Restore();
-            rightHandPose.Restore();
             rightLowerArmPose.Restore();
             leftUpperArmPose.Restore();
             rightUpperArmPose.Restore();
@@ -1339,6 +1328,7 @@ namespace CoastalSanctuary.Runtime
             gazeAngles = Vector2.zero;
             gazeWeight = 0f;
             motion = Vector2.zero;
+            drawWeight = 0f;
             motionFrame = -1;
             blinking = false;
             blinkTimer = UnityEngine.Random.Range(3.5f, 5.2f);

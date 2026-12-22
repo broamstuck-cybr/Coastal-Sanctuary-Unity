@@ -90,7 +90,6 @@ namespace CoastalSanctuary.Runtime
             Frame(new Vector3(0f, 59f, -110f), new Vector3(0f, 1f, -43f), 60f);
             yield return Shot("03-afterlight-coastal-vista.png", 12);
 
-            // Dedicated front hero close-up of the new Google Flow + Blender Astral Rift Gate!
             Frame(new Vector3(0f, 7.6f, 6.2f), new Vector3(0f, 11.4f, 26f), 46f);
             yield return Shot("16-v21-rift-gate-closeup.png", 14);
 
@@ -123,6 +122,10 @@ namespace CoastalSanctuary.Runtime
                 pos + Vector3.up*1.13f, 36f);
             yield return Shot("05-playmode-alicia-closeup.png", 14);
 
+            Frame(pos + combat.transform.forward*2.58f + combat.transform.right*1.34f + Vector3.up*.98f,
+                pos + Vector3.up*.84f, 39f);
+            yield return Shot("17-v22-hero-idle-pose.png", 12);
+
             SetHudVisible(true);
             boss.StartMode(GameModeType.WorldBoss, 0, 0, StageDifficulty.Normal, 1);
             if (!boss.IsBossAlive)
@@ -131,7 +134,7 @@ namespace CoastalSanctuary.Runtime
                 Application.Quit(1);
                 yield break;
             }
-            Vector3 dir = (boss.transform.position - combat.transform.position).normalized;
+            Vector3 dir = Vector3.ProjectOnPlane(boss.transform.position - combat.transform.position, Vector3.up).normalized;
             Vector3 side = Vector3.Cross(dir, Vector3.up);
             combat.TeleportTo(boss.transform.position - dir*8.55f, Quaternion.LookRotation(dir).eulerAngles.y);
             for (int i = 0; i < 5; i++) yield return null;
@@ -160,8 +163,45 @@ namespace CoastalSanctuary.Runtime
             Frame(midpoint + side*7.1f - dir*2.2f + Vector3.up*3.65f, midpoint + Vector3.up*1.38f, 49f);
             yield return Shot("10-playmode-skill-vfx-showcase.png", 8);
 
+            SetHudVisible(false);
+            bool Cast(int slot)
+            {
+                combat.TriggerSkill(slot);
+                if (combat.SkillCooldowns[slot] > 0f) return true;
+                Debug.LogError($"[PlaytestCapture] Skill {slot} did not start.");
+                Application.Quit(1);
+                return false;
+            }
+
+            // WHY: Leave melee range so hit stop cannot delay Q or interrupt the first sweep.
+            for (int i = 0; i < 20; i++) yield return null;
+            Vector3 mark = boss.transform.position - dir*5.9f;
+            mark.y = combat.transform.position.y;
+            combat.TeleportTo(mark, Quaternion.LookRotation(dir).eulerAngles.y);
+            combat.ResetCooldownsForCapture();
+            hero = combat.transform.position;
+            Frame(hero + side*4.65f + dir*2.45f + Vector3.up*1.68f, hero + dir*.65f + Vector3.up*.96f, 42f);
+            if (!Cast(0)) yield break;
+            for (int i = 0; i < 8; i++) yield return null;
+            if (!Cast(1)) yield break;
+            yield return Shot("18-v22-combo-slash-vfx.png", 2);
+
+            combat.ResetCooldownsForCapture();
+            if (!Cast(3)) yield break;
+            for (int i = 0; i < 16; i++) yield return null;
+            if (!Cast(2)) yield break;
+            midpoint = Vector3.Lerp(hero, boss.transform.position, .46f);
+            Frame(midpoint + side*5.55f - dir*1.8f + Vector3.up*3.55f, midpoint + Vector3.up*1.47f, 48f);
+            // WHY: X pauses for two frames at the first strike. Catch the next crystal in flight.
+            yield return Shot("19-v22-aegis-starfall-vfx.png", 17);
+
+            combat.ResetCooldownsForCapture();
+            Frame(hero + side*3.7f + dir*2.35f + Vector3.up*.83f, hero + Vector3.up*1.59f, 50f);
+            if (!Cast(4)) yield break;
+            yield return Shot("20-v22-burst-ultimate-vfx.png", 15);
+
             Debug.Log($"[PlaytestCapture] {captured} images in {outputDir}");
-            Application.Quit(captured == 13 ? 0 : 1);
+            Application.Quit(captured == 18 ? 0 : 1);
         }
 
         IEnumerator Shot(string name, int frames, int scale = 1)

@@ -8,82 +8,53 @@ using UnityEngine;
 
 namespace CoastalSanctuary.Editor
 {
-    /// <summary>
-    /// Imports the real CC0 Quaternius Humanoid Animation Library (FBX) as a native Unity Humanoid Avatar
-    /// and builds CoastalHumanoidController.controller with real motion-captured locomotion, jumps, sitting & combat.
-    /// Zero procedural Sin/Cos math baking!
-    /// </summary>
     public static class HumanoidAnimationControllerBuilder
     {
-        public const string FbxPath = "Assets/CoastalSanctuary/Art/Animations/HumanoidCC0/QuaterniusHumanoidAnims.fbx";
-        public const string ControllerPath = "Assets/CoastalSanctuary/Art/Animations/CoastalHumanoidController.controller";
-        private const float Fade = 0.14f;
+        const string Folder = "Assets/CoastalSanctuary/Art/Animations/";
+        public const string FbxPath = Folder + "HumanoidCC0/GenshinFeminineAnims.fbx";
+        const string FallbackPath = Folder + "HumanoidCC0/QuaterniusHumanoidAnims.fbx";
+        public const string ControllerPath = Folder + "CoastalHumanoidController.controller";
+        const float ActionFade = 0.08f;
+        const float ReturnFade = 0.15f;
 
-        private static readonly HashSet<string> LoopClips = new(StringComparer.OrdinalIgnoreCase)
-        {
-            "Idle_Loop", "Walk_Loop", "Walk_Formal_Loop", "Jog_Fwd_Loop", "Sprint_Loop",
-            "Jump_Loop", "Sitting_Idle_Loop", "Sword_Idle", "Spell_Simple_Idle_Loop"
-        };
+        [MenuItem("Tools/Coastal Sanctuary/Rebuild Humanoid Controller")]
+        public static void Rebuild() => BuildOrLoad();
 
         public static RuntimeAnimatorController BuildOrLoad()
         {
-            if (!File.Exists(FbxPath))
-                throw new FileNotFoundException("Missing Humanoid animation FBX: " + FbxPath);
-
-            ConfigureImporter();
-
-            var clips = AssetDatabase.LoadAllAssetsAtPath(FbxPath)
-                .OfType<AnimationClip>()
-                .Where(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal))
-                .ToList();
-
-            Debug.Log($"[HumanoidAnim] Loaded {clips.Count} clips from {FbxPath}: " +
-                      string.Join(", ", clips.Select(c => c.name)));
-
-            var avatar = AssetDatabase.LoadAllAssetsAtPath(FbxPath).OfType<Avatar>().FirstOrDefault();
-            if (avatar == null || !avatar.isValid || !avatar.isHuman)
+            var clips = new Dictionary<string, AnimationClip>();
+            if (File.Exists(FbxPath))
             {
-                Debug.LogWarning("[HumanoidAnim] FBX Avatar mapping check: " +
-                                 (avatar == null ? "NULL" : $"valid={avatar.isValid}, human={avatar.isHuman}"));
-            }
-            else
-            {
-                Debug.Log("[HumanoidAnim] Native Unity Humanoid Avatar VALID: " + avatar.name);
+                ConfigureImporter();
+                clips = LoadClips(FbxPath);
             }
 
-            AnimationClip Find(params string[] names)
+            Dictionary<string, AnimationClip> fallback = null;
+            AnimationClip Resolve(string name, string backup)
             {
-                foreach (var n in names)
-                {
-                    var exact = clips.FirstOrDefault(c => c.name.Equals(n, StringComparison.OrdinalIgnoreCase));
-                    if (exact) return exact;
-                    var partial = clips.FirstOrDefault(c => c.name.IndexOf(n, StringComparison.OrdinalIgnoreCase) >= 0);
-                    if (partial) return partial;
-                }
-                return clips.FirstOrDefault();
+                if (clips.TryGetValue(name, out var clip)) return clip;
+                fallback ??= LoadClips(FallbackPath);
+                if (!fallback.TryGetValue(backup, out clip))
+                    throw new InvalidOperationException($"Missing Humanoid clips {name} and {backup}.");
+                Debug.LogWarning($"[HumanoidAnim] Missing {name}, using Quaternius {backup}.");
+                return clip;
             }
 
-            var idle = Find("Idle_Loop", "Idle");
-            var walk = Find("Walk_Loop", "Walk_Formal_Loop", "Walk");
-            var jog = Find("Jog_Fwd_Loop", "Sprint_Loop", "Walk");
-            var sprint = Find("Sprint_Loop", "Jog_Fwd_Loop");
-            var jump = Find("Jump_Loop", "Jump_Start");
-            var sit = Find("Sitting_Idle_Loop", "Idle_Loop");
-            var dash = Find("Roll", "Sprint_Loop");
-            var atk1 = Find("Sword_Attack", "Punch_Cross");
-            var atk2 = Find("Punch_Cross", "Sword_Attack");
-            var atk3 = Find("Punch_Jab", "Sword_Attack");
-            var skillQ = Find("Spell_Simple_Shoot", "Sword_Attack");
-            var skillE = Find("Spell_Simple_Enter", "Spell_Simple_Idle_Loop");
-            var skillR = Find("Spell_Simple_Shoot", "Sword_Attack");
+            var idle = Resolve("Genshin_Idle_Loop", "Idle_Loop");
+            var walk = Resolve("Genshin_Walk_Loop", "Walk_Loop");
+            var sprint = Resolve("Genshin_Sprint_Loop", "Sprint_Loop");
+            var jump = Resolve("Genshin_Jump_Loop", "Jump_Loop");
+            var sit = Resolve("Genshin_Sit_Loop", "Sitting_Idle_Loop");
+            var dash = Resolve("Genshin_Dash", "Roll");
+            var atk1 = Resolve("Genshin_Attack1", "Sword_Attack");
+            var atk2 = Resolve("Genshin_Attack2", "Punch_Cross");
+            var atk3 = Resolve("Genshin_Attack3", "Punch_Jab");
+            var skillQ = Resolve("Genshin_SkillQ", "Spell_Simple_Shoot");
+            var skillX = Resolve("Genshin_SkillX", "Sword_Attack");
+            var skillE = Resolve("Genshin_SkillE", "Spell_Simple_Enter");
+            var skillR = Resolve("Genshin_SkillR", "Spell_Simple_Shoot");
 
-            var existing = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath);
-            var controller = existing ? existing : AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
-
-            controller.parameters = Array.Empty<AnimatorControllerParameter>();
-            controller.layers = Array.Empty<AnimatorControllerLayer>();
-            controller.AddLayer("Base Layer");
-
+            var controller = ResetController();
             controller.AddParameter("Speed", AnimatorControllerParameterType.Float);
             controller.AddParameter(new AnimatorControllerParameter
             {
@@ -92,7 +63,7 @@ namespace CoastalSanctuary.Editor
                 defaultBool = true
             });
             controller.AddParameter("Sit", AnimatorControllerParameterType.Bool);
-            controller.AddParameter("Pose", AnimatorControllerParameterType.Int);
+            controller.AddParameter("Pose", AnimatorControllerParameterType.Bool);
 
             var sm = controller.layers[0].stateMachine;
             var tree = new BlendTree
@@ -103,135 +74,142 @@ namespace CoastalSanctuary.Editor
                 useAutomaticThresholds = false
             };
             AssetDatabase.AddObjectToAsset(tree, controller);
-            if (idle) tree.AddChild(idle, 0.0f);
-            if (walk) tree.AddChild(walk, 0.45f);
-            if (jog) tree.AddChild(jog, 0.85f);
-            if (sprint) tree.AddChild(sprint, 1.25f);
+            tree.AddChild(idle, 0.0f);
+            tree.AddChild(walk, 0.5f);
+            tree.AddChild(sprint, 1.0f);
 
-            var locomotion = sm.AddState("Locomotion", new Vector3(300f, 40f));
-            locomotion.motion = tree;
-            locomotion.iKOnFeet = true;
-            locomotion.writeDefaultValues = false;
-            sm.defaultState = locomotion;
-
-            void AddTriggerState(string name, AnimationClip clip, Vector3 pos, bool waitGrounded = false, string alias = null)
+            AnimatorState AddState(string name, Motion motion, Vector3 pos)
             {
-                if (!clip) return;
                 var state = sm.AddState(name, pos);
-                state.motion = clip;
+                state.motion = motion;
                 state.iKOnFeet = true;
                 state.writeDefaultValues = false;
+                return state;
+            }
 
-                controller.AddParameter(name, AnimatorControllerParameterType.Trigger);
+            var locomotion = AddState("Locomotion", tree, new Vector3(300f, 40f));
+            sm.defaultState = locomotion;
+            var sitState = AddState("Sit", sit, new Vector3(40f, 180f));
+            Connect(locomotion, sitState, "Sit", AnimatorConditionMode.If);
+            Connect(sitState, locomotion, "Sit", AnimatorConditionMode.IfNot);
+
+            void AddTrigger(AnimatorState state, string trigger)
+            {
+                controller.AddParameter(trigger, AnimatorControllerParameterType.Trigger);
                 var enter = sm.AddAnyStateTransition(state);
                 enter.hasExitTime = false;
                 enter.hasFixedDuration = true;
-                enter.duration = Fade;
+                enter.duration = ActionFade;
                 enter.canTransitionToSelf = false;
-                enter.AddCondition(AnimatorConditionMode.If, 0f, name);
+                enter.AddCondition(AnimatorConditionMode.If, 0f, trigger);
+            }
 
-                if (!string.IsNullOrEmpty(alias))
-                {
-                    controller.AddParameter(alias, AnimatorControllerParameterType.Trigger);
-                    var enterAlias = sm.AddAnyStateTransition(state);
-                    enterAlias.hasExitTime = false;
-                    enterAlias.hasFixedDuration = true;
-                    enterAlias.duration = Fade;
-                    enterAlias.canTransitionToSelf = false;
-                    enterAlias.AddCondition(AnimatorConditionMode.If, 0f, alias);
-                }
-
+            void AddAction(string name, AnimationClip clip, Vector3 pos, string alias = null)
+            {
+                var state = AddState(name, clip, pos);
+                AddTrigger(state, name);
+                if (alias != null) AddTrigger(state, alias);
                 var back = state.AddTransition(locomotion);
                 back.hasFixedDuration = true;
-                back.duration = Fade;
-                if (waitGrounded)
-                {
-                    back.hasExitTime = false;
-                    back.AddCondition(AnimatorConditionMode.If, 0f, "Grounded");
-                }
-                else
-                {
-                    back.hasExitTime = true;
-                    float len = Mathf.Max(0.25f, clip.length);
-                    back.exitTime = Mathf.Clamp01((len - Fade) / len);
-                }
+                back.duration = ReturnFade;
+                back.hasExitTime = true;
+                back.exitTime = Mathf.Clamp01(1f - ReturnFade / clip.length);
             }
 
-            // Sit toggle state
-            if (sit)
-            {
-                var sitState = sm.AddState("Sit", new Vector3(40f, 180f));
-                sitState.motion = sit;
-                sitState.iKOnFeet = true;
-                sitState.writeDefaultValues = false;
-                var sEnter = locomotion.AddTransition(sitState);
-                sEnter.hasExitTime = false; sEnter.hasFixedDuration = true; sEnter.duration = Fade;
-                sEnter.AddCondition(AnimatorConditionMode.If, 0f, "Sit");
-                var sBack = sitState.AddTransition(locomotion);
-                sBack.hasExitTime = false; sBack.hasFixedDuration = true; sBack.duration = Fade;
-                sBack.AddCondition(AnimatorConditionMode.IfNot, 0f, "Sit");
-            }
+            var jumpState = AddState("Jump", jump, new Vector3(260f, 180f));
+            AddTrigger(jumpState, "Jump");
+            Connect(jumpState, locomotion, "Grounded", AnimatorConditionMode.If);
 
-            AddTriggerState("Jump", jump, new Vector3(260f, 180f), waitGrounded: true);
-            AddTriggerState("Dash", dash, new Vector3(480f, 180f));
-            AddTriggerState("Attack1", atk1, new Vector3(40f, 280f));
-            AddTriggerState("Attack2", atk2, new Vector3(260f, 280f));
-            AddTriggerState("Attack3", atk3, new Vector3(480f, 280f));
-            AddTriggerState("SkillQ", skillQ, new Vector3(40f, 380f));
-            AddTriggerState("SkillX", atk1, new Vector3(260f, 380f), alias: "SkillW");
-            AddTriggerState("SkillE", skillE, new Vector3(480f, 380f));
-            AddTriggerState("SkillR", skillR, new Vector3(260f, 480f));
+            AddAction("Dash", dash, new Vector3(480f, 180f));
+            AddAction("Attack1", atk1, new Vector3(40f, 280f));
+            AddAction("Attack2", atk2, new Vector3(260f, 280f));
+            AddAction("Attack3", atk3, new Vector3(480f, 280f));
+            AddAction("SkillQ", skillQ, new Vector3(40f, 380f));
+            AddAction("SkillX", skillX, new Vector3(260f, 380f), alias: "SkillW");
+            AddAction("SkillE", skillE, new Vector3(480f, 380f));
+            AddAction("SkillR", skillR, new Vector3(260f, 480f));
 
             EditorUtility.SetDirty(controller);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(controller);
             return controller;
         }
 
-        private static void ConfigureImporter()
+        static void Connect(AnimatorState from, AnimatorState to, string parameter, AnimatorConditionMode mode)
+        {
+            var transition = from.AddTransition(to);
+            transition.hasExitTime = false;
+            transition.hasFixedDuration = true;
+            transition.duration = ReturnFade;
+            transition.AddCondition(mode, 0f, parameter);
+        }
+
+        static AnimatorController ResetController()
+        {
+            var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath);
+            if (!controller) return AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
+
+            // WHY: Clearing layers alone leaves every previous graph embedded in the controller.
+            controller.parameters = Array.Empty<AnimatorControllerParameter>();
+            controller.layers = Array.Empty<AnimatorControllerLayer>();
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(ControllerPath))
+                if (asset is AnimatorStateMachine or AnimatorState or AnimatorStateTransition or BlendTree)
+                    UnityEngine.Object.DestroyImmediate(asset, true);
+            controller.AddLayer("Base Layer");
+            return controller;
+        }
+
+        static Dictionary<string, AnimationClip> LoadClips(string path)
+        {
+            var assets = AssetDatabase.LoadAllAssetsAtPath(path);
+            var avatar = assets.OfType<Avatar>().FirstOrDefault();
+            if (!avatar || !avatar.isValid || !avatar.isHuman)
+                throw new InvalidOperationException($"No valid Humanoid avatar at {path}.");
+
+            var clips = assets.OfType<AnimationClip>()
+                .Where(c => c.humanMotion && c.length > 0f && !c.name.StartsWith("__preview__", StringComparison.Ordinal))
+                .ToDictionary(c => ClipName(c.name));
+            Debug.Log($"[HumanoidAnim] Valid Humanoid avatar {avatar.name}, {clips.Count} clips: {string.Join(", ", clips.Keys)}");
+            return clips;
+        }
+
+        static string ClipName(string name) => name.Substring(name.LastIndexOf('|') + 1);
+
+        static void ConfigureImporter()
         {
             AssetDatabase.ImportAsset(FbxPath, ImportAssetOptions.ForceSynchronousImport);
             var importer = AssetImporter.GetAtPath(FbxPath) as ModelImporter;
-            if (!importer) return;
+            if (!importer) throw new InvalidOperationException($"Cannot import {FbxPath}.");
 
-            bool needsReimport = importer.animationType != ModelImporterAnimationType.Human
+            if (importer.animationType != ModelImporterAnimationType.Human
                 || importer.avatarSetup != ModelImporterAvatarSetup.CreateFromThisModel
-                || !importer.importAnimation;
-
-            importer.animationType = ModelImporterAnimationType.Human;
-            importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
-            importer.importAnimation = true;
-            importer.materialImportMode = ModelImporterMaterialImportMode.None;
-            importer.autoGenerateAvatarMappingIfUnspecified = true;
-
-            if (needsReimport)
+                || !importer.importAnimation || !importer.autoGenerateAvatarMappingIfUnspecified
+                || importer.materialImportMode != ModelImporterMaterialImportMode.None
+                || importer.animationCompression != ModelImporterAnimationCompression.Off)
             {
+                importer.animationType = ModelImporterAnimationType.Human;
+                importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                importer.importAnimation = true;
+                importer.materialImportMode = ModelImporterMaterialImportMode.None;
+                importer.autoGenerateAvatarMappingIfUnspecified = true;
+                importer.animationCompression = ModelImporterAnimationCompression.Off;
                 importer.SaveAndReimport();
-                importer = AssetImporter.GetAtPath(FbxPath) as ModelImporter;
+                importer = (ModelImporter)AssetImporter.GetAtPath(FbxPath);
             }
 
-            var defaults = importer.defaultClipAnimations;
-            if (defaults != null && defaults.Length > 0)
+            var clips = importer.defaultClipAnimations;
+            foreach (var clip in clips)
             {
-                var updated = new ModelImporterClipAnimation[defaults.Length];
-                for (int i = 0; i < defaults.Length; i++)
-                {
-                    var src = defaults[i];
-                    // Strip armature prefix like "Rig|" if Blender added one
-                    string cleanName = src.name.Contains("|") ? src.name.Split('|').Last() : src.name;
-                    bool loop = LoopClips.Any(k => cleanName.Equals(k, StringComparison.OrdinalIgnoreCase));
-                    src.name = cleanName;
-                    src.loopTime = loop;
-                    src.lockRootRotation = true;
-                    src.lockRootHeightY = true;
-                    src.lockRootPositionXZ = true;
-                    src.keepOriginalOrientation = true;
-                    src.keepOriginalPositionY = true;
-                    src.keepOriginalPositionXZ = true;
-                    updated[i] = src;
-                }
-                importer.clipAnimations = updated;
-                importer.SaveAndReimport();
+                clip.name = ClipName(clip.name);
+                clip.loopTime = clip.name.EndsWith("_Loop", StringComparison.Ordinal);
+                clip.lockRootRotation = true;
+                clip.lockRootHeightY = true;
+                clip.lockRootPositionXZ = true;
+                clip.keepOriginalOrientation = true;
+                clip.keepOriginalPositionY = true;
+                clip.keepOriginalPositionXZ = true;
             }
+            importer.clipAnimations = clips;
+            importer.SaveAndReimport();
         }
     }
 }

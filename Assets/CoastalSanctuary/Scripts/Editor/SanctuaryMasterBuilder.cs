@@ -19,6 +19,7 @@ namespace CoastalSanctuary.Editor
         private const string Root = "Assets/CoastalSanctuary";
         private const string Settings = Root + "/Settings";
         private const string Materials = Root + "/Materials";
+        private const string SkillMaterials = Materials + "/VFX";
         private const string Scenes = Root + "/Scenes";
         private const string UI = Root + "/Art/UI";
         private const string ScenePath = Scenes + "/CoastalSanctuary.unity";
@@ -307,6 +308,7 @@ namespace CoastalSanctuary.Editor
                 boss.VfxAstrolabe = combat.VfxAstrolabe = ui.VfxAstrolabe.texture;
                 boss.VfxShockwave = combat.VfxShockwave = ui.VfxShockwave.texture;
                 combat.VfxStarFlare = ui.VfxStarFlare.texture;
+                CreateSkillVfx(combat);
                 ui.EquipmentIcons = LoadSpriteBatch(UI + "/Icons", new[]
                 {
                     "eq_weapon.png", "eq_armor.png", "eq_helm.png",
@@ -988,6 +990,77 @@ namespace CoastalSanctuary.Editor
             }
         }
 
+        private static Texture2D ImportSkillTexture(string name, bool repeatU = false, bool repeatV = false)
+        {
+            string path = Root + "/Art/VFX/vfx_" + name + "_2k.png";
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            if (AssetImporter.GetAtPath(path) is not TextureImporter importer)
+                throw new FileNotFoundException("Missing skill texture.", path);
+
+            importer.textureType = TextureImporterType.Default;
+            importer.alphaIsTransparency = true;
+            importer.sRGBTexture = true;
+            importer.mipmapEnabled = true;
+            importer.wrapModeU = repeatU ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
+            importer.wrapModeV = repeatV ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
+            importer.filterMode = FilterMode.Trilinear;
+            importer.anisoLevel = 4;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            if (AssetDatabase.WriteImportSettingsIfDirty(path))
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        public static void PrepareSkillVfx() => CreateSkillVfx(null);
+
+        private static void CreateSkillVfx(GenshinCombatController combat)
+        {
+            EnsureFolder(SkillMaterials);
+            Shader shader = RequireShader("CoastalSanctuary/SkillVFX");
+            Material Save(string name, Texture2D texture, int mask, Vector4 scroll = default, float tiles = 1f)
+            {
+                if (!texture) throw new InvalidOperationException("Missing texture for " + name);
+                var mat = EnsureMaterial(SkillMaterials + "/SkillVfx_" + name + ".mat", shader);
+                mat.SetTexture("_MainTex", texture);
+                mat.SetTextureScale("_MainTex", new Vector2(tiles, 1f));
+                mat.SetColor("_BaseColor", Color.white);
+                mat.SetColor("_RimColor", new Color(2.2f, 1.7f, .65f));
+                mat.SetVector("_ScrollSpeed", scroll);
+                mat.SetFloat("_SoftMask", mask);
+                mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                mat.SetFloat("_DstBlend", (float)(mask == 3 ? BlendMode.OneMinusSrcAlpha : BlendMode.One));
+                EditorUtility.SetDirty(mat);
+                AssetDatabase.SaveAssetIfDirty(mat);
+                return mat;
+            }
+
+            var ribbon = ImportSkillTexture("slash_ribbon", true);
+            var shield = ImportSkillTexture("aegis_hex");
+            var vortex = ImportSkillTexture("vortex_curtain", true, true);
+            var burst = ImportSkillTexture("impact_burst");
+            var mandala = ImportSkillTexture("burst_mandala");
+            var ring = AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "/Art/VFX/vfx_shockwave_ring.png");
+            var ribbonMat = Save("RibbonAdd", ribbon, 1, new Vector4(-.32f, 0f, 0f, 0f));
+            var shieldMat = Save("ShieldDome", shield, 3);
+            var vortexMat = Save("VortexAdd", vortex, 1, new Vector4(-.32f, -.26f, .13f, -.15f), 4f);
+            var burstMat = Save("BurstAdd", burst, 2);
+            var mandalaMat = Save("MandalaAdd", mandala, 2);
+            var ringMat = Save("RingAdd", ring, 2);
+            if (!combat) return;
+
+            combat.VfxSlashRibbon = ribbon;
+            combat.VfxAegisHex = shield;
+            combat.VfxVortexCurtain = vortex;
+            combat.VfxImpactBurst = burst;
+            combat.VfxBurstMandala = mandala;
+            combat.SkillVfxRibbonAdd = ribbonMat;
+            combat.SkillVfxShieldDome = shieldMat;
+            combat.SkillVfxVortexAdd = vortexMat;
+            combat.SkillVfxBurstAdd = burstMat;
+            combat.SkillVfxMandalaAdd = mandalaMat;
+            combat.SkillVfxRingAdd = ringMat;
+        }
+
         private static Sprite ImportChromeSprite(string assetPath, Vector4 border)
         {
             if (!File.Exists(assetPath))
@@ -1242,8 +1315,19 @@ namespace CoastalSanctuary.Editor
         [MenuItem("Coastal Sanctuary/3. Build Playtest Player")]
         public static void BuildPlaytestPlayer()
         {
+            var dependencies = new HashSet<string>(AssetDatabase.GetDependencies(ScenePath));
+            foreach (string name in new[] { "RibbonAdd", "ShieldDome", "VortexAdd", "BurstAdd", "MandalaAdd", "RingAdd" })
+            {
+                string path = SkillMaterials + "/SkillVfx_" + name + ".mat";
+                if (!dependencies.Contains(path))
+                    throw new InvalidOperationException("Rebuild the sanctuary scene to include " + path);
+            }
             const string outDir = "Builds/Playtest";
             Directory.CreateDirectory(outDir);
+
+            // WHY: HDRP 17 rejects OpenGLCore on Linux standalone builds; enforce Vulkan explicitly.
+            PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneLinux64, false);
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneLinux64, new[] { GraphicsDeviceType.Vulkan });
 
             var options = new BuildPlayerOptions
             {
