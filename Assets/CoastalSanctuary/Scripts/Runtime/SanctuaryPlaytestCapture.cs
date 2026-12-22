@@ -90,6 +90,10 @@ namespace CoastalSanctuary.Runtime
             Frame(new Vector3(0f, 59f, -110f), new Vector3(0f, 1f, -43f), 60f);
             yield return Shot("03-afterlight-coastal-vista.png", 12);
 
+            // Dedicated front hero close-up of the new Google Flow + Blender Astral Rift Gate!
+            Frame(new Vector3(0f, 7.6f, 6.2f), new Vector3(0f, 11.4f, 26f), 46f);
+            yield return Shot("16-v21-rift-gate-closeup.png", 14);
+
             weather.SetWeather(3);
             weather.SetTime(20.15f);
             Plaza();
@@ -165,6 +169,7 @@ namespace CoastalSanctuary.Runtime
             for (int i = 0; i < frames; i++) yield return null;
             yield return new WaitForEndOfFrame();
             string path = Path.Combine(outputDir, name);
+            if (File.Exists(path)) File.Delete(path);
             ScreenCapture.CaptureScreenshot(path, scale);
             yield return null;
             for (int i = 0; i < 60 && !File.Exists(path); i++) yield return null;

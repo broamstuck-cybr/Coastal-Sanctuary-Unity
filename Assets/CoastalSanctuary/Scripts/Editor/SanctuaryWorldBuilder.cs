@@ -2100,8 +2100,16 @@ namespace CoastalSanctuary.Editor
         {
             Shader vortexShader = RequireShader("CoastalSanctuary/RiftVortex");
             Material mat = MaterialAsset("RiftVortexPortal", vortexShader);
-            mat.SetFloat("_Intensity", 1.32f);
-            mat.SetFloat("_Speed", 0.215f);
+            const string portalTexPath = "Assets/CoastalSanctuary/Art/VFX/rift_portal_core_2k.png";
+            const string frameTexPath = "Assets/CoastalSanctuary/Art/VFX/rift_gate_frame_2k.png";
+            Texture2D portalTex = ImportRgbTexture(portalTexPath, 1024);
+            Texture2D frameTex = ImportRgbaCutoutTexture(frameTexPath, 1024);
+            if (portalTex) mat.SetTexture("_PortalTex", portalTex);
+            else Debug.LogError("[BuildRiftVortex] Failed to load _PortalTex from " + portalTexPath);
+            mat.SetFloat("_Intensity", 1.35f);
+            mat.SetFloat("_Speed", 0.20f);
+            mat.SetColor("_RimTint", new Color(0.98f, 0.80f, 0.46f, 1f));
+            mat.SetColor("_CoreTint", new Color(0.18f, 0.78f, 1.0f, 1f));
             EditorUtility.SetDirty(mat);
 
             // Build subdivided circular disc mesh (radius 4.12m) matching tidelights atmosphere.ts
@@ -2158,6 +2166,128 @@ namespace CoastalSanctuary.Editor
             mr.sharedMaterial = mat;
             mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = false;
+
+            // Load & place monumental Google Flow + Blender 3D Astral Rift Gate right around the portal!
+            const string gatePath = "Assets/CoastalSanctuary/Art/Environment/CoastalRiftGate_Flow.glb";
+            if (File.Exists(gatePath))
+            {
+                AssetDatabase.ImportAsset(gatePath, ImportAssetOptions.ForceSynchronousImport);
+                var gateAsset = AssetDatabase.LoadAssetAtPath<GameObject>(gatePath);
+                if (gateAsset != null)
+                {
+                    var gateGo = (GameObject)PrefabUtility.InstantiatePrefab(gateAsset, root);
+                    gateGo.name = "CoastalRiftGate_Flow";
+                    gateGo.transform.position = new Vector3(riftCenter.x, 11.0f, riftCenter.z);
+                    gateGo.transform.rotation = Quaternion.identity;
+                    gateGo.AddComponent<RiftGateAnimator>();
+                    // Assign explicit saved HDRP/Lit materials (UniGLTF imports Built-in Standard, invisible in HDRP!)
+                    Shader hdrpLit = RequireShader("HDRP/Lit");
+                    Material stoneMat = MakeHdrpMat("RiftGate_Limestone", hdrpLit, new Color(0.78f, 0.73f, 0.64f), 0.04f, 0.36f, null, 0f, false);
+                    Material bronzeMat = MakeHdrpMat("RiftGate_Bronze", hdrpLit, new Color(0.78f, 0.56f, 0.24f), 0.90f, 0.72f, null, 0f, false);
+                    Material goldMat = MakeHdrpMat("RiftGate_Gold", hdrpLit, new Color(0.95f, 0.78f, 0.36f), 0.94f, 0.78f, null, 0f, false);
+                    Material sapphireMat = MakeHdrpMat("RiftGate_Sapphire", hdrpLit, new Color(0.14f, 0.58f, 1.0f), 0.15f, 0.88f, new Color(0.22f, 0.78f, 1.0f), 3.4f, false);
+                    Material reliefMat = MakeHdrpMat("RiftGate_FlowRelief2K", hdrpLit, Color.white, 0.22f, 0.52f, Color.white, 0.24f, true);
+                    if (frameTex)
+                    {
+                        reliefMat.SetTexture("_BaseColorMap", frameTex);
+                        reliefMat.SetTexture("_EmissiveColorMap", frameTex);
+                        reliefMat.SetColor("_EmissiveColor", Color.white * 0.24f);
+                        EditorUtility.SetDirty(reliefMat);
+                    }
+                    else Debug.LogError("[BuildRiftVortex] Failed to load frameTex from " + frameTexPath);
+
+                    foreach (var r in gateGo.GetComponentsInChildren<Renderer>(true))
+                    {
+                        var mats = r.sharedMaterials;
+                        for (int m = 0; m < mats.Length; m++)
+                        {
+                            string mn = mats[m] ? mats[m].name : r.name;
+                            if (mn.Contains("Relief") || r.name.Contains("FlowFacade")) mats[m] = reliefMat;
+                            else if (mn.Contains("Sapphire") || r.name.Contains("Sapphire") || r.name.Contains("SunCrest")) mats[m] = sapphireMat;
+                            else if (mn.Contains("Gold")) mats[m] = goldMat;
+                            else if (mn.Contains("Bronze") || r.name.Contains("Bronze") || r.name.Contains("AstrolabeRing")) mats[m] = bronzeMat;
+                            else mats[m] = stoneMat;
+                        }
+                        r.sharedMaterials = mats;
+                        r.shadowCastingMode = ShadowCastingMode.On;
+                        r.receiveShadows = true;
+                    }
+                    Debug.Log($"[BuildRiftVortex] Wired CoastalRiftGate_Flow HDRP materials (portalTex={(portalTex!=null)}, frameTex={(frameTex!=null)})");
+                }
+            }
+            AssetDatabase.SaveAssets();
+        }
+
+        private static Texture2D ImportRgbTexture(string path, int maxSize)
+        {
+            if (!File.Exists(path)) return null;
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var imp = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (imp != null)
+            {
+                imp.textureType = TextureImporterType.Default;
+                imp.sRGBTexture = true;
+                imp.alphaIsTransparency = false;
+                imp.wrapMode = TextureWrapMode.Clamp;
+                imp.filterMode = FilterMode.Bilinear;
+                imp.mipmapEnabled = true;
+                imp.maxTextureSize = maxSize;
+                imp.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        private static Texture2D ImportRgbaCutoutTexture(string path, int maxSize)
+        {
+            if (!File.Exists(path)) return null;
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var imp = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (imp != null)
+            {
+                imp.textureType = TextureImporterType.Default;
+                imp.sRGBTexture = true;
+                imp.alphaSource = TextureImporterAlphaSource.FromInput;
+                imp.alphaIsTransparency = true;
+                imp.wrapMode = TextureWrapMode.Clamp;
+                imp.filterMode = FilterMode.Bilinear;
+                imp.mipmapEnabled = true;
+                imp.maxTextureSize = maxSize;
+                imp.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        private static Material MakeHdrpMat(
+            string matName, Shader shader, Color baseCol, float metallic, float smoothness,
+            Color? emissive, float emissiveIntensity, bool cutoutDoubleSided)
+        {
+            Material m = MaterialAsset(matName, shader);
+            m.SetColor("_BaseColor", baseCol);
+            m.SetFloat("_Metallic", metallic);
+            m.SetFloat("_Smoothness", smoothness);
+            if (emissive.HasValue && emissiveIntensity > 0f)
+            {
+                m.SetColor("_EmissiveColor", emissive.Value * emissiveIntensity);
+                m.SetFloat("_EmissiveIntensity", emissiveIntensity);
+                m.EnableKeyword("_EMISSIVE_COLOR_MAP");
+            }
+            else
+            {
+                m.SetColor("_EmissiveColor", Color.black);
+                m.DisableKeyword("_EMISSIVE_COLOR_MAP");
+            }
+            if (cutoutDoubleSided)
+            {
+                m.SetFloat("_AlphaCutoffEnable", 1f);
+                m.SetFloat("_AlphaCutoff", 0.45f);
+                m.SetFloat("_DoubleSidedEnable", 1f);
+                m.SetFloat("_CullMode", 0f);
+                m.EnableKeyword("_ALPHATEST_ON");
+                m.EnableKeyword("_DOUBLESIDED_ON");
+                m.renderQueue = (int)RenderQueue.AlphaTest;
+            }
+            EditorUtility.SetDirty(m);
+            return m;
         }
 
         private static void PlaceOptionalModel(
