@@ -43,6 +43,7 @@ namespace CoastalSanctuary.Runtime
         [Min(1f)] public float ProjectileSpeed = 24f;
         [Min(1f)] public float ProjectileRange = 38f;
         public Material CombatEffectMaterial;
+        public Texture2D VfxSlashArc, VfxAstrolabe, VfxShockwave, VfxStarFlare;
 
         public GameScreenMode ActiveMode { get; private set; } = GameScreenMode.Loading;
         public float Stamina { get; private set; } = 100f;
@@ -132,7 +133,7 @@ namespace CoastalSanctuary.Runtime
         {
             public Vector3 Origin, Direction, Center;
             public float Age, Duration, ImpactAge, Radius, Damage;
-            public int Slot, Combo;
+            public int Slot, Combo, Hero;
             public bool Projectile;
         }
 
@@ -616,7 +617,7 @@ namespace CoastalSanctuary.Runtime
             float flight = ProjectileRange / Mathf.Max(ProjectileSpeed, 1f);
             effects.Add(new Effect
             {
-                Slot = slot, Combo = hit, Origin = origin, Center = center, Direction = direction,
+                Slot = slot, Combo = hit, Hero = activeHero, Origin = origin, Center = center, Direction = direction,
                 Duration = projectile ? flight + 0.42f : slot switch
                 {
                     0 => 0.38f, 2 => 1.48f, 3 => 6f, _ => 2.15f
@@ -658,7 +659,7 @@ namespace CoastalSanctuary.Runtime
             else if (e.Age < (e.Slot switch { 2 => 0.39f, 4 => 0.47f, _ => 0.085f })) return;
 
             e.ImpactAge = e.Age;
-            if (e.Slot == 4 && CameraRig) CameraRig.AddShake(0.26f);
+            if (e.Slot == 4 && CameraRig) CameraRig.AddShake(0.38f);
             if (!BossDirector || !BossDirector.IsActive) return;
             if (e.Slot == 0 && !e.Projectile &&
                 (!TryTarget(out Vector3 foe) || Vector3.Dot(e.Direction, (foe - e.Origin).normalized) < -0.05f))
@@ -679,7 +680,7 @@ namespace CoastalSanctuary.Runtime
         void UpdateEffects(float dt)
         {
             if (effects.Count == 0) return;
-            if (fx == null) fx = new ElementalMesh(CombatEffectMaterial);
+            if (fx == null) fx = new ElementalMesh(this);
             fx.Begin(view ? view.forward : transform.forward);
             float lift = 0f;
             for (int i = effects.Count - 1; i >= 0; i--)
@@ -718,159 +719,66 @@ namespace CoastalSanctuary.Runtime
             model.localPosition = liftRest + Vector3.up * height;
         }
 
-        // WHY: Batch all ribbons, facets and ballistic particles into one additive draw per frame.
         sealed class ElementalMesh : IDisposable
         {
+            const int Slash = 0, Rune = 1, Ring = 2, Flare = 3, Crystal = 4;
             const float Tau = Mathf.PI * 2f;
-            static readonly Color Blue = new(0.08f, 0.43f, 2.8f);
-            static readonly Color Cyan = new(0.12f, 2.3f, 2.55f);
-            static readonly Color Gold = new(3.2f, 1.55f, 0.26f);
-            static readonly Color Violet = new(0.76f, 0.16f, 2.7f);
             static readonly Vector3 Up = Vector3.up;
-            readonly List<Vector3> vertices = new(8192);
-            readonly List<Vector2> uv = new(8192);
-            readonly List<Color> colors = new(8192);
-            readonly List<int> indices = new(12288);
-            readonly GameObject root;
-            readonly Mesh mesh;
-            readonly Material material;
-            readonly Texture2D ramp;
-            Vector3 sight;
-
-            public ElementalMesh(Material template)
+            static readonly (Color main, Color accent)[] Elements =
             {
-                Shader shader = template && template.shader.name == "CoastalSanctuary/Particles"
-                    ? template.shader : Shader.Find("CoastalSanctuary/Particles");
-                if (!shader)
-                {
-                    Debug.LogError("Missing CoastalSanctuary/Particles shader.");
-                    return;
-                }
-                ramp = new Texture2D(64, 1, TextureFormat.RGBA32, false, true)
-                    { name = "Starlight falloff", wrapMode = TextureWrapMode.Clamp };
-                for (int x = 0; x < 64; x++)
-                {
-                    float d = Mathf.Abs(x / 31.5f - 1f);
-                    float alpha = 0.72f * Mathf.Exp(-100f * d * d) + 0.28f * (1f-d) * (1f-d);
-                    ramp.SetPixel(x, 0, new Color(1f, 1f, 1f, alpha));
-                }
-                ramp.Apply(false, true);
-                material = new Material(shader) { name = "Starlight additive" };
-                material.SetTexture("_BaseMap", ramp);
-                material.SetFloat("_DstBlend", (float)BlendMode.One);
-                root = new GameObject("Elemental effects");
-                mesh = new Mesh { name = "Elemental ribbons" };
-                mesh.MarkDynamic();
-                root.AddComponent<MeshFilter>().sharedMesh = mesh;
-                var renderer = root.AddComponent<MeshRenderer>();
-                renderer.sharedMaterial = material;
-                renderer.shadowCastingMode = ShadowCastingMode.Off;
-                renderer.receiveShadows = false;
+                (new Color(.15f, 2.3f, 1.25f), new Color(.72f, 2.5f, 1.9f)), // Traveler
+                (new Color(3.6f, .94f, .12f), new Color(3.1f, .09f, .21f)), // Yuna
+                (new Color(.28f, .95f, 3.6f), new Color(2.65f, 1.65f, .58f)), // Alicia
+                (new Color(.14f, 2.1f, 2.65f), new Color(.16f, .83f, 3.1f)), // Mira
+                (new Color(2.45f, 1.01f, .34f), new Color(3.1f, 2.1f, .42f)), // Orla
+                (new Color(1.34f, .32f, 3.65f), new Color(2.75f, .65f, 2.82f)) // Lyra
+            };
+
+            readonly FlowBatch batch;
+            Vector3 right, vertical;
+            Color main, accent;
+
+            public ElementalMesh(GenshinCombatController owner)
+            {
+                batch = new FlowBatch("Elemental skills", owner.CombatEffectMaterial, owner.VfxSlashArc, owner.VfxAstrolabe,
+                    owner.VfxShockwave, owner.VfxStarFlare, Texture2D.whiteTexture);
             }
 
-            public void Dispose()
-            {
-                if (root) Destroy(root);
-                if (mesh) Destroy(mesh);
-                if (material) Destroy(material);
-                if (ramp) Destroy(ramp);
-            }
+            public void Dispose() => batch.Dispose();
+            public void Flush() => batch.Flush();
 
             public void Begin(Vector3 forward)
             {
-                sight = forward;
-                vertices.Clear();
-                uv.Clear();
-                colors.Clear();
-                indices.Clear();
-            }
-
-            public void Flush()
-            {
-                if (!mesh) return;
-                mesh.Clear();
-                if (vertices.Count == 0) return;
-                mesh.SetVertices(vertices);
-                mesh.SetUVs(0, uv);
-                mesh.SetColors(colors);
-                mesh.SetTriangles(indices, 0);
+                batch.Begin();
+                right = Vector3.Cross(Up, forward).normalized;
+                if (right.sqrMagnitude < .01f) right = Vector3.right;
+                vertical = Vector3.Cross(forward, right).normalized;
             }
 
             static Vector3 Polar(float a) => new(Mathf.Cos(a), 0f, Mathf.Sin(a));
-            static float Fade(float t) => Mathf.Clamp01(1f - t) * Mathf.Clamp01(8f * t);
+            static float Fade(float t) => Mathf.Clamp01(1f-t) * Mathf.Clamp01(10f*t);
 
-            void Band(Vector3 a, Vector3 b, Vector3 da, Vector3 db, Color color, float alpha,
-                bool solid = false)
+            void Star(Vector3 p, float size, Color tint, float glow)
             {
-                int n = vertices.Count;
-                vertices.Add(a - da); vertices.Add(a + da);
-                vertices.Add(b - db); vertices.Add(b + db);
-                color.a = Mathf.Clamp01(alpha);
-                for (int j = 0; j < 4; j++)
+                batch.Quad(Flare, p, right*size, vertical*size, tint, glow);
+            }
+
+            void Burst(Vector3 p, float t, int count)
+            {
+                if (t < 0f || t >= 1f) return;
+                Star(p, 1.12f - t, accent, 1f-t);
+                for (int i = 0; i < count; i++)
                 {
-                    colors.Add(color);
-                    uv.Add(new Vector2(solid ? 0.5f : j % 2, 0.5f));
-                }
-                indices.Add(n); indices.Add(n+1); indices.Add(n+2);
-                indices.Add(n+2); indices.Add(n+1); indices.Add(n+3);
-            }
-
-            void Beam(Vector3 a, Vector3 b, float width, Color color, float alpha)
-            {
-                Vector3 side = Vector3.Cross(sight, b - a).normalized * width;
-                Band(a, b, side, side, color, alpha);
-            }
-
-            void Star(Vector3 p, float size, Color color, float alpha)
-            {
-                Vector3 side = Vector3.Cross(sight, Up).normalized * size * 0.46f;
-                Band(p - Up*size, p, Vector3.zero, side, color, alpha, true);
-                Band(p, p + Up*size, side, Vector3.zero, color, alpha, true);
-                Beam(p-side*2f, p+side*2f, size*0.34f, color, alpha);
-            }
-
-            void Ring(Vector3 p, float radius, float width, Color c, float alpha,
-                float roll = 0f, float phase = 0f)
-            {
-                Quaternion rotation = Quaternion.Euler(0f, phase, roll);
-                Vector3 prev = rotation * Vector3.right;
-                for (int i = 1; i <= 64; i++)
-                {
-                    Vector3 next = rotation * Polar(i * Tau / 64);
-                    Band(p + prev * radius, p + next * radius, prev * width, next * width, c, alpha);
-                    prev = next;
-                }
-            }
-
-            void Dial(Vector3 p, float radius, float phase, Color color, float alpha)
-            {
-                Ring(p, radius, 0.17f, color, alpha);
-                Ring(p, radius * 0.85f, 0.066f, Gold, alpha);
-                for (int k = 0; k < 24; k++)
-                {
-                    float a = phase + Tau * k / 24;
-                    Vector3 v = Polar(a) * radius;
-                    Beam(p + v * 0.9f, p + v * (k%3 == 0 ? 1.11f : 0.97f), 0.043f, Gold, alpha);
-                    if (k%3 == 0)
-                        Beam(p + v * 0.85f, p + Polar(a + Tau * 0.375f) * radius * 0.85f, 0.048f, color, alpha);
-                }
-            }
-
-            void Burst(Vector3 p, float t, int count, Color tint)
-            {
-                if (t <= 0f || t >= 1f) return;
-                for (int j = 0; j < count; j++)
-                {
-                    Vector3 v = Polar(j * 2.4f) * (0.6f + (j%7)*0.41f) + Up * (1f + j%5 * 0.61f);
-                    Vector3 q = p + v*t - Up*(2.7f*t*t);
-                    Beam(q, q - (v - Up*(5.4f*t))*0.082f, 0.055f*(1f-t), j%3==0 ? Gold : tint, Fade(t));
+                    Vector3 v = Polar(i*2.4f) * (1f + i%5*.62f) + Up*(.85f + i%4*.73f);
+                    Star(p + v*t - Up*(2.7f*t*t), (.14f + i%3*.08f)*(1f-t),
+                        i%3 == 0 ? accent : main, Fade(t));
                 }
             }
 
             public void Draw(Effect e, Vector3 hero, float speed)
             {
-                if (!mesh) return;
-                Vector3 floor = e.Center + Up*0.07f;
+                (main, accent) = Elements[Mathf.Clamp(e.Hero, 0, Elements.Length-1)];
+                Vector3 floor = e.Center + Up*.065f;
                 switch (e.Slot)
                 {
                     case 0:
@@ -883,71 +791,51 @@ namespace CoastalSanctuary.Runtime
 
             void DrawCrescent(Effect e, Vector3 floor, float speed)
             {
-                float t = e.Age, u = t / e.Duration;
                 bool wave = e.Slot == 1;
-                Vector3 tip = e.ImpactAge >= 0f ? e.Center : e.Origin + e.Direction * (e.Projectile ? t * speed : 0f);
-                float fade = e.ImpactAge < 0f ? 1f : Mathf.Clamp01((e.Duration - t)/0.32f);
-                float radius = wave ? 3.4f : e.Projectile ? 1.45f : MeleeRangeVisual(e);
-                Vector3 pivot = tip - e.Direction * (e.Projectile ? radius : 0f);
-                for (int layer = 0; layer < 3; layer++)
-                {
-                    Vector3 prev = default, prevWidth = default;
-                    for (int i = 0; i <= 38; i++)
-                    {
-                        float f = i/38f, crest = Mathf.Sin(f * Mathf.PI);
-                        float sweep = (e.Combo == 1 ? -1f : 1f) * (e.Projectile ? 0f : 112f * (u-0.45f));
-                        Vector3 radial = Quaternion.AngleAxis(sweep + (f-0.5f)*(wave ? 112f : 148f), Up) * e.Direction;
-                        float y = wave ? 0.28f + 0.65f*crest : 1.05f + (f-0.5f)*(e.Combo==1 ? -1.4f : 1.4f);
-                        Vector3 q = pivot + radial * (radius - layer*0.12f) + Up * (y + layer*0.15f);
-                        Vector3 width = (wave ? Up : (radial + Up*0.55f).normalized) *
-                            (crest * (layer==0 ? (wave ? 1.15f : 0.64f) : 0.13f));
-                        Color tint = layer==2 ? (wave ? Color.white : Gold) : layer==1 ? Cyan : wave ? Cyan : Blue;
-                        if (i>0) Band(prev, q, prevWidth, width, tint, fade * (0.45f + 0.55f*crest));
-                        prev = q; prevWidth = width;
-                    }
-                }
-                if (wave && e.ImpactAge < 0f)
-                {
-                    for (int j=0; j<44; j++)
-                    {
-                        float life = Mathf.Repeat(t*3.2f + j*0.618f, 1f);
-                        Vector3 side = Vector3.Cross(Up,e.Direction) * (Mathf.Sin(j*3.71f)*2.6f);
-                        Vector3 q = tip + side - e.Direction*(life*4.7f + 0.17f*side.sqrMagnitude)
-                            + Up*(0.12f + life*(1f-life)*(3f+j%6));
-                        Star(q, 0.04f + 0.02f*(j%4), j%2==0 ? Cyan : Color.white, Fade(life));
-                    }
-                }
-                if (e.ImpactAge >= 0f)
-                {
-                    float impact = (t-e.ImpactAge)/Mathf.Max(0.001f, e.Duration-e.ImpactAge);
-                    if (wave) Ring(floor, 0.5f+impact*3.5f, 0.35f, Cyan, Fade(impact));
-                    Burst(e.Projectile ? floor + Up*0.35f : floor + e.Direction*1.8f + Up, impact,
-                        e.Combo==2 || wave ? 36 : 20, wave ? Cyan : Blue);
-                }
+                float t = e.Age;
+                float fade = Mathf.Clamp01((e.Duration-t)/.22f);
+                float hand = e.Combo == 1 ? -1f : 1f;
+                float sweep = e.Projectile ? 0f : hand*Mathf.Lerp(-64f, 73f, t/e.Duration);
+                Vector3 dir = Quaternion.AngleAxis(sweep, Up)*e.Direction;
+                Vector3 side = Vector3.Cross(Up, dir);
+                Vector3 tip = e.ImpactAge >= 0f ? e.Center : e.Origin + dir*(e.Projectile ? t*speed : 0f);
+                float span = wave ? 3.5f : e.Projectile ? 1.45f : e.Radius*(e.Combo == 2 ? 1f : .81f);
+                Vector3 pivot = tip + Up*(wave ? .72f : 1.02f) + dir*(e.Projectile ? -.55f : .68f);
+                // WHY: The crescent bows towards negative U. Orient its leading edge along travel.
+                batch.Quad(Slash, pivot, -dir*(span*.91f), side*(span*hand) + Up*.82f, main, fade);
+                if (wave || e.Combo == 2)
+                    batch.Quad(Slash, pivot, -dir*span*.8f + Up*.52f, -side*span + Up*.63f, accent, fade*.83f);
+                if (wave)
+                    batch.Ground(Ring, tip + Up*.08f, 2.85f + .3f*Mathf.Sin(t*8f), t*135f, main, fade*.8f);
+                if (e.ImpactAge < 0f) return;
+                float impact = (t-e.ImpactAge)/(e.Duration-e.ImpactAge);
+                if (wave) batch.Ground(Ring, floor, 1f+impact*4f, -90f*impact, accent, Fade(impact));
+                Burst(e.Projectile ? floor + Up*.76f : floor + e.Direction*2f + Up, impact, wave ? 16 : 10);
             }
 
             void DrawStarfall(Vector3 floor, float t, Vector3 direction)
             {
-                for (int j=0; j<5; j++)
+                batch.Ground(Rune, floor, 3.9f, -t*72f, accent, Fade(t/1.48f));
+                for (int j = 0; j < 5; j++)
                 {
-                    float age = t - j*0.124f;
-                    if (age < 0f) continue;
-                    Vector3 p = floor + Polar(j*2.4f)*(j==0 ? 0f : 1.65f);
-                    float flight = age/0.39f;
+                    float age = t - j*.124f;
+                    if (age < 0f || age >= .95f) continue;
+                    Vector3 p = floor + Polar(j*2.4f)*(j == 0 ? 0f : 1.68f);
+                    float flight = age/.39f;
                     if (flight < 1f)
                     {
-                        Vector3 path = Up*12f + Vector3.right*(5.4f+j*0.3f) - direction*4f;
+                        Vector3 path = Up*12f + Vector3.Cross(Up, direction)*(5.4f+j*.3f) - direction*4f;
                         Vector3 q = p + path*(1f-flight*flight);
-                        Vector3 flare = Vector3.Cross(sight, path).normalized;
-                        Band(q, q+path*0.41f, flare*0.67f, Vector3.zero, Violet, 0.84f);
-                        Band(q, q+path*0.29f, flare*0.38f, Vector3.zero, Gold, 1f);
-                        Star(q, 0.54f, Gold, 1f);
+                        Vector3 trail = path*.19f;
+                        Vector3 width = Vector3.Cross(Vector3.Cross(right, vertical), path).normalized*.64f;
+                        batch.Quad(Flare, q+trail*.7f, width, trail, main, .83f);
+                        Star(q, .87f, accent, 1f);
                     }
                     else
                     {
-                        float impact = (age-0.39f)/0.56f;
-                        Dial(p, 0.28f+impact*2.35f, t+j, j%2==0 ? Gold : Violet, Fade(impact));
-                        Burst(p, impact, 22, new Color(3f,0.52f,0.12f));
+                        float impact = (age-.39f)/.56f;
+                        batch.Ground(Ring, p, .35f+impact*3.4f, 150f*impact, main, Fade(impact));
+                        Burst(p + Up*.21f, impact, 9);
                     }
                 }
             }
@@ -956,20 +844,22 @@ namespace CoastalSanctuary.Runtime
             {
                 float glow = Mathf.Clamp01(t*6f) * Mathf.Clamp01((6f-t)*3f);
                 Vector3 p = hero + Up;
-                Ring(p, 1.45f, 0.12f, Gold, glow, 32f, t*62f);
-                Ring(p, 1.48f, 0.21f, Blue, glow, -32f, t*62f);
-                for (int i=0; i<16; i++)
+                batch.Ground(Rune, hero + Up*.06f, 2.12f, t*36f, accent, glow*.83f);
+                for (int i = 0; i < 6; i++)
                 {
-                    float a = Tau*i/16 + t*0.78f;
-                    Vector3 a0 = Polar(a), a1 = Polar(a+Tau/16);
-                    Vector3 low = p - Up*0.97f + (a0+a1)*0.51f;
-                    Vector3 high = p + Up*1.42f;
-                    Vector3 mid = p + (a0+a1)*0.72f;
-                    Vector3 side = (a1-a0)*0.72f;
-                    Band(low, mid, side*0.71f, side, Blue, glow*0.061f, true);
-                    Band(mid, high, side, Vector3.zero, i%2==0 ? Cyan : Blue, glow*0.054f, true);
-                    Beam(mid-side, high, 0.032f, Blue, glow*0.55f);
-                    Star(p + a0*1.51f + Up*(0.7f*Mathf.Sin(a*3f+t)), 0.12f, i%2==0 ? Gold : Cyan, glow);
+                    float a = Tau*i/6f + t*.32f;
+                    Vector3 normal = Polar(a), side = Polar(a+Tau*.25f);
+                    Vector3 mid = p + normal*1.28f;
+                    Color tint = i%2 == 0 ? main : Color.Lerp(main, accent, .24f);
+                    batch.Panel(Crystal, mid-side*.55f-Up*.96f, mid+side*.55f-Up*.96f,
+                        mid-side*.73f, mid+side*.73f, tint, glow*.078f);
+                    Vector3 cap = p + normal*.72f + Up*1.09f;
+                    batch.Panel(Crystal, mid-side*.73f, mid+side*.73f, cap-side*.41f, cap+side*.41f,
+                        tint, glow*.092f);
+                    Vector3 peak = p + Up*1.42f;
+                    batch.Panel(Crystal, cap-side*.41f, cap+side*.41f, peak, peak, tint, glow*.12f);
+                    float orbit = a+t*1.2f;
+                    Star(p + Polar(orbit)*1.52f + Up*(.76f*Mathf.Sin(orbit*2f+t)), .25f, accent, glow);
                 }
             }
 
@@ -977,29 +867,30 @@ namespace CoastalSanctuary.Runtime
             {
                 float t = e.Age;
                 float glow = Mathf.Clamp01(t*3f) * Mathf.Clamp01((e.Duration-t)*1.6f);
-                float radius = e.Radius * Mathf.SmoothStep(0.1f, 1f, t/0.47f);
-                Dial(floor, radius, -t*0.82f, Cyan, glow);
-                for (int arm=0; arm<6; arm++)
+                float radius = e.Radius * Mathf.SmoothStep(.1f, 1f, t/.47f);
+                batch.Ground(Rune, floor, radius*1.22f, -t*96f, accent, glow);
+                for (int i = 0; i < 3; i++)
                 {
-                    float phase = arm*Tau/6 + t*3.4f;
-                    Color tint = arm%3==0 ? Violet : arm%3==1 ? Cyan : Gold;
-                    Vector3 basePoint = floor + Polar(t*0.51f+arm*Tau/6)*radius*0.86f;
-                    float h = Mathf.Clamp01((t-0.28f)*2.7f)*(4.2f + Mathf.Sin(arm+t*5f));
-                    Beam(basePoint, basePoint+Up*h, 0.44f, tint, glow*0.66f);
-                    Vector3 prev = floor;
-                    for (int j=1; j<=48; j++)
-                    {
-                        float s = j/48f;
-                        Vector3 next = floor + Polar(phase - s*5f) * (s*radius)
-                            + Up*(0.2f + s*s*2.25f + 0.18f*Mathf.Sin(t*6f+phase));
-                        Beam(prev, next, (1f-s)*0.44f+0.09f, tint, glow*0.75f);
-                        if (j%5==0) Star(next+Up*0.22f, 0.09f, Color.white, glow);
-                        prev = next;
-                    }
+                    float life = Mathf.Repeat((t-.15f)*.86f + i/3f, 1f);
+                    float h = life*4.6f;
+                    batch.Ground(Ring, floor + Up*h, radius*(.78f + life*.37f), 160f*t + i*60f,
+                        i == 1 ? accent : main, Fade(life)*glow*.69f);
+                    Vector3 dir = Polar(i*Tau/3 + t*4.2f);
+                    batch.Quad(Slash, floor + dir*(radius*.32f) + Up*(.82f+i*.27f),
+                        -dir*radius*.7f, Vector3.Cross(Up, dir)*radius*.72f + Up*.66f,
+                        i == 2 ? accent : main, glow*.72f);
+                }
+                for (int i = 0; i < 6; i++)
+                {
+                    Vector3 p = floor + Polar(t*.51f + i*Tau/6f)*radius*.86f;
+                    float h = Mathf.Clamp01((t-.23f)*2.7f)*(4.3f + Mathf.Sin(i+t*5f));
+                    if (h <= 0f) continue;
+                    Color tint = i%2 == 0 ? main : accent;
+                    batch.Quad(Flare, p + Up*(h*.5f), right*.64f, Up*h*.66f, tint, glow*.78f);
+                    Star(p + Up*h, .39f, tint, glow);
+                    Star(p + Up*.22f, .58f, accent, glow);
                 }
             }
-
-            static float MeleeRangeVisual(Effect e) => e.Radius * (e.Combo == 2 ? 0.94f : 0.79f);
         }
 
         void FindNearestBench()
@@ -1109,6 +1000,112 @@ namespace CoastalSanctuary.Runtime
         {
             RestoreShowcase();
             ClearEffects();
+        }
+    }
+
+    // WHY: One dynamic mesh per emitter, with a submesh for each texture shared across casts.
+    internal sealed class FlowBatch : IDisposable
+    {
+        readonly List<Vector3> vertices = new(256);
+        readonly List<Vector2> uv = new(256);
+        readonly List<Color> colors = new(256);
+        readonly List<int>[] indices;
+        readonly GameObject root;
+        readonly Mesh mesh;
+        readonly Material[] materials;
+
+        public FlowBatch(string name, params Texture2D[] textures)
+            : this(name, null, textures) { }
+
+        public FlowBatch(string name, Material template, params Texture2D[] textures)
+        {
+            const string particle = "CoastalSanctuary/Particles";
+            Shader shader = template && template.shader && template.shader.name == particle
+                ? template.shader : Shader.Find(particle);
+            if (!shader)
+            {
+                Debug.LogError("Missing CoastalSanctuary/Particles shader.");
+                return;
+            }
+
+            indices = new List<int>[textures.Length];
+            materials = new Material[textures.Length];
+            for (int i = 0; i < textures.Length; i++)
+            {
+                indices[i] = new List<int>(96);
+                if (!textures[i]) continue;
+                var mat = new Material(shader) { name = textures[i].name + " additive" };
+                mat.SetTexture("_BaseMap", textures[i]);
+                mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                mat.SetFloat("_DstBlend", (float)BlendMode.One);
+                materials[i] = mat;
+            }
+
+            root = new GameObject(name);
+            mesh = new Mesh { name = name };
+            mesh.MarkDynamic();
+            root.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = root.AddComponent<MeshRenderer>();
+            renderer.sharedMaterials = materials;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+        }
+
+        public void Begin()
+        {
+            if (!mesh) return;
+            vertices.Clear();
+            uv.Clear();
+            colors.Clear();
+            foreach (var list in indices) list.Clear();
+        }
+
+        public void Ground(int textureIndex, Vector3 center, float radius, float degrees, Color hdrTint, float alpha)
+        {
+            Quaternion yaw = Quaternion.AngleAxis(degrees, Vector3.up);
+            Quad(textureIndex, center, yaw*Vector3.right*radius, yaw*Vector3.forward*radius, hdrTint, alpha);
+        }
+
+        public void Quad(int textureIndex, Vector3 center, Vector3 halfRight, Vector3 halfUp, Color hdrTint, float alpha)
+        {
+            Panel(textureIndex, center-halfRight-halfUp, center+halfRight-halfUp,
+                center-halfRight+halfUp, center+halfRight+halfUp, hdrTint, alpha);
+        }
+
+        public void Panel(int index, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color tint, float alpha)
+        {
+            if (!mesh || !materials[index] || alpha <= 0f) return;
+            int n = vertices.Count;
+            vertices.Add(a); vertices.Add(b); vertices.Add(c); vertices.Add(d);
+            uv.Add(Vector2.zero); uv.Add(Vector2.right); uv.Add(Vector2.up); uv.Add(Vector2.one);
+            tint.a = Mathf.Clamp01(alpha);
+            for (int i = 0; i < 4; i++) colors.Add(tint);
+            var tris = indices[index];
+            tris.Add(n); tris.Add(n+1); tris.Add(n+2);
+            tris.Add(n+2); tris.Add(n+1); tris.Add(n+3);
+        }
+
+        public void Flush()
+        {
+            if (!mesh) return;
+            mesh.Clear();
+            if (vertices.Count == 0) return;
+            mesh.SetVertices(vertices);
+            mesh.SetUVs(0, uv);
+            mesh.SetColors(colors);
+            mesh.subMeshCount = indices.Length;
+            for (int i = 0; i < indices.Length; i++)
+                mesh.SetTriangles(indices[i], i, false);
+            mesh.RecalculateBounds();
+        }
+
+        public void Dispose()
+        {
+            if (root) UnityEngine.Object.Destroy(root);
+            if (mesh) UnityEngine.Object.Destroy(mesh);
+            if (materials == null) return;
+            foreach (var mat in materials)
+                if (mat) UnityEngine.Object.Destroy(mat);
         }
     }
 }

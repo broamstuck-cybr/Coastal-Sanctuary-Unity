@@ -23,6 +23,8 @@ namespace CoastalSanctuary.Runtime
     {
         public Transform PlayerTransform;
         public GenshinCombatController CombatController;
+        public Texture2D VfxAstrolabe, VfxShockwave;
+        private FlowBatch arenaEffects;
 
         public bool IsActive { get; private set; }
         public bool IsBossAlive { get; private set; }
@@ -203,6 +205,7 @@ namespace CoastalSanctuary.Runtime
             public bool targetsPlayer;
             public Fighter target;
             public Telegraph telegraph;
+            public TitanRig titan;
 
             public bool IsBoss =>
                 kind == EnemyKind.StageBoss ||
@@ -215,6 +218,163 @@ namespace CoastalSanctuary.Runtime
                 kind == EnemyKind.Ally;
 
             public bool IsAlly => kind == EnemyKind.Ally;
+        }
+
+        private sealed class TitanRig
+        {
+            private readonly Animation legacy;
+            private readonly Dictionary<string, AnimationClip> clips = new();
+            private readonly Animator animator;
+            private readonly Dictionary<string, (Transform bone, Quaternion rest)> joints = new();
+            private readonly Vector3 hipRest;
+            private readonly Quaternion grip;
+            private readonly Vector3 bladeTip;
+            private readonly float ankle;
+            private string motion;
+            private float phase;
+            public readonly Transform LeftFoot, RightFoot;
+
+            public TitanRig(Transform model, Transform[] bones)
+            {
+                foreach (Transform bone in bones)
+                    joints[bone.name] = (bone, bone.localRotation);
+                LeftFoot = Find("Foot.L");
+                RightFoot = Find("Foot.R");
+                if (LeftFoot && RightFoot)
+                    ankle = Mathf.Min(LeftFoot.position.y, RightFoot.position.y) - model.parent.position.y;
+                Transform hips = Find("Hips");
+                if (hips) hipRest = hips.localPosition;
+                Transform hand = Find("Hand.R");
+                if (hand && Find("Abyssal_Greatsword"))
+                {
+                    // WHY: The bound A100 blade points back along +Z in UniGLTF's bind space.
+                    bladeTip = hand.InverseTransformPoint(model.TransformPoint(new Vector3(-0.261f, 0.744f, 0.869f)));
+                    grip = hand.localRotation * Quaternion.AngleAxis(157f, Vector3.right);
+                }
+
+                legacy = model.GetComponentInChildren<Animation>(true);
+                if (legacy)
+                {
+                    legacy.playAutomatically = false;
+                    legacy.cullingType = AnimationCullingType.AlwaysAnimate;
+                    legacy.Stop();
+                }
+                animator = model.GetComponentInChildren<Animator>(true);
+                if (animator)
+                {
+                    // WHY: A controller's state names need not match its imported clip names.
+                    if (animator.runtimeAnimatorController)
+                        foreach (AnimationClip clip in animator.runtimeAnimatorController.animationClips)
+                            if (clip && !clip.empty) clips[clip.name] = clip;
+                    animator.enabled = false;
+                }
+            }
+
+            public Transform Find(string key) => joints.TryGetValue(key, out var joint) ? joint.bone : null;
+
+            public void Play(Fighter f, float movement)
+            {
+                bool attack = f.state == ActionState.Windup || f.state == ActionState.Recover;
+                string next = f.state == ActionState.Broken ? "Boss_Stagger"
+                    : attack ? (f.slam ? "Boss_Slam" : "Boss_Cleave")
+                    : movement > 0f ? "Boss_Walk" : "Boss_Idle";
+                bool change = motion != next;
+                motion = next;
+                float t = Mathf.Clamp01(f.stateTime / Mathf.Max(f.stateDuration, 0.01f));
+                if (attack)
+                {
+                    // WHY: Align the baked contact frames with the end of the damage warning.
+                    float contact = f.slam ? 0.56f : 0.46f;
+                    phase = f.state == ActionState.Windup ? contact * t : Mathf.Lerp(contact, 1f, t);
+                }
+                else if (f.state == ActionState.Broken) phase = t;
+                else phase = change ? 0f : Mathf.Repeat(phase + Time.deltaTime * (movement > 0f ? 0.86f : 0.49f), 1f);
+
+                if (!legacy || !legacy.isActiveAndEnabled) return;
+                AnimationState state = legacy[motion];
+                if (state == null || !state.clip || state.clip.empty)
+                {
+                    if (change) legacy.Stop();
+                    return;
+                }
+                if (change || !legacy.IsPlaying(motion))
+                {
+                    state.wrapMode = WrapMode.ClampForever;
+                    state.speed = 0f;
+                    if (legacy.isPlaying) legacy.CrossFade(motion, 0.12f);
+                    else legacy.Play(motion);
+                }
+                state.normalizedTime = phase;
+            }
+
+            public void Pose(Fighter f)
+            {
+                if (!legacy || !legacy.isActiveAndEnabled || !legacy.IsPlaying(motion))
+                {
+                    // WHY: Keep unbound joints moving when an Animator clip has partial paths.
+                    Procedural(f);
+                    if (animator && clips.TryGetValue(motion, out AnimationClip clip))
+                        clip.SampleAnimation(animator.gameObject, phase * clip.length);
+                }
+
+                if (LeftFoot && RightFoot)
+                {
+                    float sole = Mathf.Min(LeftFoot.position.y, RightFoot.position.y) - ankle;
+                    f.body.position += Vector3.up * (f.root.position.y - sole);
+                }
+                if (bladeTip == Vector3.zero) return;
+                Transform hand = Find("Hand.R");
+                hand.localRotation = grip;
+                Vector3 blade = hand.TransformVector(bladeTip);
+                float floor = f.root.position.y + 0.04f - hand.position.y;
+                if (blade.y < floor)
+                {
+                    Vector3 raised = Flat(blade).normalized * Mathf.Sqrt(Mathf.Max(0f, blade.sqrMagnitude - floor * floor));
+                    hand.rotation = Quaternion.FromToRotation(blade, raised + Vector3.up * floor) * hand.rotation;
+                }
+            }
+
+            private void Procedural(Fighter f)
+            {
+                float blend = 1f - Mathf.Exp(-22f * Time.deltaTime);
+                void Bend(string key, float pitch, float yaw = 0f, float roll = 0f)
+                {
+                    if (!joints.TryGetValue(key, out var joint)) return;
+                    Quaternion target = joint.rest * Quaternion.Euler(pitch, yaw, roll);
+                    joint.bone.localRotation = Quaternion.Slerp(joint.bone.localRotation, target, blend);
+                }
+
+                float breath = Mathf.Sin(f.phase * 3.1f);
+                float stride = motion == "Boss_Walk" ? Mathf.Cos(phase * 2f * Mathf.PI) : 0f;
+                float stagger = motion == "Boss_Stagger" ? Mathf.Sin(Mathf.Sqrt(phase) * Mathf.PI) : 0f;
+                float lift = Mathf.SmoothStep(0f, 1f, phase / 0.31f);
+                float drop = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.54f, phase));
+                float settle = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.58f, 1f, phase));
+                float overhead = motion == "Boss_Slam" ? lift * (1f - drop) : 0f;
+                float slam = motion == "Boss_Slam" ? drop * settle : 0f;
+                float sweep = motion == "Boss_Cleave" ? (lift - 2f * drop) * settle : 0f;
+                float recoil = 20f * stagger + 16f * overhead - 17f * slam;
+
+                Transform hips = Find("Hips");
+                if (hips)
+                {
+                    float sink = 0.035f + 0.1f * (slam + stagger) - breath * 0.01f;
+                    hips.localPosition = hipRest - Vector3.up * (sink * hipRest.y);
+                }
+                Bend("Hips", -4f + recoil * 0.5f, 8f + 21f * sweep);
+                Bend("Spine", -5f + breath + recoil, -5f + 27f * sweep - 9f * stride);
+                Bend("Chest", -4f + breath + recoil, -5f + 25f * sweep - 9f * stride);
+                Bend("Head", 7f - recoil, 2f - 27f * sweep + 9f * stride);
+                Bend("UpperArm.R", 9f - 17f * stride + 106f * overhead + 34f * slam
+                    + 31f * Mathf.Abs(sweep) - 36f * stagger, -10f - 22f * overhead, 20f + 40f * sweep);
+                Bend("LowerArm.R", 38f + breath - 22f * (slam + stagger) + 13f * sweep, 1f, 9f);
+                Bend("UpperArm.L", 18f * stride + 98f * overhead + 32f * slam - 27f * stagger, 11f, -19f);
+                Bend("LowerArm.L", 34f - 18f * (slam + stagger), 0f, -8f);
+                Bend("UpperLeg.L", 10f + 22f * stride + 14f * (stagger + slam), 6f);
+                Bend("UpperLeg.R", -6f - 22f * stride, -6f);
+                Bend("LowerLeg.L", -14f - 16f * Mathf.Max(0f, stride) - 18f * (slam + stagger));
+                Bend("LowerLeg.R", -8f - 18f * Mathf.Max(0f, -stride) - 12f * slam);
+            }
         }
 
         private sealed class Telegraph
@@ -318,6 +478,8 @@ namespace CoastalSanctuary.Runtime
         private void OnDisable()
         {
             StopCampaign();
+            arenaEffects?.Dispose();
+            arenaEffects = null;
         }
 
         private void OnDestroy()
@@ -616,16 +778,58 @@ namespace CoastalSanctuary.Runtime
 
         private void LateUpdate()
         {
+            DrawArenaEffects();
             if (boss == null || boss.kind != EnemyKind.Titan || !boss.body)
                 return;
 
-            // WHY: The unrigged 3.6 m scan has sole centers at ±12.5% of its height.
-            Vector3 center = boss.body.position;
+            TitanRig rig = boss.titan;
+            rig?.Pose(boss);
             Vector3 halfStride = boss.body.right * 0.45f;
-            Vector3 left = center - halfStride;
-            Vector3 right = center + halfStride;
-            Shader.SetGlobalVector(LeftFootId, new Vector4(left.x, left.y, left.z, 1f));
-            Shader.SetGlobalVector(RightFootId, new Vector4(right.x, right.y, right.z, 1f));
+            Vector3 left = rig != null && rig.LeftFoot ? rig.LeftFoot.position : boss.body.position - halfStride;
+            Vector3 right = rig != null && rig.RightFoot ? rig.RightFoot.position : boss.body.position + halfStride;
+            Shader.SetGlobalVector(LeftFootId, new Vector4(left.x, DeckY, left.z, 1f));
+            Shader.SetGlobalVector(RightFootId, new Vector4(right.x, DeckY, right.z, 1f));
+        }
+
+        private void DrawArenaEffects()
+        {
+            if (!VfxAstrolabe || !VfxShockwave) return;
+            if (arenaEffects == null)
+                arenaEffects = new FlowBatch("Arena fire and warnings", VfxAstrolabe, VfxShockwave,
+                    CombatController ? CombatController.VfxStarFlare : null);
+            arenaEffects.Begin();
+            if (boss != null && boss.kind == EnemyKind.Titan && boss.root && boss.state == ActionState.Windup)
+            {
+                float u = Mathf.Clamp01(boss.stateTime / boss.stateDuration);
+                float radius = boss.slam ? boss.telegraph?.radius ?? 4.8f : (boss.range + 0.45f) * 0.5f;
+                Vector3 center = boss.slam ? boss.attackPoint : boss.root.position + boss.root.forward * radius;
+                center.y = DeckY + 0.04f;
+                arenaEffects.Ground(0, center, radius * 1.08f, u * 58f, new Color(4f, 0.19f, 0.05f), 0.72f);
+                arenaEffects.Ground(1, center, radius * (0.22f + u * 0.9f), -90f * u,
+                    new Color(5f, 1.55f, 0.16f), 0.55f + 0.4f * u);
+            }
+
+            if (CombatController && CombatController.VfxStarFlare)
+            {
+                DrawBraziers(crown);
+                DrawBraziers(quay);
+            }
+            arenaEffects.Flush();
+        }
+
+        private void DrawBraziers(Transform arena)
+        {
+            if (!arena || !arena.gameObject.activeInHierarchy) return;
+            for (int i = 0; i < OffshoreArena.BrazierCount; i++)
+            {
+                Vector3 center = arena.TransformPoint(OffshoreArena.Brazier(i)) + Vector3.up * 2.05f;
+                float time = Time.time * 7.6f + i * 4.1f;
+                float height = 0.8f + 0.12f * Mathf.Sin(time) + 0.07f * Mathf.Sin(time * 2.3f);
+                Vector3 flame = new Vector3(0.07f * Mathf.Sin(time), height, 0.04f * Mathf.Cos(time));
+                Color tint = new Color(4.4f, 1.55f, 0.28f);
+                arenaEffects.Quad(2, center, Vector3.right * 0.42f, flame, tint, 0.85f);
+                arenaEffects.Quad(2, center, Vector3.forward * 0.42f, flame, tint, 0.85f);
+            }
         }
 
         private static void ClearFootWakes()
@@ -1462,6 +1666,12 @@ namespace CoastalSanctuary.Runtime
             if (!f.body)
                 return;
 
+            if (f.titan != null)
+            {
+                f.titan.Play(f, movement);
+                return;
+            }
+
             float stride = Mathf.Sin(f.phase * (f.IsBoss ? 6.5f : 11f)) * movement;
             float lean = 0f;
             float swing = 0f;
@@ -1946,6 +2156,12 @@ namespace CoastalSanctuary.Runtime
             };
 
             t.root.position = center + Vector3.up * 0.055f;
+
+            if (owner.kind == EnemyKind.Titan && VfxAstrolabe && VfxShockwave)
+            {
+                telegraphs.Add(t);
+                return t;
+            }
 
             t.boundary = MeshPart(
                 "Danger Boundary",
@@ -2620,6 +2836,8 @@ namespace CoastalSanctuary.Runtime
                 if (renderer is not MeshRenderer && renderer is not SkinnedMeshRenderer)
                     continue;
 
+                // WHY: A long, offset sword must never shift the body's pivot or scale.
+                if (renderer.name == "Abyssal_Greatsword") continue;
                 if (!found)
                 {
                     bounds = renderer.bounds;
@@ -2665,6 +2883,8 @@ namespace CoastalSanctuary.Runtime
             }
 
             Transform[] bones = instance.GetComponentsInChildren<Transform>(true);
+            f.titan = new TitanRig(model, bones);
+            f.titan.Play(f, 0f);
 
             for (int i = 0; i < bones.Length; i++)
             {
@@ -2684,6 +2904,8 @@ namespace CoastalSanctuary.Runtime
             if (!f.core)
             {
                 Transform socket = Node("Rift Cuirass", f.body, new Vector3(0f, 2.5f, 0.43f));
+                Transform chest = f.titan.Find("Chest");
+                if (chest) socket.SetParent(chest, true);
                 Part("Moonsteel Bezel", socket, silver, Vector3.zero, new Vector3(0.2f, 0.245f, 0.075f));
                 Part("Obsidian Recess", socket, obsidian, Vector3.forward * 0.036f,
                     new Vector3(0.175f, 0.218f, 0.061f));
@@ -3404,6 +3626,13 @@ namespace CoastalSanctuary.Runtime
         public const string Crown = "Offshore_AstralCrown";
         public const string Quay = "Offshore_LanternQuay";
         public const float DeckHeight = 0.15f;
+        public const int BrazierCount = 12;
+
+        internal static Vector3 Brazier(int index)
+        {
+            float angle = (index + 0.5f) * (2f * Mathf.PI / BrazierCount);
+            return new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle)) * 14.6f;
+        }
 
         internal static void SetDistrictHeight(Transform world, string name, float height)
         {
@@ -3473,7 +3702,7 @@ namespace CoastalSanctuary.Runtime
                 return new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle));
             }
 
-            void Band(float from, float low, float to, float high, int slot, Color tint, bool runes = false)
+            void Band(float from, float low, float to, float high, int slot, Color tint, bool runes = false, bool rim = false)
             {
                 for (int i = 0; i < sides; i++)
                 {
@@ -3482,10 +3711,19 @@ namespace CoastalSanctuary.Runtime
                     int start = vertices.Count;
                     bool rune = runes && i % 4 == 0;
                     List<int> tris = indices[rune ? glow : slot];
-                    vertices.Add(center + a * from + Vector3.up * low);
-                    vertices.Add(center + a * to + Vector3.up * high);
-                    vertices.Add(center + b * to + Vector3.up * high);
-                    vertices.Add(center + b * from + Vector3.up * low);
+                    Vector3 Point(Vector3 radial, float radius, float height)
+                    {
+                        if (rim && radial.z >= 0.9807f && height > DeckHeight)
+                        {
+                            if (radius == 14.32f) radius = 14.23f;
+                            height = DeckHeight;
+                        }
+                        return center + radial * radius + Vector3.up * height;
+                    }
+                    vertices.Add(Point(a, from, low));
+                    vertices.Add(Point(a, to, high));
+                    vertices.Add(Point(b, to, high));
+                    vertices.Add(Point(b, from, low));
                     for (int k = 0; k < 4; k++) colors.Add(rune ? sapphire : tint);
                     if (to > 0f)
                     {
@@ -3506,22 +3744,34 @@ namespace CoastalSanctuary.Runtime
             Band(9.5f, y, 12.88f, y, stone, slate);
             Band(12.88f, y, 13.05f, y, bronze, gold, true);
             Band(13.05f, y, 14.2f, y, stone, slate * 0.68f);
-            Band(14.2f, y, 14.32f, 0.77f, stone, slate);
-            Band(14.32f, 0.77f, 14.26f, 0.87f, bronze, gold);
-            Band(14.26f, 0.87f, 14.98f, 0.87f, stone, slate);
-            Band(14.98f, 0.87f, 15.04f, 0.77f, bronze, gold);
-            Band(15.04f, 0.77f, 15.4f, -1.92f, stone, slate);
-
-            sides = 8;
-            for (int i = 0; i < 12; i++)
+            // WHY: Leave 5.54 m of level stone facing each bridge at +Z.
+            void Rim(float from, float low, float to, float high, int slot, Color tint)
             {
-                center = Radial((i + 0.5f) / 12f) * 14.6f;
-                Band(0.32f, 1.39f, 0.46f, 0.82f, stone, slate);
-                Band(0.54f, 1.64f, 0.32f, 1.39f, bronze, gold);
-                Band(0.52f, 1.74f, 0.54f, 1.64f, bronze, gold);
-                Band(0.33f, 1.74f, 0.52f, 1.74f, bronze, gold);
-                Band(0.38f, 2.02f, 0.33f, 1.74f, glow, amber);
-                Band(0f, 2.78f, 0.38f, 2.02f, glow, amber);
+                Band(from, low, to, high, slot, tint, rim: true);
+            }
+            Rim(14.2f, y, 14.32f, 0.77f, stone, slate);
+            Rim(14.32f, 0.77f, 14.26f, 0.87f, bronze, gold);
+            Rim(14.26f, 0.87f, 14.98f, 0.87f, stone, slate);
+            Rim(14.98f, 0.87f, 15.04f, 0.77f, bronze, gold);
+            Rim(15.04f, 0.77f, 15.4f, -1.92f, stone, slate);
+
+            sides = 24;
+            for (int i = 0; i < BrazierCount; i++)
+            {
+                center = Brazier(i);
+                Band(0.43f, 0.95f, 0.46f, 0.85f, bronze, gold);
+                Band(0.28f, 1.04f, 0.43f, 0.95f, stone, slate);
+                Band(0.23f, 1.34f, 0.28f, 1.04f, stone, slate);
+                Band(0.32f, 1.38f, 0.23f, 1.34f, bronze, gold);
+                Band(0.29f, 1.46f, 0.32f, 1.38f, bronze, gold);
+                Band(0.49f, 1.56f, 0.29f, 1.46f, bronze, gold * 0.68f);
+                Band(0.55f, 1.71f, 0.49f, 1.56f, bronze, gold);
+                Band(0.59f, 1.78f, 0.55f, 1.71f, bronze, gold * 0.64f);
+                Band(0.47f, 1.78f, 0.59f, 1.78f, bronze, gold);
+                Band(0.39f, 1.68f, 0.47f, 1.78f, bronze, gold * 0.52f);
+                Band(0.29f, 1.83f, 0.39f, 1.68f, glow, amber);
+                Band(0.18f, 1.90f, 0.29f, 1.83f, glow, amber);
+                Band(0f, 1.93f, 0.18f, 1.90f, glow, new Color(1f, 0.76f, 0.34f));
             }
 
             mesh.SetVertices(vertices);

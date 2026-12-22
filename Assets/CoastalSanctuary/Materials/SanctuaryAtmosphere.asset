@@ -294,13 +294,13 @@ MonoBehaviour:
     m_Value: 0
   threshold:
     m_OverrideState: 1
-    m_Value: 0.82
+    m_Value: 0.94
   intensity:
     m_OverrideState: 1
-    m_Value: 0.1843874
+    m_Value: 0.19593583
   scatter:
     m_OverrideState: 1
-    m_Value: 0.54
+    m_Value: 0.48
   tint:
     m_OverrideState: 1
     m_Value: {r: 1, g: 0.8829673, b: 0.7327477, a: 1}
@@ -695,13 +695,13 @@ MonoBehaviour:
     m_Value: 92
   meanFreePath:
     m_OverrideState: 1
-    m_Value: 275
+    m_Value: 292
   enableVolumetricFog:
     m_OverrideState: 1
     m_Value: 1
   albedo:
     m_OverrideState: 1
-    m_Value: {r: 0.90691197, g: 0.91104, b: 0.92275196, a: 1}
+    m_Value: {r: 0.857616, g: 0.880704, b: 0.934128, a: 1}
   globalLightProbeDimmer:
     m_OverrideState: 0
     m_Value: 1
@@ -713,7 +713,7 @@ MonoBehaviour:
     m_Value: 2
   anisotropy:
     m_OverrideState: 1
-    m_Value: 0.55
+    m_Value: 0.57788515
   sliceDistributionUniformity:
     m_OverrideState: 0
     m_Value: 0.75

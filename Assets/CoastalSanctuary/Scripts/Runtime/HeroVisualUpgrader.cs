@@ -131,7 +131,7 @@ namespace CoastalSanctuary.Runtime
         private static readonly Palette[] Palettes =
         {
             new Palette(
-                new Color(0.98f, 0.89f, 0.91f),
+                new Color(1.00f, 0.88f, 0.81f),
                 new Color(0.73f, 0.43f, 0.37f),
                 new Color(1.00f, 0.87f, 0.74f),
                 new Color(0.35f, 0.19f, 0.16f),
@@ -152,11 +152,11 @@ namespace CoastalSanctuary.Runtime
                 0.42f, 0.0f),
 
             new Palette(
-                new Color(0.86f, 0.82f, 0.96f),
+                new Color(0.82f, 0.84f, 0.96f),
                 new Color(0.28f, 0.35f, 0.52f),
                 new Color(0.73f, 0.87f, 1.00f),
                 new Color(0.10f, 0.15f, 0.24f),
-                0.58f, 1.20f),
+                0.64f, 1.20f),
 
             new Palette(
                 new Color(0.91f, 0.65f, 0.29f),
@@ -321,16 +321,16 @@ namespace CoastalSanctuary.Runtime
             if (!rightHandBone)
                 rightHandBone = ResolveHand(false);
 
-            leftUpperArmBone = HumanoidBone(HumanBodyBones.LeftUpperArm) ?? ResolveBoneByNames("J_Bip_L_UpperArm", "LeftUpperArm", "upperarm_l");
-            rightUpperArmBone = HumanoidBone(HumanBodyBones.RightUpperArm) ?? ResolveBoneByNames("J_Bip_R_UpperArm", "RightUpperArm", "upperarm_r");
-            leftLowerArmBone = HumanoidBone(HumanBodyBones.LeftLowerArm) ?? ResolveBoneByNames("J_Bip_L_LowerArm", "LeftLowerArm", "lowerarm_l");
-            rightLowerArmBone = HumanoidBone(HumanBodyBones.RightLowerArm) ?? ResolveBoneByNames("J_Bip_R_LowerArm", "RightLowerArm", "lowerarm_r");
+            leftUpperArmBone = HumanoidBone(HumanBodyBones.LeftUpperArm) ?? ResolveBoneByNames("J_Bip_L_UpperArm", "LeftUpperArm", "upperarm_l", "LeftArm");
+            rightUpperArmBone = HumanoidBone(HumanBodyBones.RightUpperArm) ?? ResolveBoneByNames("J_Bip_R_UpperArm", "RightUpperArm", "upperarm_r", "RightArm");
+            leftLowerArmBone = HumanoidBone(HumanBodyBones.LeftLowerArm) ?? ResolveBoneByNames("J_Bip_L_LowerArm", "LeftLowerArm", "lowerarm_l", "LeftForeArm");
+            rightLowerArmBone = HumanoidBone(HumanBodyBones.RightLowerArm) ?? ResolveBoneByNames("J_Bip_R_LowerArm", "RightLowerArm", "lowerarm_r", "RightForeArm");
             spineBone = HumanoidBone(HumanBodyBones.UpperChest) ?? HumanoidBone(HumanBodyBones.Chest)
-                ?? ResolveBoneByNames("J_Bip_C_UpperChest", "J_Bip_C_Chest", "J_Bip_C_Spine");
-            waistPose.Bone = HumanoidBone(HumanBodyBones.Spine) ?? ResolveBoneByNames("J_Bip_C_Spine");
+                ?? ResolveBoneByNames("J_Bip_C_UpperChest", "J_Bip_C_Chest", "J_Bip_C_Spine", "Spine1");
+            waistPose.Bone = HumanoidBone(HumanBodyBones.Spine) ?? ResolveBoneByNames("J_Bip_C_Spine", "Spine");
             if (waistPose.Bone == spineBone) waistPose.Bone = null;
-            leftShoulderPose.Bone = HumanoidBone(HumanBodyBones.LeftShoulder) ?? ResolveBoneByNames("J_Bip_L_Shoulder");
-            rightShoulderPose.Bone = HumanoidBone(HumanBodyBones.RightShoulder) ?? ResolveBoneByNames("J_Bip_R_Shoulder");
+            leftShoulderPose.Bone = HumanoidBone(HumanBodyBones.LeftShoulder) ?? ResolveBoneByNames("J_Bip_L_Shoulder", "LeftShoulder");
+            rightShoulderPose.Bone = HumanoidBone(HumanBodyBones.RightShoulder) ?? ResolveBoneByNames("J_Bip_R_Shoulder", "RightShoulder");
 
             leftUpperArmPose.Bone = leftUpperArmBone;
             rightUpperArmPose.Bone = rightUpperArmBone;
@@ -1001,7 +1001,6 @@ namespace CoastalSanctuary.Runtime
                 ? requestedMotion : Vector2.zero;
             motion = Vector2.Lerp(motion, target, 1f - Mathf.Exp(-10f * dt));
             float stride = Mathf.Sin(state.normalizedTime * Mathf.PI * 2f) * motion.x;
-            float breath = Mathf.Sin(Time.time * 1.76f) * (1f - 0.55f * motion.x);
             Vector3 cast = CastPosture(state);
             if (animator.IsInTransition(0))
             {
@@ -1009,16 +1008,29 @@ namespace CoastalSanctuary.Runtime
                 cast = Vector3.Lerp(cast, CastPosture(animator.GetNextAnimatorStateInfo(0)), blend);
             }
 
+            ApplyPosture(stride, cast);
+        }
+
+        private void ApplyPosture(float stride, Vector3 cast)
+        {
+            float phase = Time.time * 1.76f;
+            float ease = 1f - 0.55f * motion.x;
+            float breath = Mathf.Sin(phase) * ease;
+            float lift = Mathf.Sin(phase - 0.42f) * ease;
+            float sway = Mathf.Sin(phase * 0.55f) * ease;
+
             // WHY: Counter-rotate above the hip joint so the Animator's planted feet and pelvis remain untouched.
             Offset(waistPose, new Vector3(0f, stride * 2.3f, 1.5f * stride - 3.4f * motion.y));
-            Offset(spinePose, cast + new Vector3(-0.85f * breath, -1.4f * stride, -0.8f * stride - 2f * motion.y));
-            Offset(leftShoulderPose, new Vector3(0f, 0f, 2.2f - 0.65f * breath + cast.x * 0.30f));
-            Offset(rightShoulderPose, new Vector3(0f, 0f, -1.3f + 0.55f * breath - cast.x * 0.55f));
+            Offset(spinePose, cast + new Vector3(-0.95f * breath, -1.4f * stride + 0.62f * sway,
+                -0.8f * stride - 2f * motion.y + 0.42f * sway));
+            float turn = 0.76f * sway - 1.25f * stride;
+            Offset(leftShoulderPose, new Vector3(0f, turn, 2.2f - 0.82f * lift + cast.x * 0.30f));
+            Offset(rightShoulderPose, new Vector3(0f, turn, -1.3f + 0.72f * lift - cast.x * 0.55f));
 
             if (spineBone)
             {
                 chestRest = spineBone.localPosition;
-                spineBone.position += transform.up * (0.0024f * breath);
+                spineBone.position += transform.up * (0.0032f * breath);
                 chestRaised = spineBone.localPosition;
                 raisedChest = true;
             }
@@ -1121,12 +1133,8 @@ namespace CoastalSanctuary.Runtime
                 }
             }
 
-            if (spineBone && Application.isPlaying)
-            {
-                Quaternion sway = Quaternion.AngleAxis(breathe * 0.85f, transform.right);
-                Quaternion pRot = spineBone.parent ? spineBone.parent.rotation : Quaternion.identity;
-                spinePose.Apply(Quaternion.Inverse(pRot) * sway * spineBone.rotation);
-            }
+            if (Application.isPlaying)
+                ApplyPosture(0f, Vector3.zero);
 
             if (boundWeapon)
                 HoldAstrolabe();
@@ -1144,7 +1152,7 @@ namespace CoastalSanctuary.Runtime
             if (weight <= 0f || motionFrame != Time.frameCount)
             {
                 if (!gazeCamera || !gazeCamera.isActiveAndEnabled) gazeCamera = Camera.main;
-                weight = gazeCamera ? 0.58f * (1f - motion.x) : 0f;
+                weight = gazeCamera ? 0.72f * (1f - motion.x) : 0f;
                 if (gazeCamera) target = gazeCamera.transform.position;
             }
             Vector3 direction = target - pivot.position;
@@ -1154,10 +1162,17 @@ namespace CoastalSanctuary.Runtime
                 Vector3 local = transform.InverseTransformDirection(direction.normalized);
                 if (reverseFacing)
                     local = new Vector3(-local.x, local.y, -local.z);
-                float yaw = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
-                float pitch = Mathf.Asin(Mathf.Clamp(local.y, -1f, 1f)) * Mathf.Rad2Deg;
+                // WHY: Track the remaining angle after the animated head turn, including during casts.
+                Vector3 forward = head ? head.rotation * headAxisCorrection * Vector3.forward
+                    : reverseFacing ? -transform.forward : transform.forward;
+                Vector3 aim = direction.normalized;
+                float yaw = Vector3.SignedAngle(Vector3.ProjectOnPlane(forward, transform.up),
+                    Vector3.ProjectOnPlane(aim, transform.up), transform.up);
+                float pitch = (Mathf.Asin(Mathf.Clamp(local.y, -1f, 1f))
+                    - Mathf.Asin(Mathf.Clamp(Vector3.Dot(forward, transform.up), -1f, 1f))) * Mathf.Rad2Deg;
 
-                weight *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.05f, 0.65f, local.z));
+                float facing = Mathf.Min(local.z, Vector3.Dot(forward, aim));
+                weight *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.05f, 0.65f, facing));
                 desired.x = Mathf.Clamp(yaw, -MaxYaw, MaxYaw) * weight;
                 desired.y = Mathf.Clamp(pitch, -MaxPitch, MaxPitch) * weight;
             }

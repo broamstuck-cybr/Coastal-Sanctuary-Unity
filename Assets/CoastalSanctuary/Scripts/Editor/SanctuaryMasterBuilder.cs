@@ -296,6 +296,17 @@ namespace CoastalSanctuary.Editor
                 ui.HudMapIcon = ImportChromeSprite(chromeDir + "/hud_map.png", Vector4.zero);
                 ui.HudSettingsIcon = ImportChromeSprite(chromeDir + "/hud_settings.png", Vector4.zero);
                 ui.HudCloseIcon = ImportChromeSprite(chromeDir + "/hud_close.png", Vector4.zero);
+                ui.HudQuestStarIcon = ImportChromeSprite(chromeDir + "/hud_quest_star.png", Vector4.zero);
+                ui.VfxSlashArc = ImportChromeSprite(Root + "/Art/VFX/vfx_slash_arc.png", Vector4.zero);
+                ui.VfxAstrolabe = ImportChromeSprite(Root + "/Art/VFX/vfx_astrolabe_circle.png", Vector4.zero);
+                ui.VfxShockwave = ImportChromeSprite(Root + "/Art/VFX/vfx_shockwave_ring.png", Vector4.zero);
+                ui.VfxStarFlare = ImportChromeSprite(Root + "/Art/VFX/vfx_star_flare.png", Vector4.zero);
+                if (!ui.VfxSlashArc || !ui.VfxAstrolabe || !ui.VfxShockwave || !ui.VfxStarFlare)
+                    throw new InvalidOperationException("Missing elemental sprite in Art/VFX.");
+                combat.VfxSlashArc = ui.VfxSlashArc.texture;
+                boss.VfxAstrolabe = combat.VfxAstrolabe = ui.VfxAstrolabe.texture;
+                boss.VfxShockwave = combat.VfxShockwave = ui.VfxShockwave.texture;
+                combat.VfxStarFlare = ui.VfxStarFlare.texture;
                 ui.EquipmentIcons = LoadSpriteBatch(UI + "/Icons", new[]
                 {
                     "eq_weapon.png", "eq_armor.png", "eq_helm.png",
@@ -550,7 +561,7 @@ namespace CoastalSanctuary.Editor
             settings.supportVFXRayTracing = false;
             settings.supportWater = false;
             settings.supportVolumetricClouds = false;
-            settings.hdShadowInitParams.maxDirectionalShadowMapResolution = 2048;
+            settings.hdShadowInitParams.maxDirectionalShadowMapResolution = 4096;
             settings.hdShadowInitParams.directionalShadowFilteringQuality = HDShadowFilteringQuality.Medium;
             pipeline.currentPlatformRenderPipelineSettings = settings;
             EditorUtility.SetDirty(pipeline);

@@ -23,23 +23,21 @@ namespace CoastalSanctuary.Editor
 
         private const string VietnameseLower =
             "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ";
-        private const string ExtraSymbols = "·—–…×÷±°★☆◈✧•";
+        private const string ExtraSymbols = "·—–…×÷±°•";
 
         public static void BakeAndWireFonts(GenshinUIManager ui)
         {
             if (ui == null) return;
 
-            string headingTtf = FontsDir + "/PlayfairDisplay-Bold.ttf";
-            string bodyTtf = File.Exists(FontsDir + "/NotoSans-Medium.ttf")
-                ? FontsDir + "/NotoSans-Medium.ttf"
-                : FontsDir + "/BeVietnamPro-SemiBold.ttf";
+            string headingTtf = FontsDir + "/BeVietnamPro-SemiBold.ttf";
+            string bodyTtf = FontsDir + "/NotoSans-Medium.ttf";
 
-            ui.HeadingTmpFont = CreateOrUpdateSdfAsset(headingTtf, HeadingSdfPath, 1.0f);
-            ui.BodyTmpFont = CreateOrUpdateSdfAsset(bodyTtf, BodySdfPath, 0.72f);
+            ui.HeadingTmpFont = CreateOrUpdateSdfAsset(headingTtf, HeadingSdfPath);
+            ui.BodyTmpFont = CreateOrUpdateSdfAsset(bodyTtf, BodySdfPath);
             EditorUtility.SetDirty(ui);
         }
 
-        private static TMP_FontAsset CreateOrUpdateSdfAsset(string ttfPath, string assetPath, float underlayAlpha)
+        private static TMP_FontAsset CreateOrUpdateSdfAsset(string ttfPath, string assetPath)
         {
             if (!File.Exists(ttfPath))
             {
@@ -90,11 +88,11 @@ namespace CoastalSanctuary.Editor
             {
                 fontAsset.material.name = fontAsset.name + " Material";
                 fontAsset.material.EnableKeyword("UNDERLAY_ON");
-                fontAsset.material.SetColor(ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, underlayAlpha));
+                fontAsset.material.SetColor(ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, 0.78f));
                 fontAsset.material.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, 0f);
-                fontAsset.material.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, -0.45f);
-                fontAsset.material.SetFloat(ShaderUtilities.ID_UnderlayDilate, 0.05f);
-                fontAsset.material.SetFloat(ShaderUtilities.ID_UnderlaySoftness, 0.35f);
+                fontAsset.material.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, -0.35f);
+                fontAsset.material.SetFloat(ShaderUtilities.ID_UnderlayDilate, 0.04f);
+                fontAsset.material.SetFloat(ShaderUtilities.ID_UnderlaySoftness, 0.25f);
                 AssetDatabase.AddObjectToAsset(fontAsset.material, fontAsset);
             }
 
@@ -134,7 +132,7 @@ namespace CoastalSanctuary.Editor
                 weather.ApplyPreview();
             }
 
-            const int size = 1024;
+            const int size = 2048;
             var hdrRt = new RenderTexture(size, size, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear)
             {
                 filterMode = FilterMode.Bilinear,
@@ -226,7 +224,7 @@ namespace CoastalSanctuary.Editor
                 importer.mipmapEnabled = false;
                 importer.filterMode = FilterMode.Bilinear;
                 importer.wrapMode = TextureWrapMode.Clamp;
-                importer.maxTextureSize = 1024;
+                importer.maxTextureSize = size;
                 importer.textureCompression = TextureImporterCompression.Uncompressed;
                 importer.SaveAndReimport();
             }

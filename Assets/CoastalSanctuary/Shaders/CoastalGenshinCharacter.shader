@@ -200,11 +200,9 @@ Shader "CoastalSanctuary/GenshinCharacter"
             float facePlane =
                 0.5 + 0.5 * forwardLight;
 
-            float cheekWrap =
-                cheek * sideLight * 0.24;
-
-            float roundedFace =
-                saturate(facePlane + cheekWrap + 0.08);
+            // WHY: VRM faces lack a shadow distance map. Mirror a soft cheek threshold around the head axis.
+            float cheekThreshold = 0.43 - 0.19 * cheek * sideLight;
+            float roundedFace = saturate(facePlane + 0.5 - cheekThreshold);
 
             float overhead =
                 saturate(0.53 + vertical * 0.38);
@@ -222,12 +220,12 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 smoothstep(-0.12, 0.65, dot(N, headForward));
 
             float lighting =
-                lerp(geometric, roundedFace, 0.88 * facialRegion);
+                lerp(geometric, roundedFace, 0.96 * facialRegion);
 
             return AnimeStep(
                 lighting,
                 _ShadowThreshold - 0.045,
-                max(_ShadowSmooth, 0.16)
+                max(_ShadowSmooth, 0.21)
             );
         }
 
@@ -236,12 +234,9 @@ Shader "CoastalSanctuary/GenshinCharacter"
             float lighting,
             float visibility)
         {
-            float3 peachFloor = float3(0.94, 0.76, 0.79);
+            float3 peachFloor = float3(0.98, 0.775, 0.705);
 
-            float3 warmShadow = max(
-                _ShadowColor.rgb,
-                peachFloor
-            );
+            float3 warmShadow = lerp(peachFloor, saturate(_ShadowColor.rgb), 0.20);
 
             float lit = lighting * lerp(0.18, 1.0, visibility);
 
@@ -301,11 +296,12 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
             float shift = _HairSpecShift + strandVariation;
 
-            float primary =
-                StrandLobe(strand, N, H, shift, 105.0);
-
-            float secondary =
-                StrandLobe(strand, N, H, shift - 0.31, 48.0);
+            // WHY: The sky keeps both ribbons visible when the sun moves behind the head.
+            float3 skyHalf = SafeDirection(V + headUp * 0.54, V);
+            float key = smoothstep(-0.35, 0.52, dot(N, L)) * visibility;
+            float3 bandHalf = SafeDirection(lerp(skyHalf, H, key * 0.82), skyHalf);
+            float primary = StrandLobe(strand, N, bandHalf, shift, 112.0);
+            float secondary = StrandLobe(strand, N, bandHalf, shift - 0.34, 48.0);
 
             float viewBand =
                 dot(N, V) + dot(N, headUp) * 0.24;
@@ -314,26 +310,17 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 smoothstep(0.30, 0.62, viewBand)
                 * (1.0 - smoothstep(0.91, 1.18, viewBand));
 
-            float breaks =
-                0.78 + 0.22 * sin(uv.x * 93.0 + uv.y * 8.0);
-
-            float lightGate =
-                lerp(0.44, 1.0, smoothstep(-0.28, 0.38, dot(N, L)));
+            float phase = uv.x * 93.0 + uv.y * 8.0;
+            float breaks = 0.84 + 0.16 * sin(phase) * (1.0 - smoothstep(0.6, 2.8, fwidth(phase)));
 
             float3 highlightTint =
                 _HairSpecColor.rgb
                 * lerp(float3(1.0, 1.0, 1.0), sqrt(saturate(albedo)), 0.32);
 
-            float ribbon =
-                primary * 0.85 + secondary * 0.36;
-
-            ribbon *= lerp(0.46, 1.0, crown) * breaks;
-
-            // WHY: A broad overhead reflection keeps a continuous strand band when the sun is behind the hair.
-            float3 skyHalf = SafeDirection(V + headUp * 0.65, V);
-            float skyBand = StrandLobe(strand, N, skyHalf, shift, 64.0);
-            return highlightTint * (ribbon * lightGate * lerp(0.4, 1.0, visibility)
-                + skyBand * crown * breaks * 0.48);
+            float gloss = primary * 0.46 + smoothstep(0.38, 0.84, primary) * 0.39;
+            float3 cool = lerp(highlightTint, float3(0.68, 0.82, 1.0), 0.45);
+            return (highlightTint * gloss + cool * secondary * 0.36)
+                * lerp(0.54, 1.0, crown) * breaks * lerp(0.68, 1.0, key);
         }
 
         float StarShape(float2 p, float radius)
@@ -670,7 +657,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 float3 transmission = float3(0.20, 0.046, 0.023)
                     * saturate(backWrap + 0.42 * (1.0 - abs(NoL))) * sunPower
                     * lerp(0.28, 1.0, faceVis);
-                float3 skinIllumination = transmission + float3(0.80, 0.77, 0.81) + ambient * 0.48
+                float3 skinIllumination = transmission + float3(0.84, 0.79, 0.78) + ambient * 0.48
                     + directColor * (0.42 * faceLight * faceVis);
                 float blush = (1.0 - saturate(abs(NoL) * 1.65)) * (1.0 - NoV * 0.55);
                 color = skin * skinIllumination
@@ -728,8 +715,6 @@ Shader "CoastalSanctuary/GenshinCharacter"
                     + rimTint * crispRim
                     * _RimStrength * (0.34 + crown * 0.52)) * lerp(1.0, 0.52, silver);
 
-                float fibre = exp2(-68.0 * Sq(dot(strand, H) + 0.18));
-                color += float3(0.095, 0.086, 0.135) * fibre * wrap * silver * visibility;
             }
             else if (mode < 2.5)
             {
@@ -799,7 +784,11 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 float ivory = smoothstep(0.35, 0.82, clothLum);
                 float clothPaleDamp = lerp(1.0, 0.48, ivory);
 
-                color = albedo * max(clothRamp * illumination, skyFill * lerp(0.76, 0.95, ivory));
+                // WHY: A hard ambient floor erased the shading between adjacent white pleats.
+                float fold = smoothstep(-0.52, 0.65, NoL) * lerp(0.52, 1.0, visibility);
+                float3 clothFill = skyFill * (0.73 + 0.12 * ivory + 0.22 * fold);
+                float3 clothLight = lerp(clothFill, illumination, 0.38);
+                color = albedo * clothLight * lerp(clothRamp, 1.0, 0.56);
 
                 float velvet =
                     pow(1.0 - NoV, 1.65)
@@ -812,8 +801,11 @@ Shader "CoastalSanctuary/GenshinCharacter"
                         0.36
                     );
 
-                float warp = exp2(-42.0 * Sq(dot(T, H)) - 8.0 * Sq(dot(B, H)));
-                color += sheenTint * warp * visibility * clothPaleDamp * 0.095 * sunPower;
+                float warp = exp2(-48.0 * Sq(dot(T, H)) - 10.0 * Sq(dot(B, H)))
+                    * smoothstep(0.0, 0.65, dot(N, H));
+                float pleat = smoothstep(0.46, 0.90, NoV) * (1.0 - smoothstep(0.90, 1.0, NoV));
+                float silk = warp * visibility * sunPower * 0.18 + pleat * (0.05 + 0.085 * fold);
+                color += sheenTint * silk * clothPaleDamp;
                 color += sheenTint * velvet
                     * _RimStrength * 0.55 * clothPaleDamp;
 
@@ -882,21 +874,22 @@ Shader "CoastalSanctuary/GenshinCharacter"
             float crease = saturate(1.0 - ao);
             float underFold = saturate(-dot(N, headUp));
             float cavity = saturate(crease * (fabricOrHair ? 1.18 : 0.94) + underFold * crease * 0.42);
-            cavity *= (1.0 - 0.68 * skinWeight) * (mode < 3.5 ? 0.40 : 1.0);
+            cavity *= (1.0 - 0.68 * skinWeight) * (mode < 2.5 ? 0.40 : mode < 3.5 ? 0.64 : 1.0);
             color *= lerp(float3(1,1,1), float3(0.43, 0.36, 0.56), cavity);
             float ink = smoothstep(0.97 - 0.065 * _OutlineWidth, 1.0, 1.0 - NoV);
             color *= lerp(float3(1,1,1), _OutlineColor.rgb, ink * saturate(_OutlineWidth) * 0.39 * (1.0 - 0.76 * skinWeight));
             color += emission;
+            // WHY: Compress the sunset rim with the base so white satin holds its highlight detail.
+            float edge = smoothstep(0.09, 0.51, rim) * sunEdge * (0.46 + 0.54 * rimUp) * (0.52 + 0.48 * warmSide);
+            color += float3(1.0, 0.63, 0.25) * edge * _RimStrength * (fabricOrHair ? 2.55 : 0.90);
             if (fabricOrHair)
                 color = CompressPeak(color, 0.64, 1.20);
             else if (mode < 0.5)
                 color = CompressPeak(color, 0.70, 1.13);
-
+            else if (mode < 2.5)
+                color = CompressPeak(color, 0.86, 1.48);
             else
                 color = CompressPeak(color, 0.62, 1.22);
-            // WHY: The grazing sun lights the silhouette independently of the dark cel outline.
-            float edge = smoothstep(0.13, 0.56, rim) * sunEdge * (0.46 + 0.54 * rimUp) * (0.52 + 0.48 * warmSide);
-            color += float3(1.0, 0.63, 0.25) * edge * _RimStrength * (fabricOrHair ? 2.05 : 0.90);
             return half4(max(color, 0.0), 1.0);
         }
 

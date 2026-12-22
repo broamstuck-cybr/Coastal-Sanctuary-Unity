@@ -753,11 +753,154 @@ namespace CoastalSanctuary.Editor
             OffshoreArena.Sculpt(deck);
             EditorUtility.SetDirty(deck);
             Material[] surface = { materials[0], materials[1], materials[3] };
-            OffshoreArena.Build(root, OffshoreArena.Crown, meta.landmarks.astralCrown.ToUnity(), deck, surface);
-            OffshoreArena.Build(root, OffshoreArena.Quay, meta.landmarks.lanternQuay.ToUnity(), deck, surface);
+            Vector3 crown = meta.landmarks.astralCrown.ToUnity();
+            Vector3 quay = meta.landmarks.lanternQuay.ToUnity();
+            OffshoreArena.Build(root, OffshoreArena.Crown, crown, deck, surface);
+            OffshoreArena.Build(root, OffshoreArena.Quay, quay, deck, surface);
+            BuildSeaBridge(root, "AstralCrownBridge", crown, meta.waterline, surface);
+            BuildSeaBridge(root, "LanternQuayBridge", quay, meta.waterline, surface);
             foreach (Transform district in root.Find("OriginalSanctuary"))
                 if (district.name.StartsWith("Offshore_", StringComparison.Ordinal))
                     RecordPrefabChanges(district);
+        }
+
+        private static void BuildSeaBridge(Transform root, string name, Vector3 arena,
+            float waterline, Material[] surface)
+        {
+            const int stone = 0, bronze = 1, glow = 2;
+            const int bays = 8, spans = bays * 6;
+            var vertices = new List<Vector3>();
+            var colors = new List<Color>();
+            var indices = new[] { new List<int>(), new List<int>(), new List<int>() };
+            Color slate = new Color(.43f, .51f, .57f);
+            Color gold = new Color(.86f, .49f, .15f);
+            Color amber = Hex("#FFBE6B");
+            Vector3 up = Vector3.up;
+
+            // WHY: Leave the promenade's curved rail intact and clear the pergola before turning.
+            Vector3 start = new Vector3(Mathf.Sign(arena.x) * 6.35f, .025f, -13.38f);
+            Vector3 end = arena + new Vector3(0f, OffshoreArena.DeckHeight + .012f, 13.8f);
+            Vector3 Path(float t)
+            {
+                Vector3 p = Vector3.Lerp(start, end, t);
+                p.x = Mathf.SmoothStep(start.x, end.x, Mathf.InverseLerp(.12f, .97f, t));
+                p.y += 3.15f * Mathf.Sin(t * Mathf.PI);
+                return p;
+            }
+
+            // WHY: Sample by travelled distance so the paired lanterns keep the same spacing through bends.
+            var distance = new float[spans * 4 + 1];
+            for (int j = 1; j < distance.Length; j++)
+            {
+                float step = 1f / (distance.Length - 1);
+                distance[j] = distance[j - 1] + Vector3.Distance(Path((j - 1) * step), Path(j * step));
+            }
+            var centers = new Vector3[spans + 1];
+            var across = new Vector3[spans + 1];
+            var width = new float[spans + 1];
+            int sample = 1;
+            for (int i = 0; i <= spans; i++)
+            {
+                float d = distance[distance.Length - 1] * (i / (float)spans);
+                while (sample < distance.Length - 1 && distance[sample] < d) sample++;
+                float t = (sample - 1 + Mathf.InverseLerp(distance[sample - 1], distance[sample], d))
+                          / (distance.Length - 1);
+                centers[i] = Path(t);
+                across[i] = Vector3.Cross(Path(t + .001f) - Path(t - .001f), up).normalized;
+                width[i] = Mathf.SmoothStep(1.66f, 2.4f, Mathf.InverseLerp(.12f, .28f, t));
+            }
+
+            void Quad(int slot, Color tint, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+            {
+                int v = vertices.Count;
+                vertices.Add(a); vertices.Add(b); vertices.Add(c); vertices.Add(d);
+                for (int k = 0; k < 4; k++) colors.Add(tint);
+                List<int> tris = indices[slot];
+                tris.Add(v); tris.Add(v + 1); tris.Add(v + 2);
+                tris.Add(v); tris.Add(v + 2); tris.Add(v + 3);
+            }
+
+            void Band(Vector3 p, float bottom, float lowerRadius, float top, float upperRadius,
+                int slot, Color tint)
+            {
+                Vector3 a = Vector3.forward;
+                for (int k = 1; k <= 10; k++)
+                {
+                    Vector3 b = Quaternion.AngleAxis(36f * k, up) * Vector3.forward;
+                    Quad(slot, tint, p + up * bottom + a * lowerRadius, p + up * bottom + b * lowerRadius,
+                        p + up * top + b * upperRadius, p + up * top + a * upperRadius);
+                    a = b;
+                }
+            }
+
+            for (int i = 0; i < spans; i++)
+            {
+                Vector3 Point(int row, float x, float y) => centers[row] + across[row] * x + up * y;
+
+                void Beam(int slot, Color tint, float x0, float x1, float w0, float w1,
+                    float y0, float y1, float depth)
+                {
+                    Vector3 a = Point(i, x0 - w0, y0), b = Point(i, x0 + w0, y0);
+                    Vector3 c = Point(i + 1, x1 + w1, y1), d = Point(i + 1, x1 - w1, y1);
+                    Vector3 h = depth * up;
+                    Quad(slot, tint, a, b, c, d);
+                    Quad(slot, tint, a - h, a, d, d - h);
+                    Quad(slot, tint, b, b - h, c - h, c);
+                    Quad(slot, tint, b - h, a - h, d - h, c - h);
+                    if (i == 0) Quad(slot, tint, a, a - h, b - h, b);
+                    if (i == spans - 1) Quad(slot, tint, d, c, c - h, d - h);
+                }
+
+                Beam(stone, slate * (i % 2 == 0 ? 1f : .94f), 0, 0, width[i], width[i + 1], 0, 0, .58f);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float x = side * (width[i] - .18f), next = side * (width[i + 1] - .18f);
+                    Beam(stone, slate * .7f, x, next, .19f, .19f, .16f, .16f, .29f);
+                    Beam(bronze, gold, x - side * .31f, next - side * .31f, .043f, .043f, .008f, .008f, .02f);
+                    Beam(bronze, gold, x, next, .07f, .07f, 1.02f, 1.02f, .11f);
+                    Beam(bronze, gold, x, next, .04f, .04f, .34f, .34f, .08f);
+                    float rise = i % 2 == 0 ? .32f : .97f;
+                    Beam(bronze, gold, x, next, .032f, .032f, rise, 1.29f - rise, .074f);
+                }
+            }
+
+            for (int i = 0; i <= spans; i += 2)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Vector3 p = centers[i] + across[i] * (side * (width[i] - .18f));
+                    Band(p, .14f, .15f, .32f, .085f, bronze, gold);
+                    Band(p, .32f, .085f, .93f, .085f, bronze, gold);
+                    Band(p, .93f, .085f, 1.065f, .14f, bronze, gold);
+                    Band(p, 1.065f, .14f, 1.08f, .01f, bronze, gold);
+                    if (i % 6 != 0) continue;
+                    if (i > 0 && i < spans)
+                    {
+                        Vector3 pier = centers[i] + across[i] * (side * Mathf.Max(1.02f, width[i] - 1f));
+                        Band(pier, waterline - 2f - pier.y, .86f, -1.26f, .68f, stone, slate * .68f);
+                        Band(pier, -1.26f, .68f, -.67f, .99f, stone, slate);
+                        Band(pier, -.67f, .99f, -.31f, .99f, bronze, gold);
+                    }
+                    Band(p, 1.06f, .14f, 1.19f, .25f, bronze, gold);
+                    Band(p, 1.19f, .21f, 1.45f, .27f, glow, amber);
+                    Band(p, 1.45f, .27f, 1.72f, .21f, glow, amber);
+                    Band(p, 1.72f, .21f, 1.74f, .33f, bronze, gold);
+                    Band(p, 1.74f, .33f, 1.9f, .075f, bronze, gold);
+                    Band(p, 1.9f, .075f, 2.04f, .01f, bronze, gold);
+                }
+            }
+
+            Mesh mesh = MeshAsset(name);
+            mesh.SetVertices(vertices);
+            mesh.SetColors(colors);
+            mesh.subMeshCount = indices.Length;
+            for (int i = 0; i < indices.Length; i++) mesh.SetTriangles(indices[i], i);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            EditorUtility.SetDirty(mesh);
+            MeshRenderer bridge = RenderMesh(root, name, mesh, surface[0]);
+            bridge.sharedMaterials = surface;
+            bridge.gameObject.AddComponent<MeshCollider>().sharedMesh = mesh;
         }
 
         private static void BuildIslandColliders(

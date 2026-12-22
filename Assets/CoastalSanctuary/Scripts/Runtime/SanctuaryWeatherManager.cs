@@ -346,6 +346,27 @@ namespace CoastalSanctuary.Runtime
             profile.TryGet(out bloom);
             profile.TryGet(out grading);
             profile.TryGet(out fog);
+            if (runtime)
+            {
+                // WHY: Four shadow cascades already share a 4096 atlas. Limit the 4K fog and bloom buffers on integrated GPUs.
+                bool limited = SystemInfo.graphicsMemorySize < 6144 ||
+                    SystemInfo.graphicsDeviceVendor.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0;
+                int quality = (int)(limited ? ScalableSettingLevelParameter.Level.Medium : ScalableSettingLevelParameter.Level.High);
+                if (fog != null)
+                {
+                    fog.quality.Override(quality);
+                    fog.enableVolumetricFog.Override(true);
+                    fog.depthExtent.Override(84f);
+                    fog.sliceDistributionUniformity.Override(.59f);
+                }
+                if (bloom != null) bloom.quality.Override(quality);
+                if (profile.TryGet(out SplitToning split))
+                {
+                    split.shadows.Override(new Color32(111, 125, 151, 255));
+                    split.highlights.Override(new Color32(149, 133, 114, 255));
+                    split.balance.Override(-6f);
+                }
+            }
             if (runtimeSky && profile.TryGet(out AfterlightSky sky))
                 sky.skyMaterial.Override(runtimeSky);
         }
@@ -432,7 +453,7 @@ namespace CoastalSanctuary.Runtime
 
             Color moon = new Color(.51f, .66f, 1f);
             Color warmLight = Color.Lerp(new Color(1f, .81f, .76f),
-                new Color32(255, 209, 152, 255), evening);
+                new Color32(255, 204, 146, 255), evening);
             Color sunColor = Color.Lerp(warmLight,
                 new Color(1f, .97f, .92f), midday);
             sunColor = Color.Lerp(sunColor, moon, night);
@@ -506,9 +527,10 @@ namespace CoastalSanctuary.Runtime
                 float density = (.45f + current.mist * .55f + night * .18f) * FogMultiplier;
                 fog.enabled.Override(density > 0f);
                 fog.colorMode.Override(FogColorMode.SkyColor);
-                fog.meanFreePath.Override(Mathf.Lerp(340f, 275f, matchingSun) / Mathf.Max(.001f, density));
+                fog.anisotropy.Override(Mathf.Lerp(.38f, .58f, golden));
+                fog.meanFreePath.Override(Mathf.Lerp(365f, 292f, matchingSun) / Mathf.Max(.001f, density));
                 fog.albedo.Override(Color.Lerp(new Color(.96f, .93f, .9f),
-                    new Color(.82f, .88f, .96f), clouds));
+                    new Color(.69f, .80f, .99f), Mathf.Max(clouds, night)));
             }
 
             Material skyMat = runtimeSky ? runtimeSky : SkyMaterial;
@@ -570,7 +592,7 @@ namespace CoastalSanctuary.Runtime
                 }
             }
 
-            float lanternAmount = LanternSchedule(hour);
+            float lanternAmount = LanternSchedule(hour) + .14f * matchingSun * golden;
             Shader.SetGlobalFloat("_SanctuarySolarBounce", .45f * matchingSun * Mathf.Clamp01(1f - lightning));
             Shader.SetGlobalFloat("_SanctuaryLampPower", lanternAmount);
             // WHY: Surface ripples need a stronger response at drizzle intensity than falling rain.
@@ -594,10 +616,10 @@ namespace CoastalSanctuary.Runtime
 
             if (bloom != null)
             {
-                bloom.threshold.Override(.82f);
-                bloom.scatter.Override(.54f);
+                bloom.threshold.Override(.94f);
+                bloom.scatter.Override(.48f);
                 bloom.intensity.Override(
-                    .16f + twilight * .04f + night * .06f +
+                    .17f + twilight * .045f + night * .045f +
                     current.glow * .08f);
                 bloom.tint.Override(Color.Lerp(
                     new Color(1f, .90f, .76f), new Color(1f, .80f, .60f), twilight * .55f));
@@ -606,7 +628,7 @@ namespace CoastalSanctuary.Runtime
             if (grading != null)
             {
                 grading.postExposure.Override(
-                    .02f - night * .14f - current.storm * .14f);
+                    .02f - night * .10f + night * rippleStrength * .21f - current.storm * .14f);
                 grading.contrast.Override(5f + twilight * 3f - clouds * 3f + rippleStrength * 4f);
                 grading.saturation.Override(
                     4f + current.warmth * 6f - clouds * 5f);
@@ -808,12 +830,12 @@ namespace CoastalSanctuary.Runtime
             rainMaterial.SetTexture("_BaseMap", Texture2D.whiteTexture);
             rain = MakeSystem("01 • Rain Streaks", effectsRoot,
                 Vector3.up * 10f, new Vector3(26f, 4f, 26f),
-                2400, 1.0f, .009f,
-                new Color(.76f, .86f, .98f, .30f), rainMaterial);
+                2400, 1.0f, .013f,
+                new Color(.74f, .86f, 1f, .40f), rainMaterial);
             var rainRenderer = rain.GetComponent<ParticleSystemRenderer>();
             rainRenderer.renderMode = ParticleSystemRenderMode.Stretch;
             rainRenderer.lengthScale = 3.6f;
-            rainRenderer.velocityScale = .024f;
+            rainRenderer.velocityScale = .019f;
             rainRenderer.maxParticleSize = .045f;
 
             snow = MakeSystem("02 • Coastal Snowfall", effectsRoot,
