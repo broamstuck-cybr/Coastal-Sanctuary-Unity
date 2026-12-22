@@ -30,28 +30,7 @@ namespace CoastalSanctuary.Editor
 
         private const int ShotWidth = 1280;
         private const int ShotHeight = 720;
-        private const int RoxieIndex = 2;
-
-        private static readonly string[] HeroNames =
-        {
-            "Traveler", "Yuna", "Roxie", "Mira", "Orla", "Lyra"
-        };
-
-        private static readonly string[] HeroFiles =
-        {
-            "Traveler.vrm", "Yuna.vrm", "Alicia.vrm",
-            "Mira.vrm", "Orla.vrm", "Lyra.glb"
-        };
-
-        private static readonly Color[] HeroColors =
-        {
-            new Color(0.76f, 0.58f, 0.28f),
-            new Color(0.25f, 0.63f, 0.77f),
-            new Color(0.72f, 0.19f, 0.25f),
-            new Color(0.44f, 0.33f, 0.73f),
-            new Color(0.24f, 0.61f, 0.48f),
-            new Color(0.33f, 0.45f, 0.79f)
-        };
+        private const int RoxieIndex = 0;
 
         [MenuItem("Coastal Sanctuary/1. Build Complete Game")]
         public static void BuildAll()
@@ -78,11 +57,11 @@ namespace CoastalSanctuary.Editor
                 ShowProgress("Importing interface artwork", 0.14f);
 
                 Sprite loading = AssetDatabase.LoadAssetAtPath<Sprite>(UI + "/loading-sanctuary.jpg");
-                var portraits = new Sprite[HeroNames.Length];
-
-                for (int i = 0; i < HeroNames.Length; i++)
-                    portraits[i] = ImportSprite(
-                        UI + "/Portraits/" + HeroNames[i] + ".png", 256);
+                var portrait = ImportSprite(UI + "/Portraits/portrait_roxie_aaa.png", 512);
+                var source = LoadModel("Roxie_AAA.glb");
+                var astrolabe = LoadModel("Astrolabe.glb");
+                if (!source || !astrolabe || !portrait)
+                    throw new InvalidOperationException("Missing Roxie_AAA.glb, Astrolabe.glb or portrait_roxie_aaa.png.");
 
                 ShowProgress("Preparing shaders and materials", 0.24f);
 
@@ -121,83 +100,35 @@ namespace CoastalSanctuary.Editor
                 controller.minMoveDistance = 0f;
 
                 var combat = player.AddComponent<GenshinCombatController>();
-                var heroes = new GameObject[HeroNames.Length];
-                var weapons = new GameObject[HeroNames.Length];
+                ShowProgress("Preparing Roxie", 0.42f);
+                var heroController = HumanoidAnimationControllerBuilder.BuildOrLoad();
+                var roxie = InstantiateModel(source, null);
+                roxie.name = "Roxie_AAA";
+                roxie.transform.localScale = Vector3.one;
+                roxie.SetActive(true);
+                var anim = GetOrAdd<Animator>(roxie);
+                if (!anim.avatar || !anim.avatar.isValid || !anim.avatar.isHuman)
+                    anim.avatar = CreateRoxieAvatar(roxie.transform);
+                anim.runtimeAnimatorController = heroController;
+                anim.applyRootMotion = false;
+                anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                roxie.transform.SetParent(player.transform, false);
 
-                ShowProgress("Building real CC0 Humanoid animation controller", 0.38f);
-                RuntimeAnimatorController heroController =
-                    HumanoidAnimationControllerBuilder.BuildOrLoad();
+                GetOrAdd<HeroSecondaryMotion>(roxie);
+                var visual = GetOrAdd<HeroVisualUpgrader>(roxie);
+                visual.HeroName = roxie.name;
+                visual.UpgradeMaterials(Materials + "/Heroes/Roxie_AAA");
 
-                GameObject astrolabe = LoadModel("Astrolabe.glb");
+                var weapon = InstantiateModel(astrolabe, roxie.transform);
+                SanctuaryWorldBuilder.UpgradeModelMaterials(weapon, AssetDatabase.GetAssetPath(astrolabe));
+                weapon.name = "Astrolabe";
+                weapon.SetActive(true);
+                foreach (Transform child in weapon.GetComponentsInChildren<Transform>(true))
+                    if (child.name is "Chiffon_L" or "Chiffon_R" or "Evenstar" or "Lunette" or "Talon_L" or "Talon_R")
+                        child.gameObject.SetActive(false);
 
-                for (int i = 0; i < HeroNames.Length; i++)
-                {
-                    ShowProgress("Preparing " + HeroNames[i], 0.42f + i * 0.06f);
-
-                    GameObject source = LoadModel(HeroFiles[i]);
-                    GameObject hero = source != null
-                        ? InstantiateModel(source, player.transform)
-                        : CreateStandIn(i, player.transform, characterShader);
-
-                    hero.name = source != null
-                        ? HeroNames[i]
-                        : HeroNames[i] + " [PENDING_UNIVRM_IMPORT]";
-
-                    hero.transform.localPosition = Vector3.zero;
-                    hero.transform.localRotation = Quaternion.identity;
-                    hero.SetActive(true);
-
-                    if (heroController != null)
-                    {
-                        var anim = GetOrAdd<Animator>(hero);
-                        // Keep native Humanoid avatar on VRM heroes so real CC0 mocap retargets cleanly!
-                        anim.runtimeAnimatorController = heroController;
-                        anim.applyRootMotion = false;
-                        anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                    }
-
-                    var visual = GetOrAdd<HeroVisualUpgrader>(hero);
-                    visual.HeroName = HeroNames[i];
-                    visual.IsGoddess = false;
-                    // Keep UniVRM's native MToon look clean on VRMs or upgrade gently without breaking skin
-                    if (!HeroFiles[i].EndsWith(".vrm", StringComparison.OrdinalIgnoreCase))
-                    {
-                        visual.UpgradeMaterials(Materials + "/Heroes/" + HeroNames[i]);
-                    }
-                    else
-                    {
-                        visual.UpgradeMaterials(Materials + "/Heroes/" + HeroNames[i]);
-                    }
-
-                    if (!HeroFiles[i].EndsWith(".vrm", StringComparison.OrdinalIgnoreCase))
-                        GetOrAdd<HeroSecondaryMotion>(hero);
-
-                    if (i == RoxieIndex && astrolabe != null)
-                    {
-                        GameObject weapon = InstantiateModel(astrolabe, hero.transform);
-                        SanctuaryWorldBuilder.UpgradeModelMaterials(weapon, AssetDatabase.GetAssetPath(astrolabe));
-                        weapon.name = "Astrolabe";
-                        weapon.SetActive(true);
-                        foreach (Transform child in weapon.GetComponentsInChildren<Transform>(true))
-                        {
-                            if (child.name == "Chiffon_L" || child.name == "Chiffon_R" ||
-                                child.name == "Evenstar" || child.name == "Lunette" ||
-                                child.name == "Talon_L" || child.name == "Talon_R")
-                            {
-                                child.gameObject.SetActive(false);
-                            }
-                        }
-
-                        if (visual.BindWeaponSocket(weapon, false) != null)
-                        {
-                            weapon.transform.localRotation = Quaternion.Euler(14f, 0f, -12f);
-                        }
-                        weapons[i] = weapon;
-                    }
-
-                    heroes[i] = hero;
-                    hero.SetActive(i == RoxieIndex);
-                }
+                if (!visual.BindWeaponSocket(weapon))
+                    throw new InvalidOperationException("Roxie_AAA is missing the right-hand grip.");
 
                 AssetDatabase.SaveAssets();
 
@@ -231,10 +162,10 @@ namespace CoastalSanctuary.Editor
                 combat.CameraRig = rig;
                 combat.HeroContainer = player.transform;
                 combat.ShowcasePedestal = world.ShowcasePedestal;
-                combat.HeroModels = heroes;
-                combat.WeaponModels = weapons;
+                combat.HeroModels = new[] { roxie };
+                combat.WeaponModels = new[] { weapon };
                 combat.MeleeHeroIndex = RoxieIndex;
-                combat.RangedHeroIndex = 5; // Lyra
+                combat.RangedHeroIndex = RoxieIndex;
                 combat.SitAnchors = world.SitAnchors;
                 combat.BossDirector = boss;
                 combat.WeatherManager = world.WeatherManager;
@@ -243,12 +174,14 @@ namespace CoastalSanctuary.Editor
                 boss.CombatController = combat;
 
                 var bossSO = new SerializedObject(boss);
-                bossSO.FindProperty("boss2204Model").objectReferenceValue = PrepareColabPrefab("boss_2204");
-                bossSO.FindProperty("eliteSentinelModel").objectReferenceValue = PrepareColabPrefab("elite_rift_sentinel");
+                bossSO.FindProperty("boss2204Model").objectReferenceValue = PrepareColabPrefab("AbyssalSovereign_2204");
+                bossSO.FindProperty("eliteSentinelModel").objectReferenceValue = PrepareColabPrefab("CoastalSentinel_V23");
                 bossSO.ApplyModifiedPropertiesWithoutUndo();
 
                 ui.LoadingArtwork = loading;
-                ui.HeroPortraits = portraits;
+                if (ui.HeroPortraits == null || ui.HeroPortraits.Length != 1)
+                    ui.HeroPortraits = new Sprite[1];
+                ui.HeroPortraits[0] = portrait;
                 string headingFontPath = File.Exists(UI + "/Fonts/CormorantGaramond-Bold.ttf")
                     ? UI + "/Fonts/CormorantGaramond-Bold.ttf"
                     : File.Exists(UI + "/Fonts/PlayfairDisplay-Bold.ttf")
@@ -273,22 +206,12 @@ namespace CoastalSanctuary.Editor
                 ui.UiHpFillJade = ImportChromeSprite(chromeDir + "/ui_hp_fill_jade.png", Vector4.zero);
                 ui.UiBossHpFrame = ImportChromeSprite(chromeDir + "/ui_boss_hp_frame.png", Vector4.zero);
                 ui.UiBossFillCrimson = ImportChromeSprite(chromeDir + "/ui_boss_fill_crimson.png", Vector4.zero);
-                ui.UiPartySlot = ImportChromeSprite(chromeDir + "/ui_party_slot.png", Vector4.zero);
-                ui.UiQuestPlaque = ImportChromeSprite(chromeDir + "/ui_quest_plaque.png", Vector4.zero);
                 ui.UiModalFrame = ImportChromeSprite(chromeDir + "/ui_modal_frame.png", new Vector4(96, 96, 96, 96));
                 ui.UiTabActive = ImportChromeSprite(chromeDir + "/ui_tab_active.png", Vector4.zero);
                 ui.UiCardFrame = ImportChromeSprite(chromeDir + "/ui_card_frame.png", new Vector4(56, 52, 56, 52));
                 ui.UiDividerGold = ImportChromeSprite(chromeDir + "/ui_divider_gold.png", Vector4.zero);
                 ui.UiMinimapRing = ImportChromeSprite(chromeDir + "/ui_minimap_ring.png", Vector4.zero);
                 ui.UiKeycap = ImportChromeSprite(chromeDir + "/ui_keycap.png", Vector4.zero);
-                string aliciaPortraitPath = UI + "/Portraits/portrait_alicia.png";
-                if (File.Exists(aliciaPortraitPath))
-                {
-                    var aliciaPortrait = ImportChromeSprite(aliciaPortraitPath, Vector4.zero);
-                    if (aliciaPortrait && portraits != null && portraits.Length > RoxieIndex)
-                        portraits[RoxieIndex] = aliciaPortrait;
-                    ui.HeroPortraits = portraits;
-                }
                 ui.HudCombatIcon = ImportChromeSprite(chromeDir + "/hud_combat.png", Vector4.zero);
                 ui.HudHeroesIcon = ImportChromeSprite(chromeDir + "/hud_heroes.png", Vector4.zero);
                 ui.HudGearIcon = ImportChromeSprite(chromeDir + "/hud_gear.png", Vector4.zero);
@@ -349,10 +272,8 @@ namespace CoastalSanctuary.Editor
                 living.PetalTemplate = pm;
                 living.GullBodyTemplate = EnsureSimpleMat("LivingGullBody", litS, new Color(0.95f, 0.96f, 0.98f, 1f), false, null, true);
                 living.GullTipTemplate = EnsureSimpleMat("LivingGullTip", litS, new Color(0.18f, 0.22f, 0.29f, 1f), false, null, true);
-                living.CafeNpcModel = heroes.Length > 4 ? heroes[4] : null;
-                living.ForgeNpcModel = heroes.Length > 0 ? heroes[0] : null;
-                living.TreasureChestModel = PrepareColabPrefab("sanctuary_treasure_chest");
-                living.StarbladeModel = PrepareColabPrefab("legendary_starblade");
+                living.TreasureChestModel = PrepareColabPrefab("sanctuary_treasure_chest", "_a100");
+                living.StarbladeModel = PrepareColabPrefab("legendary_starblade", "_a100");
                 ui.Combat = combat;
                 ui.CameraRig = rig;
                 ui.Weather = world.WeatherManager;
@@ -595,11 +516,11 @@ namespace CoastalSanctuary.Editor
             }
         }
 
-        private static GameObject PrepareColabPrefab(string name)
+        private static GameObject PrepareColabPrefab(string name, string suffix = "")
         {
             const string folder = Root + "/Prefabs";
             EnsureFolder(folder);
-            string path = Root + "/Art/ColabA100/" + name + "_a100.glb";
+            string path = Root + "/Art/ColabA100/" + name + suffix + ".glb";
             var source = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             if (!source) throw new FileNotFoundException("Missing Colab model", path);
 
@@ -688,7 +609,7 @@ namespace CoastalSanctuary.Editor
                         return importedSprite;
                 }
 
-                Debug.LogWarning("Sprite unavailable. Check the WebP importer for " + path);
+                Debug.LogWarning("Sprite unavailable at " + path);
             }
 
             return sprite;
@@ -795,119 +716,47 @@ namespace CoastalSanctuary.Editor
             return instance;
         }
 
-        private static GameObject CreateStandIn(int index, Transform parent, Shader shader)
+        private static Avatar CreateRoxieAvatar(Transform root)
         {
-            var hero = new GameObject(HeroNames[index] + " [PENDING_UNIVRM_IMPORT]");
-            hero.transform.SetParent(parent, false);
-
-            Material cloth = StandInMaterial(HeroNames[index] + "Cloth",
-                shader, HeroColors[index]);
-
-            Material skin = StandInMaterial("Skin", shader,
-                new Color(0.94f, 0.74f, 0.61f));
-
-            Material hair = StandInMaterial(HeroNames[index] + "Hair", shader,
-                Color.Lerp(HeroColors[index], new Color(0.12f, 0.09f, 0.13f), 0.68f));
-
-            Material trim = StandInMaterial("Trim", shader,
-                new Color(0.85f, 0.66f, 0.32f));
-
-            Material boots = StandInMaterial("Boots", shader,
-                new Color(0.14f, 0.11f, 0.15f));
-
-            Transform t = hero.transform;
-
-            Part(t, "Tunic", PrimitiveType.Capsule, cloth,
-                new Vector3(0f, 1.04f, 0f), new Vector3(0.43f, 0.34f, 0.30f));
-
-            Part(t, "Cloak", PrimitiveType.Capsule, cloth,
-                new Vector3(0f, 0.94f, -0.15f), new Vector3(0.54f, 0.47f, 0.19f),
-                new Vector3(12f, 0f, 0f));
-
-            Part(t, "Mantle", PrimitiveType.Sphere, cloth,
-                new Vector3(0f, 1.29f, -0.035f), new Vector3(0.59f, 0.20f, 0.35f));
-
-            Part(t, "Sash", PrimitiveType.Sphere, trim,
-                new Vector3(0f, 0.94f, 0f), new Vector3(0.44f, 0.10f, 0.32f));
-
-            Part(t, "Neck", PrimitiveType.Capsule, skin,
-                new Vector3(0f, 1.39f, 0f), new Vector3(0.15f, 0.10f, 0.15f));
-
-            Part(t, "Head", PrimitiveType.Sphere, skin,
-                new Vector3(0f, 1.565f, 0.015f), new Vector3(0.32f, 0.39f, 0.31f));
-
-            Part(t, "Hair", PrimitiveType.Sphere, hair,
-                new Vector3(0f, 1.65f, -0.025f), new Vector3(0.36f, 0.29f, 0.35f));
-
-            Part(t, "BackHair", PrimitiveType.Capsule, hair,
-                new Vector3(0f, 1.44f, -0.125f), new Vector3(0.34f, 0.24f, 0.17f));
-
-            Part(t, "Brooch", PrimitiveType.Sphere, trim,
-                new Vector3(0f, 1.27f, 0.155f), Vector3.one * 0.075f);
-
-            for (int side = -1; side <= 1; side += 2)
+            // WHY: UniGLTF can import the complete skeleton without a Unity Avatar subasset.
+            var bones = new List<(Transform, HumanBodyBones)>();
+            Transform leftLeg = null, rightLeg = null;
+            foreach (Transform bone in root.GetComponentsInChildren<Transform>())
             {
-                string suffix = side < 0 ? "_L" : "_R";
-
-                Part(t, "Sleeve" + suffix, PrimitiveType.Capsule, cloth,
-                    new Vector3(side * 0.275f, 1.115f, 0f),
-                    new Vector3(0.145f, 0.205f, 0.145f),
-                    new Vector3(0f, 0f, side * 11f));
-
-                Part(t, "Hand" + suffix, PrimitiveType.Sphere, skin,
-                    new Vector3(side * 0.32f, 0.887f, 0.025f),
-                    new Vector3(0.11f, 0.15f, 0.115f));
-
-                Part(t, "Leg" + suffix, PrimitiveType.Capsule, boots,
-                    new Vector3(side * 0.115f, 0.49f, 0f),
-                    new Vector3(0.185f, 0.37f, 0.19f));
-
-                Part(t, "Boot" + suffix, PrimitiveType.Capsule, boots,
-                    new Vector3(side * 0.115f, 0.125f, 0.035f),
-                    new Vector3(0.19f, 0.125f, 0.255f));
-
-                Part(t, "Fringe" + suffix, PrimitiveType.Capsule, hair,
-                    new Vector3(side * 0.14f, 1.56f, 0.075f),
-                    new Vector3(0.075f, 0.125f, 0.085f),
-                    new Vector3(0f, 0f, side * 9f));
-
-                Part(t, "Eye" + suffix, PrimitiveType.Sphere, boots,
-                    new Vector3(side * 0.063f, 1.575f, 0.156f),
-                    new Vector3(0.027f, 0.042f, 0.018f));
+                if (!bone.name.StartsWith("J_Bip_", StringComparison.Ordinal)) continue;
+                string key = bone.name.Substring(6).Replace("C_", "").Replace("L_", "Left")
+                    .Replace("R_", "Right").Replace("ToeBase", "Toes");
+                if (Enum.TryParse(key, out HumanBodyBones id))
+                {
+                    bones.Add((bone, id));
+                    if (id == HumanBodyBones.LeftUpperLeg) leftLeg = bone;
+                    else if (id == HumanBodyBones.RightUpperLeg) rightLeg = bone;
+                }
             }
 
-            return hero;
-        }
+            // WHY: Align rest pose to Unity Humanoid +Z forward so left/right arm muscle axes do not invert.
+            Transform armature = root.Find("Armature");
+            if (leftLeg && rightLeg && rightLeg.position.x < leftLeg.position.x)
+            {
+                Debug.Log($"[RoxieAvatar] Flipping Armature 180 yaw (R.x={rightLeg.position.x:F3} < L.x={leftLeg.position.x:F3}).");
+                if (armature)
+                    armature.localRotation = Quaternion.Euler(0f, 180f, 0f) * armature.localRotation;
+                else
+                    root.localRotation = Quaternion.Euler(0f, 180f, 0f) * root.localRotation;
+            }
+            else if (leftLeg && rightLeg)
+            {
+                Debug.Log($"[RoxieAvatar] Rest pose OK (R.x={rightLeg.position.x:F3}, L.x={leftLeg.position.x:F3}).");
+            }
 
-        private static Material StandInMaterial(string name, Shader shader, Color color)
-        {
-            Material material = EnsureMaterial(
-                Materials + "/Pending_" + name + ".mat", shader);
+            var avatar = UniHumanoid.HumanoidLoader.BuildHumanAvatarFromMap(root, bones);
+            if (!avatar || !avatar.isValid || !avatar.isHuman)
+                throw new InvalidOperationException("Invalid Roxie_AAA Humanoid skeleton.");
 
-            if (material.HasProperty("_BaseColor"))
-                material.SetColor("_BaseColor", color);
-
-            if (material.HasProperty("_Color"))
-                material.SetColor("_Color", color);
-
-            EditorUtility.SetDirty(material);
-            return material;
-        }
-
-        private static void Part(Transform parent, string name, PrimitiveType type,
-            Material material, Vector3 position, Vector3 scale, Vector3 angles = default)
-        {
-            GameObject part = GameObject.CreatePrimitive(type);
-            part.name = name;
-            part.transform.SetParent(parent, false);
-            part.transform.localPosition = position;
-            part.transform.localScale = scale;
-            part.transform.localRotation = Quaternion.Euler(angles);
-
-            if (part.TryGetComponent<Collider>(out var collider))
-                Object.DestroyImmediate(collider);
-
-            part.GetComponent<Renderer>().sharedMaterial = material;
+            avatar.name = "Roxie_AAA";
+            EnsureFolder(Root + "/Prefabs");
+            AssetDatabase.CreateAsset(avatar, Root + "/Prefabs/Roxie_AAA.asset");
+            return avatar;
         }
 
         private static Camera CreateMainCamera(Transform player)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
@@ -11,7 +12,7 @@ namespace CoastalSanctuary.Runtime
     public enum GameScreenMode
     {
         Loading, Title, Play, Heroes, System, Shop, Inventory,
-        Quests, Campaign, Map, TimeWeather, Settings, Sit
+        Quests, Campaign, Map, TimeWeather, Settings, Sit, Showcase
     }
 
     [DisallowMultipleComponent]
@@ -22,8 +23,8 @@ namespace CoastalSanctuary.Runtime
         public GenshinCameraRig CameraRig;
         public Transform HeroContainer;
         public Transform ShowcasePedestal;
-        public GameObject[] HeroModels = new GameObject[6];
-        public GameObject[] WeaponModels = new GameObject[6];
+        public GameObject[] HeroModels = new GameObject[1];
+        public GameObject[] WeaponModels = new GameObject[1];
         public Transform[] SitAnchors;
         public CampaignBossDirector BossDirector;
         public SanctuaryWeatherManager WeatherManager;
@@ -40,7 +41,7 @@ namespace CoastalSanctuary.Runtime
 
         [Header("Combat")]
         public int MeleeHeroIndex;
-        public int RangedHeroIndex = 1;
+        public int RangedHeroIndex;
         [Min(0.1f)] public float MeleeRange = 3.4f;
         [Min(1f)] public float ProjectileSpeed = 24f;
         [Min(1f)] public float ProjectileRange = 38f;
@@ -55,6 +56,8 @@ namespace CoastalSanctuary.Runtime
         public float PlayerMaxHp { get; private set; } = 100f;
         public float[] SkillCooldowns { get; } = new float[5];
         public float[] SkillMaxCooldowns { get; } = new float[5];
+        internal float DashCooldownRemaining => dashCooldown;
+        internal Vector3 CaptureMove { get; set; }
         public bool WeaponVisible { get; private set; }
         public bool ShowcasePoseActive { get; private set; }
         public int ShowcaseTab { get; private set; }
@@ -68,7 +71,10 @@ namespace CoastalSanctuary.Runtime
         const float CoyoteDuration = 0.12f;
         const float WeaponStowDelay = 4.5f;
         const float ComboWindow = 0.95f;
-        const float SlamImpact = 0.52f;
+        const float InputBuffer = 0.12f;
+        const int DashAction = 5;
+        const float HitstopScale = 0.05f;
+        static readonly float[] MeleeContact = { 0.18f, 0.22f, 0.55f };
         const float SlamDuration = 0.78f;
 
         static readonly float[] Cooldowns = { 0.31f, 7f, 9f, 12f, 20f };
@@ -99,8 +105,9 @@ namespace CoastalSanctuary.Runtime
         Animator animator;
         readonly Dictionary<int, AnimatorControllerParameterType> parameters = new();
 
-        int activeHero;
-        int partySlot;
+        int bufferedAction = -1;
+        float bufferedUntil;
+        float preImpactScale;
         int combo;
         float comboTimer;
         float verticalSpeed;
@@ -115,7 +122,6 @@ namespace CoastalSanctuary.Runtime
         float attackLock;
         float landingOffset;
         float landingVelocity;
-        float animatorSpeed = 1f;
         bool wasGrounded;
         bool exhausted;
         bool initialized;
@@ -139,7 +145,7 @@ namespace CoastalSanctuary.Runtime
         {
             public Vector3 Origin, Direction, Center;
             public float Age, Duration, ImpactAge, Radius, Damage;
-            public int Slot, Combo, Hero;
+            public int Slot, Combo;
             public bool Projectile;
             public bool Slam => Slot == 0 && Combo == 2;
         }
@@ -151,8 +157,7 @@ namespace CoastalSanctuary.Runtime
             && (transform.position - warTable).sqrMagnitude <= 4.2f * 4.2f;
 
         bool Playing => ActiveMode == GameScreenMode.Play;
-        bool Ranged => partySlot == 1;
-        bool CanAct => Playing && PlayerHp > 0f && hitstop <= 0f;
+        bool CanAct => Playing && PlayerHp > 0f && Time.timeScale > 0f;
 
         void Awake()
         {
@@ -173,7 +178,7 @@ namespace CoastalSanctuary.Runtime
             if (HeroContainer) visualOrigin = HeroContainer.localPosition;
 
             initialized = true;
-            SetActiveHeroModel(MeleeHeroIndex);
+            SetActiveHeroModel(0);
             RefreshWeapon();
             FindNearestBench();
         }
@@ -192,8 +197,8 @@ namespace CoastalSanctuary.Runtime
             float dt = Time.deltaTime;
             FindNearestBench();
 
-            Keyboard keyboard = Keyboard.current;
-            Mouse mouse = Mouse.current;
+            Keyboard keyboard = SanctuaryPlaytestCapture.Requested ? null : Keyboard.current;
+            Mouse mouse = SanctuaryPlaytestCapture.Requested ? null : Mouse.current;
 
             if (ActiveMode == GameScreenMode.Sit)
             {
@@ -208,9 +213,8 @@ namespace CoastalSanctuary.Runtime
 
             if (hitstop > 0f)
             {
-                hitstop = Mathf.Max(0f, hitstop - Time.unscaledDeltaTime);
-                if (hitstop <= 0f) RestoreAnimatorSpeed();
-                return;
+                hitstop -= Time.unscaledDeltaTime;
+                if (hitstop <= 0f) EndHitstop();
             }
 
             for (int i = 0; i < SkillCooldowns.Length; i++)
@@ -227,8 +231,6 @@ namespace CoastalSanctuary.Runtime
             {
                 if (keyboard != null)
                 {
-                    if (keyboard.digit1Key.wasPressedThisFrame) SwapParty(0);
-                    if (keyboard.digit2Key.wasPressedThisFrame) SwapParty(1);
                     if (keyboard.fKey.wasPressedThisFrame && !NearWarTable) TriggerSitToggle();
 
                     if (!Playing) return;
@@ -244,8 +246,11 @@ namespace CoastalSanctuary.Runtime
                 }
 
                 if ((keyboard != null && keyboard.kKey.wasPressedThisFrame) ||
-                    (mouse != null && mouse.leftButton.wasPressedThisFrame))
+                    (mouse != null && mouse.leftButton.wasPressedThisFrame &&
+                     (!EventSystem.current || !EventSystem.current.IsPointerOverGameObject())))
                     TriggerSkill(0);
+
+                FlushInput();
             }
 
             UpdateMovement(keyboard, dt);
@@ -261,6 +266,7 @@ namespace CoastalSanctuary.Runtime
 
         Vector3 ReadDirection(Keyboard keyboard)
         {
+            if (CaptureMove != Vector3.zero && PlayerHp > 0f) return CaptureMove;
             if (keyboard == null || PlayerHp <= 0f) return Vector3.zero;
 
             float x = (keyboard.dKey.isPressed ? 1f : 0f) -
@@ -294,7 +300,7 @@ namespace CoastalSanctuary.Runtime
             else coyoteTimer = Mathf.Max(0f, coyoteTimer - dt);
 
             if (keyboard != null && keyboard.spaceKey.wasPressedThisFrame &&
-                coyoteTimer > 0f && !dashing && PlayerHp > 0f)
+                coyoteTimer > 0f && !dashing && attackLock <= 0f && hitstop <= 0f && PlayerHp > 0f)
             {
                 verticalSpeed = Mathf.Sqrt(2f * Gravity * JumpHeight);
                 coyoteTimer = 0f;
@@ -382,9 +388,43 @@ namespace CoastalSanctuary.Runtime
             regenTimer = RegenDelay;
         }
 
+        bool Ready(int action)
+        {
+            if (!CanAct || dashTimer > 0f) return false;
+
+            float cooldown = action == DashAction ? dashCooldown : SkillCooldowns[action];
+            if (cooldown > InputBuffer) return false;
+            if (attackLock > 0f || hitstop > 0f || cooldown > 0f)
+            {
+                bufferedAction = action;
+                bufferedUntil = Time.unscaledTime + InputBuffer;
+                return false;
+            }
+
+            bufferedAction = -1;
+            return true;
+        }
+
+        void FlushInput()
+        {
+            if (bufferedAction < 0) return;
+            if (Time.unscaledTime > bufferedUntil)
+            {
+                bufferedAction = -1;
+                return;
+            }
+            if (attackLock > 0f || hitstop > 0f) return;
+
+            int action = bufferedAction;
+            if ((action == DashAction ? dashCooldown : SkillCooldowns[action]) > 0f) return;
+            bufferedAction = -1;
+            if (action == DashAction) TriggerDash();
+            else TriggerSkill(action);
+        }
+
         public void TriggerDash()
         {
-            if (!CanAct || dashTimer > 0f || dashCooldown > 0f || Stamina < DashCost) return;
+            if (Stamina < DashCost || !Ready(DashAction)) return;
 
             dashDirection = ReadDirection(Keyboard.current);
             if (dashDirection.sqrMagnitude < 0.01f) dashDirection = transform.forward;
@@ -394,7 +434,6 @@ namespace CoastalSanctuary.Runtime
             turnVelocity = 0f;
             dashTimer = DashDuration;
             dashCooldown = 0.55f;
-            attackLock = 0f;
             SpendStamina(DashCost);
             FireTrigger(DashId);
         }
@@ -403,7 +442,7 @@ namespace CoastalSanctuary.Runtime
         {
             if (ActiveMode == mode) return;
 
-            if (ActiveMode == GameScreenMode.Heroes)
+            if (ActiveMode is GameScreenMode.Heroes or GameScreenMode.Showcase)
             {
                 RestoreShowcase();
                 ShowcasePoseActive = false;
@@ -432,16 +471,21 @@ namespace CoastalSanctuary.Runtime
 
             if (!Playing)
             {
-                dashTimer = attackLock = hitstop = comboTimer = weaponTimer = 0f;
-                planarVelocity = Vector3.zero;
-                combo = 0;
-                RestoreAnimatorSpeed();
-                ClearEffects();
+                bufferedAction = -1;
+                EndHitstop();
+                if (mode is GameScreenMode.Sit or GameScreenMode.Title or GameScreenMode.Loading or GameScreenMode.Showcase)
+                {
+                    dashTimer = attackLock = comboTimer = weaponTimer = 0f;
+                    planarVelocity = Vector3.zero;
+                    combo = 0;
+                    ClearEffects();
+                }
             }
 
-            if (mode == GameScreenMode.Heroes)
+            if (mode is GameScreenMode.Heroes or GameScreenMode.Showcase)
             {
                 ShowcaseTab = 0;
+                SetCastLift(0f);
                 PlaceShowcase();
             }
 
@@ -456,7 +500,7 @@ namespace CoastalSanctuary.Runtime
 
         public void ToggleShowcasePose()
         {
-            if (ActiveMode != GameScreenMode.Heroes) return;
+            if (ActiveMode != GameScreenMode.Heroes && ActiveMode != GameScreenMode.Showcase) return;
 
             ShowcasePoseActive = !ShowcasePoseActive;
             SetBool(PoseId, ShowcasePoseActive);
@@ -465,10 +509,18 @@ namespace CoastalSanctuary.Runtime
 
         void PlaceShowcase()
         {
-            if (!ShowcasePedestal || !HeroContainer || HeroContainer == transform ||
-                ShowcasePedestal.IsChildOf(HeroContainer) || showcaseRoot) return;
+            if (!ShowcasePedestal || showcaseRoot) return;
+            Transform model = HeroContainer;
+            // WHY: The master scene puts the controller on HeroContainer. Move only its visual child.
+            if (!model || model == transform)
+            {
+                if (ActiveMode != GameScreenMode.Showcase || HeroModels == null ||
+                    HeroModels.Length == 0 || !HeroModels[0]) return;
+                model = HeroModels[0].transform;
+            }
+            if (model == transform || ShowcasePedestal.IsChildOf(model)) return;
 
-            showcaseRoot = HeroContainer;
+            showcaseRoot = model;
             originalParent = showcaseRoot.parent;
             originalPosition = showcaseRoot.localPosition;
             originalRotation = showcaseRoot.localRotation;
@@ -490,43 +542,24 @@ namespace CoastalSanctuary.Runtime
             showcaseRoot = null;
         }
 
-        public void SwapParty(int slot)
-        {
-            if (!Playing || PlayerHp <= 0f || (uint)slot > 1u) return;
-
-            int index = slot == 0 ? MeleeHeroIndex : RangedHeroIndex;
-            if (HeroModels == null || (uint)index >= (uint)HeroModels.Length ||
-                !HeroModels[index]) return;
-
-            partySlot = slot;
-            combo = 0;
-            comboTimer = attackLock = 0f;
-            SetActiveHeroModel(index);
-        }
+        public int SwapParty(int slot) => 0;
 
         public void SetActiveHeroModel(int heroIndex)
         {
-            if (HeroModels == null || (uint)heroIndex >= (uint)HeroModels.Length) return;
-
-            RestoreAnimatorSpeed();
-            SetCastLift(0f);
-            activeHero = heroIndex;
-
-            if (heroIndex == RangedHeroIndex) partySlot = 1;
-            else if (heroIndex == MeleeHeroIndex) partySlot = 0;
+            MeleeHeroIndex = RangedHeroIndex = 0;
+            if (HeroModels == null || HeroModels.Length == 0) return;
 
             for (int i = 0; i < HeroModels.Length; i++)
                 if (HeroModels[i] && HeroModels[i] != gameObject)
-                    HeroModels[i].SetActive(i == heroIndex);
+                    HeroModels[i].SetActive(i == 0);
 
-            GameObject model = HeroModels[heroIndex];
+            GameObject model = HeroModels[0];
             visual = model ? model.GetComponentInChildren<HeroVisualUpgrader>(true) : null;
             animator = model ? model.GetComponentInChildren<Animator>(true) : null;
             parameters.Clear();
 
             if (animator && animator.runtimeAnimatorController)
             {
-                animatorSpeed = animator.speed;
                 foreach (AnimatorControllerParameter parameter in animator.parameters)
                     parameters[parameter.nameHash] = parameter.type;
             }
@@ -556,7 +589,7 @@ namespace CoastalSanctuary.Runtime
         {
             WeaponVisible = ActiveMode switch
             {
-                GameScreenMode.Heroes => ShowcaseTab == 1 || ShowcasePoseActive,
+                GameScreenMode.Heroes or GameScreenMode.Showcase => ShowcaseTab == 1 || ShowcasePoseActive,
                 GameScreenMode.Play => PlayerHp > 0f && (weaponTimer > 0f || (BossDirector && BossDirector.IsActive)),
                 GameScreenMode.Campaign => true,
                 _ => false
@@ -567,7 +600,7 @@ namespace CoastalSanctuary.Runtime
             for (int i = 0; i < WeaponModels.Length; i++)
             {
                 GameObject weapon = WeaponModels[i];
-                bool visible = WeaponVisible && i == activeHero;
+                bool visible = WeaponVisible && i == 0;
 
                 if (weapon && weapon != gameObject && weapon.activeSelf != visible)
                     weapon.SetActive(visible);
@@ -578,15 +611,21 @@ namespace CoastalSanctuary.Runtime
         {
             Array.Clear(SkillCooldowns, 0, SkillCooldowns.Length);
             combo = 0;
-            dashTimer = hitstop = attackLock = comboTimer = aegisUntil = 0f;
-            RestoreAnimatorSpeed();
+            dashTimer = dashCooldown = attackLock = comboTimer = aegisUntil = 0f;
             ClearEffects();
+        }
+
+        internal void ReleaseSlamForCapture()
+        {
+            // WHY: The still camera layers Q over the third slash before its ribbon fades.
+            attackLock = 0f;
+            bufferedAction = -1;
+            EndHitstop();
         }
 
         public void TriggerSkill(int slot)
         {
-            if (!CanAct || (uint)slot >= 5u || SkillCooldowns[slot] > 0f ||
-                attackLock > 0f || dashTimer > 0f) return;
+            if ((uint)slot >= (uint)SkillCooldowns.Length || !Ready(slot)) return;
 
             int hit = combo;
             float damage = Damage[slot];
@@ -603,11 +642,12 @@ namespace CoastalSanctuary.Runtime
                 combo = 0;
                 comboTimer = 0f;
                 FireTrigger(SkillIds[slot]);
+                SanctuaryAudio.PlaySkillCast(slot);
             }
 
             SkillCooldowns[slot] = SkillMaxCooldowns[slot];
             if (slot == 3) aegisUntil = Time.time + 6f;
-            attackLock = slot != 0 ? 0.34f : hit == 2 ? SlamDuration : 0.21f;
+            attackLock = slot != 0 ? 0.34f : hit == 2 ? SlamDuration : 0.24f;
             if (slot == 4 && CameraRig) CameraRig.TriggerBurstCamera(0.95f);
             weaponTimer = WeaponStowDelay;
             RefreshWeapon();
@@ -620,30 +660,23 @@ namespace CoastalSanctuary.Runtime
             Vector3 direction = transform.forward;
             bool aimed = TryTarget(out Vector3 target);
             Vector3 offset = Vector3.ProjectOnPlane(target - origin, Vector3.up);
-            bool projectile = slot == 1 || (slot == 0 && Ranged);
+            bool projectile = slot == 1;
             if (aimed && offset.sqrMagnitude > 0.001f && (slot == 2 || slot == 4 || (projectile && Vector3.Dot(direction, offset.normalized) > 0.35f)))
                 direction = offset.normalized;
 
             float reach = MeleeRange + slot * 0.32f;
-            Vector3 center = slot switch
-            {
-                0 when projectile && hit == 2 => origin + direction *
-                    (aimed && Vector3.Dot(direction, offset) > 0f ? offset.magnitude : ProjectileRange),
-                2 => aimed ? target : origin + direction * 6f,
-                4 when Ranged => aimed ? target : origin + direction * 5f,
-                _ => origin
-            };
+            Vector3 center = slot == 2 ? (aimed ? target : origin + direction * 6f) : origin;
             float flight = ProjectileRange / Mathf.Max(ProjectileSpeed, 1f);
             effects.Add(new Effect
             {
-                Slot = slot, Combo = hit, Hero = activeHero, Origin = origin, Center = center, Direction = direction,
+                Slot = slot, Combo = hit, Origin = origin, Center = center, Direction = direction,
                 Duration = slot switch
                 {
                     0 when hit == 2 => SlamDuration,
                     _ when projectile => flight + 0.42f,
                     0 => 0.43f, 2 => 1.48f, 3 => 6f, _ => 2.15f
                 },
-                Radius = projectile ? (slot == 1 ? 2.25f : 0.85f) : reach,
+                Radius = projectile ? 2.25f : reach,
                 Projectile = projectile, Damage = damage, ImpactAge = -1f
             });
         }
@@ -660,7 +693,7 @@ namespace CoastalSanctuary.Runtime
         void ResolveImpact(ref Effect e, float lastAge)
         {
             if (e.ImpactAge >= 0f) return;
-            if (e.Projectile && !e.Slam)
+            if (e.Projectile)
             {
                 float travel = Mathf.Min(ProjectileRange, e.Age * ProjectileSpeed);
                 Vector3 tip = e.Origin + e.Direction * travel;
@@ -679,27 +712,31 @@ namespace CoastalSanctuary.Runtime
             }
             else if (e.Age < (e.Slot switch
             {
-                0 when e.Slam => SlamImpact, 2 => 0.39f, 4 => 0.47f, _ => 0.085f
+                0 => MeleeContact[e.Combo], 2 => 0.39f, 4 => 0.47f, _ => 0.09f
             })) return;
 
-            if (e.Slot == 0 && !e.Projectile) e.Origin = e.Center = transform.position;
+            if (e.Slot == 0) e.Origin = e.Center = transform.position;
 
             e.ImpactAge = e.Age;
             if (!BossDirector || !BossDirector.IsActive) return;
-            if (e.Slot == 0 && !e.Projectile &&
+            if (e.Slot == 0 &&
                 (!TryTarget(out Vector3 foe) || Vector3.Dot(e.Direction, (foe - e.Origin).normalized) < -0.05f))
                 return;
 
+            bool critical = BossDirector.IsBossBroken || e.Slot != 0;
             bool hit = BossDirector.ApplyPlayerHit(e.Origin, e.Center, e.Radius, e.Damage, e.Slot,
                 e.Projectile || e.Slot == 2 || e.Slot == 4);
-            if (!hit || !BossDirector.IsActive) return;
+            if (!hit) return;
+            SanctuaryAudio.PlayHit(critical);
+            if (!BossDirector.IsActive || !CanAct) return;
 
-            hitstop = Mathf.Max(hitstop, e.Slot == 0 ? (e.Combo == 2 ? 0.035f : 0.016f) : 0.065f);
-            if (animator && animator.speed > 0f)
+            if (CameraRig) CameraRig.AddImpact(e.Direction, e.Slot != 0 ? 0.62f : e.Slam ? 0.48f : 0.28f);
+            if (hitstop <= 0f)
             {
-                animatorSpeed = animator.speed;
-                animator.speed = 0f;
+                preImpactScale = Time.timeScale;
+                Time.timeScale = preImpactScale * HitstopScale;
             }
+            hitstop = Mathf.Max(hitstop, e.Slot != 0 ? 0.070f : e.Slam ? 0.045f : 0.025f);
         }
 
         void UpdateEffects(float dt)
@@ -711,6 +748,11 @@ namespace CoastalSanctuary.Runtime
                 Effect e = effects[i];
                 float lastAge = e.Age;
                 e.Age += dt;
+                if (e.Slot == 0)
+                {
+                    float swing = MeleeContact[e.Combo] - 0.11f;
+                    if (lastAge < swing && e.Age >= swing) SanctuaryAudio.PlaySlash(e.Combo);
+                }
                 ResolveImpact(ref e, lastAge);
                 // WHY: A killing blow can finish the encounter and teleport during ApplyPlayerHit.
                 if (effects.Count == 0) return;
@@ -738,6 +780,7 @@ namespace CoastalSanctuary.Runtime
         void LateUpdate()
         {
             if (fx == null) return;
+            if (!Playing) { fx.HideLights(); return; }
             fx.Begin();
             for (int i = 0; i < effects.Count; i++)
                 fx.Draw(effects[i], transform.position, ProjectileSpeed);
@@ -748,8 +791,8 @@ namespace CoastalSanctuary.Runtime
         {
             if (liftRoot) liftRoot.localPosition = liftRest;
             liftRoot = null;
-            if (height <= 0f || HeroModels == null || (uint)activeHero >= HeroModels.Length || !HeroModels[activeHero]) return;
-            Transform model = HeroModels[activeHero].transform;
+            if (height <= 0f || HeroModels == null || HeroModels.Length == 0 || !HeroModels[0]) return;
+            Transform model = HeroModels[0].transform;
             if (model == transform) return;
             liftRoot = model;
             liftRest = model.localPosition;
@@ -760,15 +803,8 @@ namespace CoastalSanctuary.Runtime
         {
             const float Tau = Mathf.PI * 2f;
             static readonly Vector3 Up = Vector3.up;
-            static readonly (Color main, Color accent)[] Elements =
-            {
-                (new Color(.035f, 1.43f, .87f), new Color(.51f, 1.82f, 1.14f)),
-                (new Color(2.05f, .48f, .035f), new Color(1.85f, .032f, .095f)),
-                (new Color(.045f, .96f, 1.92f), new Color(1.92f, 1.22f, .41f)),
-                (new Color(.22f, .91f, 1.72f), new Color(1.03f, 1.45f, 1.78f)),
-                (new Color(1.89f, .97f, .14f), new Color(1.38f, .43f, .095f)),
-                (new Color(.72f, .16f, 1.91f), new Color(1.63f, .34f, 1.47f))
-            };
+            static readonly Color main = new(.045f, .96f, 1.92f);
+            static readonly Color accent = new(1.92f, 1.22f, .41f);
             static readonly int Tint = Shader.PropertyToID("_BaseColor");
             static readonly int Rim = Shader.PropertyToID("_RimColor");
             static readonly int Map = Shader.PropertyToID("_MainTex");
@@ -780,7 +816,6 @@ namespace CoastalSanctuary.Runtime
             readonly Mesh sweep, cleave, arch, trail, globe, curtain, spiral, disc, ripple, flash, crystal;
             readonly Light[] lights = new Light[2];
             readonly (Vector3 point, Color tint, float cd)[] pulses = new (Vector3, Color, float)[2];
-            Color main, accent;
 
             public ElementalMesh(GenshinCombatController owner)
             {
@@ -980,11 +1015,10 @@ namespace CoastalSanctuary.Runtime
 
             public void Draw(Effect e, Vector3 hero, float speed)
             {
-                (main, accent) = Elements[Mathf.Clamp(e.Hero, 0, Elements.Length-1)];
                 Vector3 floor = e.Center + Up*.065f;
                 switch (e.Slot)
                 {
-                    case 0: DrawCrescent(e, hero, speed); break;
+                    case 0: DrawCrescent(e, hero); break;
                     case 1: DrawWave(e, speed); break;
                     case 2: DrawStarfall(floor, e.Age, e.Direction); break;
                     case 3: DrawAegis(hero, e.Age); break;
@@ -992,10 +1026,10 @@ namespace CoastalSanctuary.Runtime
                 }
             }
 
-            void DrawCrescent(Effect e, Vector3 hero, float speed)
+            void DrawCrescent(Effect e, Vector3 hero)
             {
                 bool slam = e.Slam;
-                float t = e.Age - (slam ? .29f : 0f);
+                float t = e.Age - (MeleeContact[e.Combo] - (slam ? .26f : .17f));
                 if (t <= 0f) return;
                 float progress = Mathf.SmoothStep(0f, 1f, t/(slam ? .31f : .34f));
                 float glow = Mathf.Clamp01(t*18f)*Mathf.Clamp01((e.Duration-e.Age)/.16f);
@@ -1007,18 +1041,11 @@ namespace CoastalSanctuary.Runtime
                 Vector3 pos = hero + Up*(slam ? 1.32f : 1.03f);
                 float radius = slam ? 2.18f : e.Combo == 1 ? 2.24f : 1.98f;
                 Mesh arc = e.Combo == 1 ? cleave : sweep;
-                if (e.Projectile)
-                {
-                    Vector3 tip = slam ? Vector3.Lerp(e.Origin, e.Center, Mathf.InverseLerp(.33f, SlamImpact, e.Age))
-                        : e.ImpactAge < 0f ? e.Origin + e.Direction*(e.Age*speed) : e.Center;
-                    Render(arc, owner.SkillVfxRibbonAdd, tip + Up, plane, Vector3.one*1.2f, main, glow*.79f);
-                    glow *= Mathf.Clamp01(((slam ? SlamDuration : .43f)-e.Age)/.16f);
-                }
                 Render(arc, owner.SkillVfxRibbonAdd, pos, rotation, Vector3.one*radius, main, glow);
                 Render(arc, owner.SkillVfxRibbonAdd, pos, rotation*Yaw(6f),
                     new Vector3(.88f, .41f, .88f)*radius, accent, glow*.86f);
                 if (e.ImpactAge < 0f) return;
-                Vector3 contact = e.Projectile ? e.Center : e.Origin + e.Direction*2f;
+                Vector3 contact = e.Origin + e.Direction*2f;
                 Impact(contact + Up*(slam ? .34f : 1f), (e.Age-e.ImpactAge)/(e.Duration-e.ImpactAge),
                     slam ? 1.52f : 1f, slam ? 535f : 325f);
             }
@@ -1138,7 +1165,7 @@ namespace CoastalSanctuary.Runtime
         public void TriggerSitToggle()
         {
             if (ActiveMode == GameScreenMode.Sit) SetMode(GameScreenMode.Play);
-            else if (CanAct && dashTimer <= 0f) SetMode(GameScreenMode.Sit);
+            else if (CanAct && dashTimer <= 0f && hitstop <= 0f && attackLock <= 0f) SetMode(GameScreenMode.Sit);
         }
 
         public void TeleportTo(Vector3 pos, float yaw)
@@ -1146,8 +1173,7 @@ namespace CoastalSanctuary.Runtime
             if (!controller) controller = GetComponent<CharacterController>();
 
             ClearEffects();
-            RestoreAnimatorSpeed();
-            attackLock = hitstop = comboTimer = weaponTimer = 0f;
+            attackLock = comboTimer = weaponTimer = 0f;
             combo = 0;
             if ((transform.position - pos).sqrMagnitude > 16f)
             {
@@ -1182,9 +1208,8 @@ namespace CoastalSanctuary.Runtime
 
             if (PlayerHp <= 0f)
             {
-                dashTimer = attackLock = weaponTimer = hitstop = 0f;
+                dashTimer = attackLock = weaponTimer = 0f;
                 planarVelocity = Vector3.zero;
-                RestoreAnimatorSpeed();
                 ClearEffects();
                 RefreshWeapon();
             }
@@ -1199,14 +1224,18 @@ namespace CoastalSanctuary.Runtime
             RefreshWeapon();
         }
 
-        void RestoreAnimatorSpeed()
+        void EndHitstop()
         {
-            if (animator && animator.speed == 0f)
-                animator.speed = animatorSpeed;
+            // WHY: A blocking menu may have taken ownership of timeScale mid-impact.
+            if (preImpactScale > 0f && Mathf.Approximately(Time.timeScale, preImpactScale * HitstopScale))
+                Time.timeScale = preImpactScale;
+            hitstop = preImpactScale = 0f;
         }
 
         void ClearEffects()
         {
+            bufferedAction = -1;
+            EndHitstop();
             effects.Clear();
             SetCastLift(0f);
             fx?.HideLights();
@@ -1214,8 +1243,6 @@ namespace CoastalSanctuary.Runtime
 
         void OnDisable()
         {
-            hitstop = 0f;
-            RestoreAnimatorSpeed();
             ClearEffects();
             fx?.Dispose();
             fx = null;

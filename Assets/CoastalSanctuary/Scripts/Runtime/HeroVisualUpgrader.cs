@@ -8,7 +8,7 @@ namespace CoastalSanctuary.Runtime
     [DefaultExecutionOrder(100)]
     public class HeroVisualUpgrader : MonoBehaviour
     {
-        public string HeroName = "Roxie";
+        public string HeroName = "Roxie_AAA";
         public bool IsGoddess = false;
 
         [Header("Character Rig")]
@@ -257,7 +257,6 @@ namespace CoastalSanctuary.Runtime
         private Vector2 motion;
         private int motionFrame = -1;
         private Camera gazeCamera;
-        private Avatar runtimeAvatar;
         private Transform leftUpperArmBone;
         private Transform rightUpperArmBone;
         private Transform leftLowerArmBone;
@@ -267,7 +266,6 @@ namespace CoastalSanctuary.Runtime
         private readonly PoseBone weaponPose = new();
         private float drawWeight;
 
-        private bool reverseFacing;
         private HeroSecondaryMotion secondaryMotion;
         private Transform[] rigTransforms;
         private Transform leftSocket;
@@ -305,10 +303,6 @@ namespace CoastalSanctuary.Runtime
             if (!animator)
                 animator = GetComponentInChildren<Animator>(true);
 
-            if (Application.isPlaying && animator && !animator.avatar && HeroName == "Lyra"
-                && animator.runtimeAnimatorController && animator.runtimeAnimatorController.name == "CoastalHumanoidController")
-                BindLyraAvatar();
-
             if (!head)
                 head = ResolveBone(HumanBodyBones.Head, "head");
 
@@ -344,16 +338,8 @@ namespace CoastalSanctuary.Runtime
             headPose.Bone = head;
             neckPose.Bone = neck;
 
-            // WHY: Roxie's imported eyes face local -Z. Keep the controller's movement and attack axes intact.
-            reverseFacing = HeroName == "Roxie" && ResolveBoneByNames("J_Bip_C_Head") && !(animator && animator.isHuman);
-            if (reverseFacing && transform.parent && transform.parent.TryGetComponent<GenshinCombatController>(out _))
-                transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-
             if (head)
-            {
-                Quaternion facing = reverseFacing ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
-                headAxisCorrection = Quaternion.Inverse(head.rotation) * transform.rotation * facing;
-            }
+                headAxisCorrection = Quaternion.Inverse(head.rotation) * transform.rotation;
 
             if (rightHandBone)
             {
@@ -369,50 +355,6 @@ namespace CoastalSanctuary.Runtime
 
             blinkTimer = UnityEngine.Random.Range(3.5f, 5.2f);
             windTime = UnityEngine.Random.Range(0f, 6.283185f);
-        }
-
-        private void BindLyraAvatar()
-        {
-            // WHY: Lyra's GLB has a full J_Bip skeleton but no Avatar. Build from a detached rest pose without moving the active hero.
-            var root = new GameObject(animator.name) { hideFlags = HideFlags.HideAndDontSave };
-            var copies = new Dictionary<Transform, Transform> { [animator.transform] = root.transform };
-            var bones = new List<(Transform, HumanBodyBones)>(22);
-            foreach (var bone in rigTransforms)
-            {
-                if (!bone.name.StartsWith("J_Bip_", StringComparison.Ordinal)) continue;
-                string key = bone.name.Substring(6).Replace("C_", "").Replace("L_", "Left")
-                    .Replace("R_", "Right").Replace("ToeBase", "Toes");
-                if (Enum.TryParse(key, out HumanBodyBones id) && bone.IsChildOf(animator.transform))
-                    bones.Add((Copy(bone), id));
-            }
-
-            // WHY: Lyra's GLB can import with a 180-degree Armature yaw. Align the rest pose before Unity derives the muscle axes.
-            Transform armature = animator.transform.Find("Armature");
-            bool turn = armature && copies.ContainsKey(armature) && bones.Count == 22 &&
-                bones.Find(b => b.Item2 == HumanBodyBones.RightUpperLeg).Item1.position.x <
-                bones.Find(b => b.Item2 == HumanBodyBones.LeftUpperLeg).Item1.position.x;
-            if (turn)
-                copies[armature].localRotation = Quaternion.Euler(0f, 180f, 0f) * armature.localRotation;
-            if (bones.Count == 22)
-                runtimeAvatar = UniHumanoid.HumanoidLoader.BuildHumanAvatarFromMap(root.transform, bones);
-            if (runtimeAvatar && runtimeAvatar.isValid && runtimeAvatar.isHuman)
-            {
-                if (turn) armature.localRotation = copies[armature].localRotation;
-                animator.avatar = runtimeAvatar;
-                animator.Rebind();
-            }
-            Destroy(root);
-
-            Transform Copy(Transform source)
-            {
-                if (copies.TryGetValue(source, out var existing)) return existing;
-                var copy = new GameObject(source.name).transform;
-                copy.SetParent(Copy(source.parent), false);
-                copy.SetLocalPositionAndRotation(source.localPosition, source.localRotation);
-                copy.localScale = source.localScale;
-                copies.Add(source, copy);
-                return copy;
-            }
         }
 
         public void UpgradeMaterials(string editorAssetFolder = null)
@@ -851,8 +793,8 @@ namespace CoastalSanctuary.Runtime
 
         private void HoldAstrolabe(float weight)
         {
-            Vector3 side = reverseFacing ? -transform.right : transform.right;
-            Vector3 forward = reverseFacing ? -transform.forward : transform.forward;
+            Vector3 side = transform.right;
+            Vector3 forward = transform.forward;
             Vector3 axis = (transform.up + side * 0.18f - forward * 0.16f).normalized;
             Quaternion tilt = Quaternion.FromToRotation(boundWeapon.up, axis);
             tilt = Quaternion.RotateTowards(Quaternion.identity, tilt, 16f);
@@ -1069,7 +1011,7 @@ namespace CoastalSanctuary.Runtime
             void Offset(PoseBone pose, Vector3 angles)
             {
                 if (!pose.Bone) return;
-                var basis = transform.rotation * (reverseFacing ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity);
+                var basis = transform.rotation;
                 var local = Quaternion.Inverse(pose.Bone.rotation) * basis;
                 pose.Apply(pose.Bone.localRotation * local * Quaternion.Euler(angles * weight) * Quaternion.Inverse(local));
             }
@@ -1105,7 +1047,7 @@ namespace CoastalSanctuary.Runtime
                     Quaternion parentRot = leftUpperArmBone.parent ? leftUpperArmBone.parent.rotation : Quaternion.identity;
                     leftUpperArmPose.Apply(Quaternion.Inverse(parentRot) * drop * leftUpperArmBone.rotation);
 
-                    Quaternion bend = Quaternion.AngleAxis(-18f, reverseFacing ? -transform.right : transform.right);
+                    Quaternion bend = Quaternion.AngleAxis(-18f, transform.right);
                     Quaternion lParent = leftLowerArmBone.parent ? leftLowerArmBone.parent.rotation : Quaternion.identity;
                     leftLowerArmPose.Apply(Quaternion.Inverse(lParent) * bend * leftLowerArmBone.rotation);
                 }
@@ -1120,7 +1062,7 @@ namespace CoastalSanctuary.Runtime
                     Quaternion parentRot = rightUpperArmBone.parent ? rightUpperArmBone.parent.rotation : Quaternion.identity;
                     rightUpperArmPose.Apply(Quaternion.Inverse(parentRot) * drop * rightUpperArmBone.rotation);
 
-                    Quaternion bend = Quaternion.AngleAxis(-22f, reverseFacing ? -transform.right : transform.right);
+                    Quaternion bend = Quaternion.AngleAxis(-22f, transform.right);
                     Quaternion rParent = rightLowerArmBone.parent ? rightLowerArmBone.parent.rotation : Quaternion.identity;
                     rightLowerArmPose.Apply(Quaternion.Inverse(rParent) * bend * rightLowerArmBone.rotation);
                 }
@@ -1150,11 +1092,9 @@ namespace CoastalSanctuary.Runtime
             if (weight > 0f && direction.sqrMagnitude > 0.0001f)
             {
                 Vector3 local = transform.InverseTransformDirection(direction.normalized);
-                if (reverseFacing)
-                    local = new Vector3(-local.x, local.y, -local.z);
                 // WHY: Track the remaining angle after the animated head turn, including during casts.
                 Vector3 forward = head ? head.rotation * headAxisCorrection * Vector3.forward
-                    : reverseFacing ? -transform.forward : transform.forward;
+                    : transform.forward;
                 Vector3 aim = direction.normalized;
                 float yaw = Vector3.SignedAngle(Vector3.ProjectOnPlane(forward, transform.up),
                     Vector3.ProjectOnPlane(aim, transform.up), transform.up);
@@ -1186,7 +1126,7 @@ namespace CoastalSanctuary.Runtime
             Quaternion parentRotation = bone.parent ? bone.parent.rotation : Quaternion.identity;
 
             Quaternion yaw = Quaternion.AngleAxis(gazeAngles.x * fraction, transform.up);
-            Quaternion pitch = Quaternion.AngleAxis(-gazeAngles.y * fraction, reverseFacing ? -transform.right : transform.right);
+            Quaternion pitch = Quaternion.AngleAxis(-gazeAngles.y * fraction, transform.right);
 
             Quaternion localRotation = Quaternion.Inverse(parentRotation)
                 * yaw * pitch * bone.rotation;
@@ -1337,12 +1277,6 @@ namespace CoastalSanctuary.Runtime
         private void OnDestroy()
         {
             RestoreProceduralPose();
-            if (runtimeAvatar)
-            {
-                if (animator && animator.avatar == runtimeAvatar) animator.avatar = null;
-                Destroy(runtimeAvatar);
-            }
-
             if (materialInstances.Count == 0)
                 return;
 

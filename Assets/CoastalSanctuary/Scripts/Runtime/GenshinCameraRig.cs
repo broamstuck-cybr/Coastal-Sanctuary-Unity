@@ -182,6 +182,8 @@ namespace CoastalSanctuary.Runtime
         private float _titleTime;
         private float _shakeAmount;
         private float _shakeTime;
+        private float _impact;
+        private float _impactSide;
 
         private bool _snapPending = true;
         private bool _applicationFocused = true;
@@ -219,7 +221,7 @@ namespace CoastalSanctuary.Runtime
         private void OnDisable()
         {
             ResetMotion();
-            _shakeAmount = 0f;
+            _shakeAmount = _impact = 0f;
         }
 
         private void OnApplicationFocus(bool hasFocus)
@@ -259,7 +261,7 @@ namespace CoastalSanctuary.Runtime
             Mode = mode;
             _snapPending = true;
             _skipMouseDelta = true;
-            _shakeAmount = 0f;
+            _shakeAmount = _impact = 0f;
             _lastTarget = null;
 
             ResetMotion();
@@ -315,7 +317,7 @@ namespace CoastalSanctuary.Runtime
             gameplayYaw = WrapAngle(yaw);
             _snapPending = true;
             _skipMouseDelta = true;
-            _shakeAmount = 0f;
+            _shakeAmount = _impact = 0f;
             _burstDuration = 0f;
         }
 
@@ -354,6 +356,16 @@ namespace CoastalSanctuary.Runtime
             _shakeAmount = Mathf.Clamp01(_shakeAmount + amount);
         }
 
+        public void AddImpact(Vector3 direction, float strength)
+        {
+            if (!isActiveAndEnabled || ReducedMotion || Mode != CameraMode.GameplayOrbit ||
+                !float.IsFinite(strength) || strength <= 0f) return;
+
+            AddShake(strength);
+            _impact = Mathf.Max(_impact, Mathf.Clamp01(strength));
+            _impactSide = Vector3.Dot(direction.normalized, RightDirectionXZ);
+        }
+
         private void LateUpdate()
         {
             if (_camera == null)
@@ -388,7 +400,7 @@ namespace CoastalSanctuary.Runtime
             switch (Mode)
             {
                 case CameraMode.GameplayOrbit:
-                    UpdateGameplay(mouse, mouseDelta, allowInput, pointerLocked, dt);
+                    UpdateGameplay(mouse, mouseDelta, allowInput && Time.timeScale > 0f, pointerLocked, dt);
                     break;
 
                 case CameraMode.ShowcasePedestal:
@@ -402,11 +414,12 @@ namespace CoastalSanctuary.Runtime
 
             if (ReducedMotion)
             {
-                _shakeAmount = 0f;
+                _shakeAmount = _impact = 0f;
             }
             else
             {
                 _shakeAmount = Mathf.MoveTowards(_shakeAmount, 0f, shakeDecay * dt);
+                _impact = Mathf.MoveTowards(_impact, 0f, 3.8f * dt);
                 _shakeTime += dt * shakeFrequency;
             }
         }
@@ -673,9 +686,11 @@ namespace CoastalSanctuary.Runtime
             }
 
             float burst = resolveCollision ? UpdateBurst(dt) : 0f;
-            _camera.fieldOfView = _smoothedFov - 6f * burst;
+            float pulse = resolveCollision && !ReducedMotion ? _impact * _impact : 0f;
+            _camera.fieldOfView = _smoothedFov - 6f * burst - 2.6f * pulse;
             Quaternion rotation = Quaternion.Euler(_viewPitch, _viewYaw, 0f);
             Vector3 offset = rotation * Vector3.back * _smoothedDistance;
+            offset -= rotation * new Vector3(_impactSide, 0.4f, 0f) * (shakePositionStrength * pulse);
 
             if (!ReducedMotion && _shakeAmount > 0f && resolveCollision)
             {

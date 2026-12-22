@@ -14,14 +14,10 @@ namespace CoastalSanctuary.Editor
         const string Dir = Art + "Animations/";
         const string Output = Dir + "Retargeted/";
         const string Path = Dir + "CoastalHeroController.controller";
-        const string VersionTag = "v13b_genshin_poise";
+        const string VersionTag = "v23_roxie_aaa";
         const float Fade = 0.14f;
 
-        static readonly string[] Heroes =
-        {
-            "Roxie.glb", "Lyra.glb", "Traveler.vrm",
-            "Yuna.vrm", "Mira.vrm", "Orla.vrm"
-        };
+        static readonly string[] Heroes = { "Roxie_AAA.glb" };
 
         static readonly string[] Moves =
         {

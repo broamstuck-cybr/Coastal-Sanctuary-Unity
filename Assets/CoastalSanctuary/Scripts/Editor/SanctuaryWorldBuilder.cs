@@ -229,6 +229,7 @@ namespace CoastalSanctuary.Editor
             try
             {
                 BuildOriginalDistricts(root, materials);
+                BuildAfterlightArchitecture(root);
                 BuildIslandColliders(root, meta);
                 BuildOffshoreArenas(root, meta, materials);
 
@@ -480,7 +481,7 @@ namespace CoastalSanctuary.Editor
             string folder, string name, bool srgb,
             bool normal = false, bool atlas = false, bool keepAlpha = false)
         {
-            string path = folder + "/" + name + ".png";
+            string path = folder + "/" + (Path.HasExtension(name) ? name : name + ".png");
 
             if (!File.Exists(path))
                 throw new FileNotFoundException("Missing surface texture.", path);
@@ -513,7 +514,7 @@ namespace CoastalSanctuary.Editor
 
             int anisotropy = atlas ? 1 : 8;
 
-            bool preserveAlpha = atlas || keepAlpha || name.EndsWith("_mask", StringComparison.Ordinal);
+            bool preserveAlpha = atlas || keepAlpha || path.EndsWith("_mask.png", StringComparison.Ordinal);
             bool forceNoAlpha = srgb && !normal && !atlas && !keepAlpha;
             bool dirty =
                 importer.textureType != type ||
@@ -701,6 +702,116 @@ namespace CoastalSanctuary.Editor
 
             if (districtCount == 0)
                 throw new InvalidDataException("No original districts were found.");
+        }
+
+        private static void BuildAfterlightArchitecture(Transform root)
+        {
+            var materials = CreateAfterlightMaterials();
+            foreach (string file in new[] { "CoastalCafe_Afterlight.glb", "CoastalPlazaDetails_Afterlight.glb" })
+            {
+                var asset = RequireAsset<GameObject>(EnvironmentPath + "/" + file);
+                var instance = InstantiateModel(asset, root);
+                instance.name = Path.GetFileNameWithoutExtension(file);
+                instance.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                instance.transform.localScale = Vector3.one;
+                RecordPrefabChanges(instance.transform);
+                RecordPrefabChanges(instance);
+
+                foreach (var renderer in instance.GetComponentsInChildren<MeshRenderer>(true))
+                {
+                    var slots = renderer.sharedMaterials;
+                    bool walkable = slots.Length > 0;
+                    bool glass = false;
+                    for (int i = 0; i < slots.Length; i++)
+                    {
+                        string name = slots[i] ? slots[i].name : string.Empty;
+                        if (!materials.TryGetValue(name, out Material material))
+                            throw new InvalidDataException($"Unknown material '{name}' in {file} on {renderer.name}");
+
+                        slots[i] = material;
+                        glass |= name == "Mat_AL_WindowGlass" || name == "Mat_AL_LanternGlass";
+                        // WHY: The exporter batches by material. Only the café has walnut floors and limestone steps.
+                        walkable &= name == "Mat_AL_WetGranite" ||
+                            (file == "CoastalCafe_Afterlight.glb" &&
+                             (name == "Mat_AL_DarkWalnut" || name == "Mat_AL_LimestoneMoss"));
+                    }
+                    renderer.sharedMaterials = slots;
+                    renderer.shadowCastingMode = glass ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                    RecordPrefabChanges(renderer);
+
+                    if (walkable && renderer.TryGetComponent(out MeshFilter filter) && filter.sharedMesh)
+                    {
+                        if (!renderer.TryGetComponent(out MeshCollider collider))
+                            collider = renderer.gameObject.AddComponent<MeshCollider>();
+                        collider.convex = false;
+                        collider.sharedMesh = filter.sharedMesh;
+                        RecordPrefabChanges(collider);
+                    }
+                }
+            }
+        }
+
+        private static Dictionary<string, Material> CreateAfterlightMaterials()
+        {
+            var materials = new Dictionary<string, Material>(StringComparer.Ordinal);
+            var lit = RequireShader("HDRP/Lit");
+
+            Material Surface(string name, Color tint, float metallic, float smoothness, bool doubleSided = false)
+            {
+                var mat = MaterialAsset(name, lit);
+                mat.SetColor("_BaseColor", tint);
+                mat.SetFloat("_Metallic", metallic);
+                mat.SetFloat("_Smoothness", smoothness);
+                mat.SetFloat("_DoubleSidedEnable", doubleSided ? 1f : 0f);
+                materials.Add(name, mat);
+                return mat;
+            }
+
+            void Mapped(string name, string stem, float normalScale,
+                string folder = BasePath + "/Art/AfterlightPBR")
+            {
+                var mat = Surface(name, Color.white, 0f, .4f);
+                mat.SetTexture("_BaseColorMap", ImportTexture(folder, stem + "_albedo.jpg", true));
+                mat.SetTexture("_NormalMap", ImportTexture(folder, stem + "_normal.jpg", false, normal: true));
+                mat.SetTexture("_MaskMap", ImportTexture(folder, stem + "_mask.png", false));
+                if (File.Exists(folder + "/" + stem + "_roughness.jpg"))
+                    ImportTexture(folder, stem + "_roughness.jpg", false);
+                mat.SetFloat("_NormalScale", normalScale);
+                // WHY: The granite mask already encodes glossy slabs and matte seams in alpha.
+                mat.SetFloat("_SmoothnessRemapMin", 0f);
+                mat.SetFloat("_SmoothnessRemapMax", 1f);
+            }
+
+            Mapped("Mat_AL_DarkWalnut", "al_walnut", .9f);
+            Mapped("Mat_AL_LimestoneMoss", "al_limestone_moss", 1.05f);
+            Mapped("Mat_AL_SlateRoof", "al_slate_roof", .9f);
+            Mapped("Mat_AL_WetGranite", "al_wet_granite", .72f);
+            Mapped("Mat_AL_WarmPlaster", "al_plaster_warm", .7f);
+            Mapped("Mat_AL_WroughtIron", "al_wrought_iron", .75f);
+            Mapped("Mat_AL_InteriorMarble", "marble_01", .6f, BasePath + "/Art/AfterlightSlice/Textures");
+            Surface("Mat_AL_AntiqueBrass", Hex("#C89040"), .93f, .72f);
+            Surface("Mat_AL_WarmCanvas", Hex("#E0CFAD"), 0f, .16f);
+            Surface("Mat_AL_FoliageVine", Hex("#3F6536"), 0f, .23f, true);
+            Surface("Mat_AL_BlossomPetal", Hex("#F1A9B8"), 0f, .27f, true);
+
+            var lantern = Surface("Mat_AL_LanternGlass", Hex("#FFBB64"), 0f, .8f);
+            HDMaterial.SetUseEmissiveIntensity(lantern, true);
+            HDMaterial.SetEmissiveColor(lantern, Hex("#FFB45B"));
+            HDMaterial.SetEmissiveIntensity(lantern, 2050f, EmissiveIntensityUnit.Nits);
+
+            var window = Surface("Mat_AL_WindowGlass", new Color(.12f, .18f, .24f, .24f), 0f, .89f);
+            window.SetFloat("_BlendMode", 0f);
+            window.SetFloat("_TransparentZWrite", 0f);
+            window.SetFloat("_EnableBlendModePreserveSpecularLighting", 0f);
+            HDMaterial.SetSurfaceType(window, true);
+            HDMaterial.SetRenderingPass(window, HDMaterial.RenderingPass.Default);
+
+            foreach (var mat in materials.Values)
+            {
+                HDMaterial.ValidateMaterial(mat);
+                EditorUtility.SetDirty(mat);
+            }
+            return materials;
         }
 
         private static int ResolveKind(string materialName, string rendererName)
@@ -1994,7 +2105,8 @@ namespace CoastalSanctuary.Editor
                         throw new InvalidDataException($"Missing material in {glbPath} on {renderer.name}");
                     if (!converted.TryGetValue(source, out Material target))
                     {
-                        target = MaterialAsset(stem + "_" + converted.Count, lit);
+                        bool sapphire = source.name.Contains("SapphireRune") || source.name.Contains("SapphireCore");
+                        target = MaterialAsset(stem + (sapphire ? "_SapphireCore" : "_" + converted.Count), lit);
                         converted.Add(source, target);
                         // WHY: UniGLTF imports Standard or URP slots depending on which renderer was active at import.
                         string colorMap = source.HasProperty("_BaseMap") ? "_BaseMap" : "_MainTex";
@@ -2005,6 +2117,7 @@ namespace CoastalSanctuary.Editor
                         // WHY: Poly Haven furniture/foliage GLBs often pack very dark linear wood/leaf values that black-out under HDRP shadows.
                         bool isCafeWood = stem.Contains("ph_cafe_table") || stem.Contains("ph_cafe_chair");
                         bool isFoliage = stem.Contains("ph_potted_plant") || stem.Contains("ph_coastal_fir");
+                        bool isCloak = source.name.IndexOf("Cloak", StringComparison.OrdinalIgnoreCase) >= 0;
                         if (isCafeWood)
                         {
                             baseTint = new Color(
@@ -2021,21 +2134,26 @@ namespace CoastalSanctuary.Editor
                         }
                         target.SetColor("_BaseColor", baseTint);
                         target.SetFloat("_DoubleSidedEnable", 1f);
-                        target.SetFloat("_AlphaCutoffEnable", source.IsKeywordEnabled("_ALPHATEST_ON") ? 1f : 0f);
+                        target.SetFloat("_AlphaCutoffEnable", isCloak ? 0f : (source.IsKeywordEnabled("_ALPHATEST_ON") ? 1f : 0f));
                         target.SetFloat("_AlphaCutoff", source.HasProperty("_Cutoff") ? source.GetFloat("_Cutoff") : 0.5f);
-                        target.SetFloat("_Metallic", isCafeWood || isFoliage ? 0f : (source.HasProperty("_Metallic") ? source.GetFloat("_Metallic") : 0f));
+                        target.SetFloat("_Metallic", isCafeWood || isFoliage || isCloak ? 0f : (source.HasProperty("_Metallic") ? source.GetFloat("_Metallic") : 0f));
                         string smooth = source.HasProperty("_Smoothness") ? "_Smoothness" : "_Glossiness";
-                        target.SetFloat("_Smoothness", isCafeWood ? 0.32f : (isFoliage ? 0.22f : (source.HasProperty(smooth) ? source.GetFloat(smooth) : 0.3f)));
+                        target.SetFloat("_Smoothness", isCloak ? 0.16f : (isCafeWood ? 0.32f : (isFoliage ? 0.22f : (source.HasProperty(smooth) ? source.GetFloat(smooth) : 0.3f))));
                         Texture normTex = source.HasProperty("_BumpMap") ? source.GetTexture("_BumpMap")
                             : (source.HasProperty("_NormalMap") ? source.GetTexture("_NormalMap") : null);
                         target.SetTexture("_NormalMap", normTex);
-                        target.SetFloat("_NormalScale", source.HasProperty("_BumpScale") ? source.GetFloat("_BumpScale") : 1f);
+                        target.SetFloat("_NormalScale", isCloak ? 0.35f : (source.HasProperty("_BumpScale") ? source.GetFloat("_BumpScale") : 1f));
                         // WHY: UniGLTF repacks glTF ORM to metallic R, occlusion G and smoothness A.
-                        target.SetTexture("_MaskMap", (isCafeWood || isFoliage) ? null : (source.HasProperty("_MetallicGlossMap") ? source.GetTexture("_MetallicGlossMap") : null));
+                        target.SetTexture("_MaskMap", (isCafeWood || isFoliage || isCloak) ? null : (source.HasProperty("_MetallicGlossMap") ? source.GetTexture("_MetallicGlossMap") : null));
                         Texture emission = source.HasProperty("_EmissionMap") ? source.GetTexture("_EmissionMap") : null;
                         target.SetTexture("_EmissiveColorMap", emission);
                         Color glow = source.HasProperty("_EmissionColor") ? source.GetColor("_EmissionColor").linear : Color.black;
-                        target.SetColor("_EmissiveColor", glow * 1000f);
+                        if (sapphire)
+                        {
+                            // WHY: The rune texture already carries the blue hue. Tint only the untextured fallback.
+                            glow = emission ? Color.white : new Color(.06f, .51f, .96f);
+                        }
+                        HDMaterial.SetEmissiveColor(target, glow * (sapphire ? 1700f : 1000f));
                         HDMaterial.ValidateMaterial(target);
                         EditorUtility.SetDirty(target);
                     }
@@ -2672,8 +2790,10 @@ namespace CoastalSanctuary.Editor
             {
                 Point("ForgeFire", meta.landmarks.forge.ToUnity() + Vector3.up * 2.3f, amber, 11.5f, 14f),
                 Point("PergolaWarm", meta.landmarks.pergola.ToUnity() + Vector3.up * 3f, amber, 9.4f, 14f),
-                Point("CafeWarm", meta.landmarks.cafe.ToUnity() + Vector3.up * 2.8f, amber, 10.6f, 10f),
-                Point("CafeUpper", meta.landmarks.cafe.ToUnity() + new Vector3(-1f, 5.8f, 1.9f), amber, 6.8f, 6f)
+                Point("CafeEspressoBar", new Vector3(22.2f, 2.48f, 2.68f), amber, 4.6f, 4.4f),
+                Point("CafeTables", new Vector3(20.65f, 2.48f, -1.65f), amber, 3.7f, 4.2f),
+                Point("CafeUpperBar", new Vector3(22.2f, 5.98f, 2.68f), amber, 3.8f, 4.4f),
+                Point("CafeUpperWindows", new Vector3(20.65f, 5.98f, -1.65f), amber, 3.1f, 4.2f)
             };
 
             // WHY: The atlas contains the lamp pools. Only nearby sources need punctual highlights.

@@ -338,6 +338,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float coat;
             float coatRoughness;
             float puddle;
+            float filmCoverage;
             float mortar;
             float foliage;
             float glass;
@@ -386,7 +387,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 surface.coat *= 1.0 - bark;
             }
 
-            float rock = 1.0 - surface.puddle;
+            float rock = 1.0 - max(surface.puddle, 0.88 * surface.filmCoverage);
             float grainWeight = rock * (1.0 - surface.mortar * 0.75);
             float3 tint = clamp(grain * exposure, 0.22, 1.85);
             surface.albedo *= lerp(float3(1,1,1), tint, grainWeight * 0.79);
@@ -395,7 +396,6 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             surface.occlusion *= lerp(1.0, mask.g, 0.58 * grainWeight);
             float scanWeight = grainWeight * (kind == 2 ? 0.22 : 0.36);
             surface.roughness = lerp(surface.roughness, 1.0 - mask.a, scanWeight);
-            surface.roughness = lerp(surface.roughness, 0.94, surface.mortar);
         }
 
         struct CS_CliffSample
@@ -1027,12 +1027,14 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float2 cell = floor(grid);
             float2 local = frac(grid);
             float slabSeed = CS_Hash21(cell);
-            float2 boundary = min(local, 1.0 - local) * slabSize - 0.006 * slabSeed;
+            float2 boundary = min(local, 1.0 - local) * slabSize;
             float2 footprint = abs(projection.dx) + abs(projection.dy);
-            float aa = clamp(0.55 * max(footprint.x, footprint.y), 0.00035, 0.052);
-            float jointHalfWidth = 0.0075;
-            float2 inside = smoothstep(0.003 - aa, 0.012 + aa, boundary);
-            float slab = smoothstep(0.14, 0.88, min(inside.x, inside.y));
+            // WHY: Filter each joint across its width so grazing views keep the lengthwise seams crisp.
+            float2 aa = clamp(0.5 * footprint, 0.0015, 0.15);
+            float jointHalfWidth = 0.007 + 0.005 * CS_Noise(deck * 14.0);
+            float2 coverage = saturate((jointHalfWidth + aa - boundary) / (2.0 * aa));
+            float2 inside = 1.0 - min(coverage, jointHalfWidth / aa);
+            float slab = inside.x * inside.y;
             float mortar = 1.0 - slab;
 
             float2 bevel = 1.0 - smoothstep(
@@ -1075,10 +1077,13 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float radius = length(deck);
             float splash = 1.0 - smoothstep(0.02, 0.89, abs(radius - 8.34));
             float exposed = (1.0 - CS_CafeCover(wp)) * (1.0 - smoothstep(22.0, 23.9, radius));
-            float wet = saturate(_Wetness * _SanctuaryWetness) * exposed * smoothstep(0.346, 0.576, poolField);
-            float damp = max(splash, wet) * smoothstep(0.80, 0.97, geometricNormal.y) * slab;
+            float rain = smoothstep(0.12, 0.72, _SanctuaryRain);
+            float wet = saturate(_Wetness * _SanctuaryWetness) * exposed;
+            float pools = smoothstep(0.346, 0.576, poolField);
+            surface.filmCoverage = max(splash, wet * lerp(pools, 1.0, rain));
+            float damp = surface.filmCoverage * slab;
             float polish = smoothstep(0.49, 0.63, poolField);
-            float poolMask = damp * (1.0 - bevelAmount);
+            float poolMask = damp * (1.0 - bevelAmount) * lerp(0.42, 1.0, pools);
 
             paving *= lerp(
                 float3(1.0, 1.0, 1.0),
@@ -1144,9 +1149,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
 
             float dryRoughness = 0.80 + (0.5 - detail.variation) * 0.16;
-            float film = lerp(0.245 + 0.105 * detail.variation, 0.098 + 0.043 * detail.variation, polish);
-            float wetRoughness = lerp(dryRoughness, film, damp) + 0.09 * bevelAmount;
-            surface.roughness = lerp(0.94, wetRoughness, slab);
+            float film = lerp(0.19, 0.08, polish) + 0.03 * slabSeed;
+            surface.roughness = lerp(dryRoughness, film, surface.filmCoverage) + 0.045 * bevelAmount;
             surface.f0 = lerp(
                 float3(0.020, 0.020, 0.020),
                 lerp(
@@ -1168,6 +1172,14 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
 
             surface.coat = poolMask;
             surface.coatRoughness = lerp(0.68, film, poolMask);
+        }
+
+        // WHY: Apply grout after scan texture and normal filtering, including in the HDRP reflection prepass.
+        float CS_PavingRoughness(CS_Surface surface)
+        {
+            float stone = lerp(surface.roughness, clamp(surface.roughness, 0.08, 0.22), surface.filmCoverage);
+            float grout = lerp(0.85, 0.70, surface.filmCoverage);
+            return lerp(stone, grout, surface.mortar);
         }
 
         void CS_ApplyEmissive(
@@ -1706,9 +1718,11 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float3 gain = lerp(float3(1,1,1), float3(0.34,0.44,0.68), _SanctuaryNight);
             float3 ambient = max(sh * float3(0.36,0.44,0.51), float3(0.055,0.081,0.114) * gain);
             float crevice = 1.0 - smoothstep(0.05, 0.74, openSky);
-            float3 skyReturn = float3(0.077,0.124,0.185) * gain * openSky * (1.0 - 0.31 * crevice);
+            float3 skyReturn = float3(0.076,0.108,0.193) * gain * openSky * (1.0 - 0.31 * crevice);
+            skyReturn += CS_INDIGO * gain * crevice;
             float3 bounce = indirectAtlas * _BounceGain * gain;
-            bounce *= lerp(float3(1,1,1), float3(1.15,0.94,0.75), (1.0 - _SanctuaryNight) * (1.0 - 0.48 * crevice));
+            float sunset = saturate(_SanctuarySolarBounce * 2.2) * (1.0 - _SanctuaryNight);
+            bounce *= lerp(float3(1,1,1), float3(1.20,0.94,0.71), sunset * (1.0 - 0.48 * crevice));
             float timber = cafe * (0.81 - 0.19 * n.y) * (0.14 + 0.09 * _SanctuaryLampPower);
             bounce += float3(1.0,0.63,0.38) * timber * crevice / (1.0 + 2.8 * dot(bounce, float3(0.3,0.55,0.15)));
             float3 irradiance = ambient * (0.14 + 0.86 * openSky) + skyReturn + bounce + directAtlas;
@@ -1803,7 +1817,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
                 CS_Detail detail = (CS_Detail)0;
                 detail.variation = 0.5;
                 CS_ApplyTiles(slab, axes, detail, wp, 1.0);
-                return CoastalNormalBuffer(slab.normalWS, slab.roughness);
+                return CoastalNormalBuffer(slab.normalWS, CS_PavingRoughness(slab));
             }
             return CoastalNormalBuffer(n, kind == 1 ? 0.31 : 0.77);
         }
@@ -1969,7 +1983,7 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float3 nx = ddx(surface.normalWS);
             float3 ny = ddy(surface.normalWS);
             float variance = min(0.09, 0.26 * (dot(nx, nx) + dot(ny, ny)));
-            surface.roughness = clamp(sqrt(surface.roughness * surface.roughness + variance), 0.09, 1.0);
+            surface.roughness = clamp(sqrt(surface.roughness * surface.roughness + variance), 0.08, 1.0);
             surface.metallic = saturate(surface.metallic);
             surface.occlusion = saturate(surface.occlusion);
             surface.f0 = saturate(surface.f0);
@@ -1979,6 +1993,8 @@ Shader "CoastalSanctuary/SanctuaryWorldLit"
             float2 uv1 = input.uv1;
             bool hasChart = all(uv1 > 0.0) && all(uv1 <= 1.0);
             bool isDeck = CS_Paving(kind, wp, geometricNormal);
+            if (isDeck)
+                surface.roughness = CS_PavingRoughness(surface);
             bool useAtlas = _HasGI > 0.5 && (hasChart || isDeck);
 
             float3 directAtlas = 0.0;

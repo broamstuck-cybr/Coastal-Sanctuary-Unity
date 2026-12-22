@@ -61,6 +61,8 @@ namespace CoastalSanctuary.Runtime
         public string BossName => CurrentBossName;
         public string LastBanner => StatusBanner;
         public float BannerUntil { get; private set; }
+        public bool PhaseBannerVisible => IsBossAlive && phaseBanner && Time.time < BannerUntil;
+        private bool phaseBanner;
 
         public readonly List<FloatingPopup> Popups = new List<FloatingPopup>(32);
 
@@ -117,7 +119,7 @@ namespace CoastalSanctuary.Runtime
             "Breaker of Chains",
             "The Tide Marshal",
             "Ashen Castellan",
-            "The Hollow Admiral",
+            "The Hollow Corsair",
             "Oracle of the Deep",
             "Nightfall Executioner",
             "The Sunken King",
@@ -143,6 +145,7 @@ namespace CoastalSanctuary.Runtime
             Pursue,
             Windup,
             Recover,
+            Recoil,
             Dodge,
             Airborne,
             Broken
@@ -205,7 +208,10 @@ namespace CoastalSanctuary.Runtime
             public bool targetsPlayer;
             public Fighter target;
             public Telegraph telegraph;
-            public TitanRig titan;
+            public EnemyRig rig;
+            public Renderer[] runes;
+            public bool phaseTwo;
+            public bool IsSovereign => kind == EnemyKind.Titan || kind == EnemyKind.StageBoss;
 
             public bool IsBoss =>
                 kind == EnemyKind.StageBoss ||
@@ -220,22 +226,23 @@ namespace CoastalSanctuary.Runtime
             public bool IsAlly => kind == EnemyKind.Ally;
         }
 
-        private sealed class TitanRig
+        private sealed class EnemyRig
         {
             private readonly Animation legacy;
             private readonly Dictionary<string, AnimationClip> clips = new();
             private readonly Animator animator;
             private readonly Dictionary<string, (Transform bone, Quaternion rest)> joints = new();
             private readonly Vector3 hipRest;
-            private readonly Quaternion grip;
-            private readonly Vector3 bladeTip;
+            private readonly bool sentinel;
             private readonly float ankle;
             private string motion;
             private float phase;
+            private bool animatorPlaying;
             public readonly Transform LeftFoot, RightFoot;
 
-            public TitanRig(Transform model, Transform[] bones)
+            public EnemyRig(Transform model, Transform[] bones, bool sentinel)
             {
+                this.sentinel = sentinel;
                 foreach (Transform bone in bones)
                     joints[bone.name] = (bone, bone.localRotation);
                 LeftFoot = Find("Foot.L");
@@ -244,13 +251,6 @@ namespace CoastalSanctuary.Runtime
                     ankle = Mathf.Min(LeftFoot.position.y, RightFoot.position.y) - model.parent.position.y;
                 Transform hips = Find("Hips");
                 if (hips) hipRest = hips.localPosition;
-                Transform hand = Find("Hand.R");
-                if (hand && Find("Abyssal_Greatsword"))
-                {
-                    // WHY: The bound A100 blade points back along +Z in UniGLTF's bind space.
-                    bladeTip = hand.InverseTransformPoint(model.TransformPoint(new Vector3(-0.261f, 0.744f, 0.869f)));
-                    grip = hand.localRotation * Quaternion.AngleAxis(157f, Vector3.right);
-                }
 
                 legacy = model.GetComponentInChildren<Animation>(true);
                 if (legacy)
@@ -266,7 +266,12 @@ namespace CoastalSanctuary.Runtime
                     if (animator.runtimeAnimatorController)
                         foreach (AnimationClip clip in animator.runtimeAnimatorController.animationClips)
                             if (clip && !clip.empty) clips[clip.name] = clip;
-                    animator.enabled = false;
+                    animator.enabled = !legacy && animator.runtimeAnimatorController && clips.Count > 0;
+                    if (animator.enabled)
+                    {
+                        animator.speed = 0f;
+                        animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                    }
                 }
             }
 
@@ -274,29 +279,42 @@ namespace CoastalSanctuary.Runtime
 
             public void Play(Fighter f, float movement)
             {
-                bool attack = f.state == ActionState.Windup || f.state == ActionState.Recover;
-                string next = f.state == ActionState.Broken ? "Boss_Stagger"
-                    : attack ? (f.slam ? "Boss_Slam" : "Boss_Cleave")
-                    : movement > 0f ? "Boss_Walk" : "Boss_Idle";
+                bool stagger = f.state is ActionState.Broken or ActionState.Airborne or ActionState.Recoil;
+                bool attack = f.state is ActionState.Windup or ActionState.Recover;
+                string next;
+                if (stagger) next = sentinel ? "Sentinel_Stagger" : "Boss_Stagger";
+                else if (attack) next = sentinel ? "Sentinel_Strike" : f.slam ? "Boss_Slam" : "Boss_Cleave";
+                else if (movement > 0f) next = sentinel ? "Sentinel_Walk" : "Boss_Walk";
+                else next = sentinel ? "Sentinel_Idle" : "Boss_Idle";
                 bool change = motion != next;
                 motion = next;
+                AnimationState state = legacy && legacy.isActiveAndEnabled ? legacy[motion] : null;
+                if (state != null && (!state.clip || state.clip.empty)) state = null;
                 float t = Mathf.Clamp01(f.stateTime / Mathf.Max(f.stateDuration, 0.01f));
                 if (attack)
                 {
-                    // WHY: Align the baked contact frames with the end of the damage warning.
-                    float contact = f.slam ? 0.56f : 0.46f;
+                    // WHY: Match the baked strike, slam and cleave contacts to the damage frame.
+                    float contact = sentinel ? 20f / 40f : f.slam ? 32f / 54f : 23f / 48f;
                     phase = f.state == ActionState.Windup ? contact * t : Mathf.Lerp(contact, 1f, t);
                 }
-                else if (f.state == ActionState.Broken) phase = t;
-                else phase = change ? 0f : Mathf.Repeat(phase + Time.deltaTime * (movement > 0f ? 0.86f : 0.49f), 1f);
-
-                if (!legacy || !legacy.isActiveAndEnabled) return;
-                AnimationState state = legacy[motion];
-                if (state == null || !state.clip || state.clip.empty)
+                else if (stagger) phase = t;
+                else
                 {
-                    if (change) legacy.Stop();
+                    float duration = state != null ? state.length
+                        : clips.TryGetValue(motion, out var clip) ? clip.length : 2f;
+                    phase = change ? 0f : Mathf.Repeat(phase + Time.deltaTime / Mathf.Max(0.01f, duration), 1f);
+                }
+
+                if (state == null)
+                {
+                    if (change && legacy) legacy.Stop();
+                    int hash = Animator.StringToHash(motion);
+                    animatorPlaying = animator && animator.isActiveAndEnabled && animator.isInitialized &&
+                                      animator.layerCount > 0 && animator.HasState(0, hash);
+                    if (animatorPlaying) animator.Play(hash, 0, phase);
                     return;
                 }
+                animatorPlaying = false;
                 if (change || !legacy.IsPlaying(motion))
                 {
                     state.wrapMode = WrapMode.ClampForever;
@@ -309,28 +327,18 @@ namespace CoastalSanctuary.Runtime
 
             public void Pose(Fighter f)
             {
-                if (!legacy || !legacy.isActiveAndEnabled || !legacy.IsPlaying(motion))
+                if (!animatorPlaying && (!legacy || !legacy.isActiveAndEnabled || !legacy.IsPlaying(motion)))
                 {
-                    // WHY: Keep unbound joints moving when an Animator clip has partial paths.
-                    Procedural(f);
                     if (animator && clips.TryGetValue(motion, out AnimationClip clip))
                         clip.SampleAnimation(animator.gameObject, phase * clip.length);
+                    else
+                        Procedural(f);
                 }
 
                 if (LeftFoot && RightFoot)
                 {
                     float sole = Mathf.Min(LeftFoot.position.y, RightFoot.position.y) - ankle;
                     f.body.position += Vector3.up * (f.root.position.y - sole);
-                }
-                if (bladeTip == Vector3.zero) return;
-                Transform hand = Find("Hand.R");
-                hand.localRotation = grip;
-                Vector3 blade = hand.TransformVector(bladeTip);
-                float floor = f.root.position.y + 0.04f - hand.position.y;
-                if (blade.y < floor)
-                {
-                    Vector3 raised = Flat(blade).normalized * Mathf.Sqrt(Mathf.Max(0f, blade.sqrMagnitude - floor * floor));
-                    hand.rotation = Quaternion.FromToRotation(blade, raised + Vector3.up * floor) * hand.rotation;
                 }
             }
 
@@ -345,14 +353,14 @@ namespace CoastalSanctuary.Runtime
                 }
 
                 float breath = Mathf.Sin(f.phase * 3.1f);
-                float stride = motion == "Boss_Walk" ? Mathf.Cos(phase * 2f * Mathf.PI) : 0f;
-                float stagger = motion == "Boss_Stagger" ? Mathf.Sin(Mathf.Sqrt(phase) * Mathf.PI) : 0f;
+                float stride = motion is "Boss_Walk" or "Sentinel_Walk" ? Mathf.Cos(phase * 2f * Mathf.PI) : 0f;
+                float stagger = motion is "Boss_Stagger" or "Sentinel_Stagger" ? Mathf.Sin(Mathf.Sqrt(phase) * Mathf.PI) : 0f;
                 float lift = Mathf.SmoothStep(0f, 1f, phase / 0.31f);
                 float drop = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.54f, phase));
                 float settle = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.58f, 1f, phase));
                 float overhead = motion == "Boss_Slam" ? lift * (1f - drop) : 0f;
                 float slam = motion == "Boss_Slam" ? drop * settle : 0f;
-                float sweep = motion == "Boss_Cleave" ? (lift - 2f * drop) * settle : 0f;
+                float sweep = motion is "Boss_Cleave" or "Sentinel_Strike" ? (lift - 2f * drop) * settle : 0f;
                 float recoil = 20f * stagger + 16f * overhead - 17f * slam;
 
                 Transform hips = Find("Hips");
@@ -385,7 +393,6 @@ namespace CoastalSanctuary.Runtime
             public Transform expanding;
             public Vector3 center;
             public float radius;
-            public float elapsed;
             public float duration;
         }
 
@@ -448,8 +455,6 @@ namespace CoastalSanctuary.Runtime
         private Material allyGlow;
         private Material warningMaterial;
         private Material countdownMaterial;
-        private Material sapphireRune;
-        private Material wardenArmor;
         private Material whiteGlow;
         private MaterialPropertyBlock flashBlock;
 
@@ -779,11 +784,12 @@ namespace CoastalSanctuary.Runtime
         private void LateUpdate()
         {
             DrawArenaEffects();
+            foreach (Fighter fighter in enemies)
+                if (fighter.body) fighter.rig?.Pose(fighter);
             if (boss == null || boss.kind != EnemyKind.Titan || !boss.body)
                 return;
 
-            TitanRig rig = boss.titan;
-            rig?.Pose(boss);
+            EnemyRig rig = boss.rig;
             Vector3 halfStride = boss.body.right * 0.45f;
             Vector3 left = rig != null && rig.LeftFoot ? rig.LeftFoot.position : boss.body.position - halfStride;
             Vector3 right = rig != null && rig.RightFoot ? rig.RightFoot.position : boss.body.position + halfStride;
@@ -938,7 +944,7 @@ namespace CoastalSanctuary.Runtime
             if (!IsActive || version != runId)
                 return;
 
-            UpdateTelegraphs(dt);
+            UpdateTelegraphs();
             UpdateTargetingAnchor();
             UpdateHud(dt);
 
@@ -1019,7 +1025,7 @@ namespace CoastalSanctuary.Runtime
                         EnemyKind.Titan,
                         SpawnPosition(0, 1),
                         1f,
-                        "2204 — Abyssal Rift Warden");
+                        "2204 — Abyssal Sovereign");
 
                     ShowBanner(CurrentBossName, 3f);
                     break;
@@ -1243,12 +1249,15 @@ namespace CoastalSanctuary.Runtime
 
             f.body = Node("Rig", f.root, Vector3.zero);
 
-            if (kind == EnemyKind.Titan && TryAttachTitanModel(f)) { }
-            else if ((kind == EnemyKind.Guardian || kind == EnemyKind.MiniBoss || kind == EnemyKind.StageBoss) && TryAttachEliteModel(f)) { }
-            else
+            bool sentinel = kind is EnemyKind.Guardian or EnemyKind.MiniBoss or EnemyKind.Sentinel;
+            if (!(f.IsSovereign || sentinel) || !TryAttachModel(f, sentinel))
                 BuildFighterRig(f);
 
             f.renderers = f.body.GetComponentsInChildren<Renderer>(true);
+            if (f.IsSovereign || sentinel)
+                f.runes = Array.FindAll(f.renderers, r => r.name.Contains("Rune") ||
+                    r.name.EndsWith("VisorGlow", StringComparison.Ordinal) ||
+                    r.name.EndsWith("SapphireCore", StringComparison.Ordinal) || r.name == "Core");
 
             if (f.weapon)
                 f.weaponRest = f.weapon.localRotation;
@@ -1349,8 +1358,8 @@ namespace CoastalSanctuary.Runtime
                     if (!f.slam)
                         ResolveSlash(f);
 
-                    SetState(f, ActionState.Recover, f.IsBoss ? 0.55f : 0.25f);
-                    f.attackCooldown = f.cooldown;
+                    SetState(f, ActionState.Recover, f.phaseTwo ? 0.37f : f.IsBoss ? 0.55f : 0.25f);
+                    f.attackCooldown = f.cooldown * (f.phaseTwo ? 0.76f : 1f);
                 }
 
                 SetGroundedPosition(f, position);
@@ -1358,7 +1367,7 @@ namespace CoastalSanctuary.Runtime
                 return;
             }
 
-            if (f.state == ActionState.Recover)
+            if (f.state is ActionState.Recover or ActionState.Recoil)
             {
                 if (f.stateTime >= f.stateDuration)
                     SetState(f, ActionState.Pursue);
@@ -1530,6 +1539,7 @@ namespace CoastalSanctuary.Runtime
             f.attackIndex++;
             f.slam = slam;
             f.attackPoint = target;
+            if (f.IsBoss) SanctuaryAudio.PlayBossTelegraph();
 
             if (slam)
             {
@@ -1656,7 +1666,7 @@ namespace CoastalSanctuary.Runtime
                     landing.y = DeckY;
 
                     SpawnImpact(landing, 0.95f, whiteGlow, 0.18f);
-                    SetState(f, ActionState.Recover, 0.22f);
+                    SetState(f, ActionState.Recoil, 0.22f);
                 }
             }
         }
@@ -1666,9 +1676,20 @@ namespace CoastalSanctuary.Runtime
             if (!f.body)
                 return;
 
-            if (f.titan != null)
+            if (f.runes != null && !f.flashing)
             {
-                f.titan.Play(f, movement);
+                float pulse = f.phaseTwo ? 5.2f + 0.8f * Mathf.Sin(f.phase * 6f)
+                    : 3.2f + 0.3f * Mathf.Sin(f.phase * 3f);
+                flashBlock.Clear();
+                flashBlock.SetColor(EmissionId, new Color(0.1f, 0.52f, 1f) * pulse);
+                flashBlock.SetFloat("_EmissiveExposureWeight", 0f);
+                foreach (Renderer rune in f.runes)
+                    if (rune) rune.SetPropertyBlock(flashBlock);
+            }
+
+            if (f.rig != null)
+            {
+                f.rig.Play(f, movement);
                 return;
             }
 
@@ -1707,6 +1728,7 @@ namespace CoastalSanctuary.Runtime
                     roll = Mathf.Sin(f.stateTime * 8f) * 13f;
                     break;
 
+                case ActionState.Recoil:
                 case ActionState.Broken:
                     lean = 29f;
                     swing = 24f;
@@ -1897,6 +1919,15 @@ namespace CoastalSanctuary.Runtime
                     if (BossStagger >= 1f)
                         BreakBoss(f);
                 }
+
+                if (f.IsSovereign && !f.phaseTwo && f.hp > 0f && f.hp <= f.maxHp * 0.5f)
+                {
+                    f.phaseTwo = true;
+                    f.attackCooldown *= 0.76f;
+                    bool vi = gameState && gameState.Data != null && gameState.Data.vietnamese;
+                    ShowBanner(vi ? "Giai đoạn 2 · Triều đen dâng" : "Phase 2 · Black Tide Rising", 2.5f, true);
+                    SanctuaryAudio.PlayBossTelegraph();
+                }
             }
 
             if (f.hp <= 0f)
@@ -1916,7 +1947,7 @@ namespace CoastalSanctuary.Runtime
                 if (f.state == ActionState.Windup && isSkill)
                 {
                     CancelTelegraph(f);
-                    SetState(f, ActionState.Recover, 0.22f);
+                    SetState(f, ActionState.Recoil, 0.22f);
                     f.attackCooldown = 0.4f;
                 }
             }
@@ -1940,7 +1971,8 @@ namespace CoastalSanctuary.Runtime
                 Cyan,
                 true);
 
-            ShowBanner("BREAK  ·  Vulnerable", staggerDuration);
+            SanctuaryAudio.PlayStaggerBreak();
+            if (!PhaseBannerVisible) ShowBanner("BREAK  ·  Vulnerable", staggerDuration);
         }
 
         private void UpdateBreak(float dt)
@@ -2186,7 +2218,7 @@ namespace CoastalSanctuary.Runtime
             return t;
         }
 
-        private void UpdateTelegraphs(float dt)
+        private void UpdateTelegraphs()
         {
             for (int i = telegraphs.Count - 1; i >= 0; i--)
             {
@@ -2199,8 +2231,8 @@ namespace CoastalSanctuary.Runtime
                     continue;
                 }
 
-                t.elapsed += dt;
-                float u = Mathf.Clamp01(t.elapsed / t.duration);
+                float u = t.owner.state == ActionState.Windup
+                    ? Mathf.Clamp01(t.owner.stateTime / t.duration) : 1f;
 
                 SetRingRadius(t.expanding, Mathf.Lerp(0.07f, t.radius, u));
 
@@ -2475,7 +2507,7 @@ namespace CoastalSanctuary.Runtime
         {
             progress = new CombatProgress();
 
-            if (PlayerPrefs.HasKey(ProgressKey))
+            if (!SanctuaryPlaytestCapture.Requested && PlayerPrefs.HasKey(ProgressKey))
             {
                 string json = PlayerPrefs.GetString(ProgressKey, string.Empty);
 
@@ -2511,7 +2543,7 @@ namespace CoastalSanctuary.Runtime
 
         private void SaveProgress()
         {
-            if (progress == null)
+            if (progress == null || SanctuaryPlaytestCapture.Requested)
                 return;
 
             PlayerPrefs.SetString(ProgressKey, JsonUtility.ToJson(progress));
@@ -2577,8 +2609,9 @@ namespace CoastalSanctuary.Runtime
             }
         }
 
-        private void ShowBanner(string text, float duration)
+        private void ShowBanner(string text, float duration, bool phase = false)
         {
+            phaseBanner = phase;
             StatusBanner = text ?? string.Empty;
             BannerUntil = Time.time + Mathf.Max(0f, duration);
         }
@@ -2730,7 +2763,6 @@ namespace CoastalSanctuary.Runtime
             allyGlow = CreateMaterial("Ally Light", new Color32(91, 255, 168, 255), 0.2f, 0.6f, 2.5f);
             warningMaterial = CreateMaterial("Slam Warning", new Color32(236, 34, 14, 255), 0f, 0.3f, 1.2f);
             countdownMaterial = CreateMaterial("Slam Countdown", new Color32(255, 137, 45, 255), 0f, 0.3f, 0.9f);
-            sapphireRune = CreateMaterial("Warden Inlay", new Color32(54, 165, 255, 255), 0.34f, 0.74f, 3.2f);
             whiteGlow = CreateMaterial("Impact Light", HitWhite, 0f, 0.5f, 1.8f);
 
             graphicsReady = true;
@@ -2763,33 +2795,9 @@ namespace CoastalSanctuary.Runtime
             return material;
         }
 
-        private bool TryAttachTitanModel(Fighter f)
+        private bool TryAttachModel(Fighter f, bool sentinel)
         {
-            GameObject source = boss2204Model;
-
-            if (!source)
-                source = Resources.Load<GameObject>("Boss2204Model");
-
-            if (!source)
-            {
-                Transform[] sceneTransforms = FindObjectsByType<Transform>(
-                    FindObjectsInactive.Include,
-                    FindObjectsSortMode.None);
-
-                for (int i = 0; i < sceneTransforms.Length; i++)
-                {
-                    Transform candidate = sceneTransforms[i];
-
-                    if (candidate.name != "Boss2204Model" ||
-                        !candidate.gameObject.scene.IsValid() ||
-                        candidate.IsChildOf(encounterRoot))
-                        continue;
-
-                    source = candidate.gameObject;
-                    break;
-                }
-            }
-
+            GameObject source = sentinel ? eliteSentinelModel : boss2204Model;
             if (!source)
                 return false;
 
@@ -2798,13 +2806,12 @@ namespace CoastalSanctuary.Runtime
                 return false;
 
             GameObject instance = Instantiate(source, f.body, false);
-            instance.name = "Abyssal Rift Warden";
+            instance.name = sentinel ? "CoastalSentinel_V23" : "AbyssalSovereign_2204";
             instance.SetActive(true);
 
             Transform model = instance.transform;
             model.localPosition = Vector3.zero;
-            // WHY: UniGLTF reverses Z on the A100 mesh. Keep gameplay forward on the root.
-            model.localRotation = source == boss2204Model ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
+            model.localRotation = Quaternion.identity;
 
             Collider[] colliders = instance.GetComponentsInChildren<Collider>(true);
 
@@ -2826,6 +2833,17 @@ namespace CoastalSanctuary.Runtime
 
             Renderer[] renderers = instance.GetComponentsInChildren<Renderer>(true);
 
+            // WHY: Importers can invert X or Z. Use VisorGlow (front) or Cloak (back) so enemies always face the player.
+            Renderer visor = Array.Find(renderers, r => r.name.EndsWith("VisorGlow", StringComparison.Ordinal));
+            Renderer cloak = Array.Find(renderers, r => r.name.IndexOf("Cloak", StringComparison.OrdinalIgnoreCase) >= 0);
+            if (visor && model.InverseTransformPoint(visor.bounds.center).z < 0f)
+                model.localRotation = Quaternion.LookRotation(Vector3.back);
+            else if (!visor && cloak && model.InverseTransformPoint(cloak.bounds.center).z > 0f)
+                model.localRotation = Quaternion.LookRotation(Vector3.back);
+            else if (!visor && !cloak)
+                model.localRotation = Quaternion.LookRotation(Vector3.back);
+            Debug.Log($"[BossDirector] Attached {instance.name} visor={(visor ? "yes" : "no")} cloak={(cloak ? "yes" : "no")} yaw={model.localEulerAngles.y:F0}");
+
             bool found = false;
             Bounds bounds = default;
 
@@ -2837,7 +2855,8 @@ namespace CoastalSanctuary.Runtime
                     continue;
 
                 // WHY: A long, offset sword must never shift the body's pivot or scale.
-                if (renderer.name == "Abyssal_Greatsword") continue;
+                if (renderer.name.StartsWith("Abyssal_Greatsword", StringComparison.Ordinal) ||
+                    renderer.name.StartsWith("Sentinel_Glaive", StringComparison.Ordinal)) continue;
                 if (!found)
                 {
                     bounds = renderer.bounds;
@@ -2856,7 +2875,7 @@ namespace CoastalSanctuary.Runtime
                 return false;
             }
 
-            float scale = 3.6f / bounds.size.y;
+            float scale = (sentinel ? 2f : 2.8f) / bounds.size.y;
             Vector3 localCenter = f.body.InverseTransformPoint(bounds.center);
             float localBottom = f.body.InverseTransformPoint(bounds.min).y;
 
@@ -2866,59 +2885,8 @@ namespace CoastalSanctuary.Runtime
                 -localBottom * scale,
                 -localCenter.z * scale);
 
-            if (source == boss2204Model && renderers.Length == 1)
-            {
-                Material armor = renderers[0].sharedMaterial;
-                if (armor && armor.HasProperty(EmissionId))
-                {
-                    if (!wardenArmor)
-                    {
-                        wardenArmor = new Material(armor) { hideFlags = HideFlags.DontSave };
-                        wardenArmor.SetFloat("_EmissiveExposureWeight", 0f);
-                        HDMaterial.SetEmissiveColor(wardenArmor, new Color(0.015f, 0.044f, 0.098f));
-                        materials.Add(wardenArmor);
-                    }
-                    renderers[0].sharedMaterial = wardenArmor;
-                }
-            }
-
-            Transform[] bones = instance.GetComponentsInChildren<Transform>(true);
-            f.titan = new TitanRig(model, bones);
-            f.titan.Play(f, 0f);
-
-            for (int i = 0; i < bones.Length; i++)
-            {
-                Transform bone = bones[i];
-
-                if (bone.name.Equals("RiftCore", StringComparison.OrdinalIgnoreCase) ||
-                    bone.name.Equals("ChestCore", StringComparison.OrdinalIgnoreCase))
-                {
-                    f.core = Node("Rift Pulse", bone, Vector3.zero);
-                    BladePart("Core Light", f.core, sapphireRune, Vector3.zero,
-                        new Vector3(0.045f, 0.13f, 0.035f));
-
-                    break;
-                }
-            }
-
-            if (!f.core)
-            {
-                Transform socket = Node("Rift Cuirass", f.body, new Vector3(0f, 2.5f, 0.43f));
-                Transform chest = f.titan.Find("Chest");
-                if (chest) socket.SetParent(chest, true);
-                Part("Moonsteel Bezel", socket, silver, Vector3.zero, new Vector3(0.2f, 0.245f, 0.075f));
-                Part("Obsidian Recess", socket, obsidian, Vector3.forward * 0.036f,
-                    new Vector3(0.175f, 0.218f, 0.061f));
-                f.core = Node("Rift Sigil", socket, Vector3.forward * 0.1f);
-                BladePart("Keystone", f.core, sapphireRune, Vector3.zero, new Vector3(0.044f, 0.148f, 0.026f));
-                for (int side = -1; side <= 1; side += 2)
-                {
-                    Transform tine = BladePart("Fork", f.core, sapphireRune,
-                        new Vector3(side * 0.073f, 0.018f, -0.011f), new Vector3(0.018f, 0.092f, 0.018f));
-                    tine.localRotation = Quaternion.Euler(0f, 0f, -side * 34f);
-                }
-            }
-
+            f.rig = new EnemyRig(model, instance.GetComponentsInChildren<Transform>(true), sentinel);
+            f.rig.Play(f, 0f);
             return true;
         }
 
@@ -3515,27 +3483,6 @@ namespace CoastalSanctuary.Runtime
 
             radius = Mathf.Max(0.001f, radius);
             ring.localScale = new Vector3(radius, 1f, radius);
-        }
-
-        private bool TryAttachEliteModel(Fighter f)
-        {
-            if (!eliteSentinelModel) return false;
-            GameObject instance = Instantiate(eliteSentinelModel, f.body, false);
-            instance.name = "EliteRiftSentinel";
-            instance.SetActive(true);
-            foreach (var col in instance.GetComponentsInChildren<Collider>(true)) col.enabled = false;
-            Renderer[] renderers = instance.GetComponentsInChildren<Renderer>(true);
-            if (renderers.Length == 0) { Destroy(instance); return false; }
-            Bounds b = renderers[0].bounds;
-            for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
-            if (b.size.y <= 0.01f) { Destroy(instance); return false; }
-            float targetH = f.kind == EnemyKind.StageBoss || f.kind == EnemyKind.MiniBoss ? 2.8f : 2.25f;
-            float scale = targetH / b.size.y;
-            Vector3 lc = f.body.InverseTransformPoint(b.center);
-            float lb = f.body.InverseTransformPoint(b.min).y;
-            instance.transform.localScale *= scale;
-            instance.transform.localPosition = new Vector3(-lc.x * scale, -lb * scale, -lc.z * scale);
-            return true;
         }
 
         private void SpawnLootBeam(Vector3 position, bool legendary)

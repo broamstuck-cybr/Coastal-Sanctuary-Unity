@@ -20,7 +20,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
         _RimStrength ("Rim Strength", Range(0,3)) = 0.35
 
         [Header(Hair and Metal)]
-        [HDR] _HairSpecColor ("Hair Highlight", Color) = (1,0.88,0.76,1)
+        [HDR] _HairSpecColor ("Hair Highlight", Color) = (0.83,0.91,1,1)
         _HairSpecShift ("Hair Highlight Shift", Range(-1,1)) = 0.12
         _MetalRoughness ("Metal Roughness", Range(0.04,1)) = 0.28
 
@@ -200,8 +200,8 @@ Shader "CoastalSanctuary/GenshinCharacter"
             float facePlane =
                 0.5 + 0.5 * forwardLight;
 
-            // WHY: VRM faces lack a shadow distance map. Mirror a soft cheek threshold around the head axis.
-            float cheekThreshold = 0.43 - 0.19 * cheek * sideLight;
+            // WHY: The head axis keeps the cheek transition continuous across the small nose triangles.
+            float cheekThreshold = 0.46 - 0.14 * cheek * sideLight;
             float roundedFace = saturate(facePlane + 0.5 - cheekThreshold);
 
             float overhead =
@@ -217,7 +217,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 saturate(dot(N, L) * 0.5 + 0.5);
 
             float facialRegion =
-                smoothstep(-0.12, 0.65, dot(N, headForward));
+                smoothstep(-0.45, 0.56, dot(N, headForward));
 
             float lighting =
                 lerp(geometric, roundedFace, 0.96 * facialRegion);
@@ -225,7 +225,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
             return AnimeStep(
                 lighting,
                 _ShadowThreshold - 0.045,
-                max(_ShadowSmooth, 0.21)
+                max(_ShadowSmooth, 0.30) + min(0.10, fwidth(lighting))
             );
         }
 
@@ -300,8 +300,9 @@ Shader "CoastalSanctuary/GenshinCharacter"
             float3 skyHalf = SafeDirection(V + headUp * 0.54, V);
             float key = smoothstep(-0.35, 0.52, dot(N, L)) * visibility;
             float3 bandHalf = SafeDirection(lerp(skyHalf, H, key * 0.82), skyHalf);
-            float primary = StrandLobe(strand, N, bandHalf, shift, 112.0);
-            float secondary = StrandLobe(strand, N, bandHalf, shift - 0.34, 48.0);
+            float spread = smoothstep(0.035, 0.18, fwidth(dot(strand, bandHalf)));
+            float primary = StrandLobe(strand, N, bandHalf, shift, lerp(174.0, 58.0, spread));
+            float secondary = StrandLobe(strand, N, bandHalf, shift - 0.30, 44.0);
 
             float viewBand =
                 dot(N, V) + dot(N, headUp) * 0.24;
@@ -317,9 +318,9 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 _HairSpecColor.rgb
                 * lerp(float3(1.0, 1.0, 1.0), sqrt(saturate(albedo)), 0.32);
 
-            float gloss = primary * 0.46 + smoothstep(0.38, 0.84, primary) * 0.39;
-            float3 cool = lerp(highlightTint, float3(0.68, 0.82, 1.0), 0.45);
-            return (highlightTint * gloss + cool * secondary * 0.36)
+            float gloss = (primary * 0.54 + smoothstep(0.40, 0.86, primary) * 0.46) * (1.0 - 0.40 * spread);
+            float3 pearl = lerp(highlightTint, float3(0.74, 0.86, 1.0), 0.56);
+            return (pearl * gloss + pearl * float3(0.54, 0.70, 1.0) * secondary * 0.30)
                 * lerp(0.54, 1.0, crown) * breaks * lerp(0.68, 1.0, key);
         }
 
@@ -458,7 +459,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
             brushed *= smoothstep(0.0, 0.55, NoH);
 
             float3 gold =
-                lerp(float3(1.0, 0.56, 0.14), albedo, 0.42);
+                lerp(float3(0.94, 0.59, 0.20), albedo, 0.55);
 
             float fresnel =
                 pow(1.0 - NoV, 4.0);
@@ -467,7 +468,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 lerp(gold, float3(1.0, 0.93, 0.72), fresnel);
 
             return metalTint
-                * (sharp * 1.65 + brushed * 0.72)
+                * (sharp * 0.98 + brushed * 0.94)
                 * smoothstep(0.0, 0.32, NoL)
                 * lerp(0.12, 1.0, visibility);
         }
@@ -492,7 +493,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 AnimeStep(
                     NoL,
                     _ShadowThreshold,
-                    max(_ShadowSmooth, 0.10)
+                    max(_ShadowSmooth, mode < 0.5 ? 0.32 : 0.10)
                 );
 
             float3 H =
@@ -649,7 +650,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 float faceLight =
                     FaceLighting(N, L, headForward, headUp, headRight);
 
-                float faceVis = lerp(0.78, 1.0, visibility);
+                float faceVis = lerp(0.84, 1.0, visibility);
                 float3 skin =
                     SkinDiffuse(albedo, faceLight, faceVis);
 
@@ -657,8 +658,8 @@ Shader "CoastalSanctuary/GenshinCharacter"
                 float3 transmission = float3(0.20, 0.046, 0.023)
                     * saturate(backWrap + 0.42 * (1.0 - abs(NoL))) * sunPower
                     * lerp(0.28, 1.0, faceVis);
-                float3 skinIllumination = transmission + float3(0.84, 0.79, 0.78) + ambient * 0.48
-                    + directColor * (0.42 * faceLight * faceVis);
+                float3 skinIllumination = transmission + float3(0.74, 0.70, 0.69) + ambient * 0.42
+                    + directColor * (0.35 * faceLight * faceVis);
                 float blush = (1.0 - saturate(abs(NoL) * 1.65)) * (1.0 - NoV * 0.55);
                 color = skin * skinIllumination
                     + albedo * float3(0.085, 0.022, 0.014) * blush * sunPower;
@@ -690,9 +691,9 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
                 float hairLum = dot(albedo, float3(0.299, 0.587, 0.114));
                 float silver = smoothstep(0.32, 0.78, hairLum);
-                float paleDamp = lerp(0.60, 0.42, silver);
+                float paleDamp = lerp(0.60, 0.49, silver);
 
-                color = albedo * max(shadowTint * illumination, skyFill * 0.83);
+                color = albedo * max(shadowTint * illumination, skyFill * 0.78) * (1.0 - 0.12 * silver);
 
                 color += HairHighlights(
                     albedo,
@@ -703,7 +704,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                     headUp,
                     input.uv,
                     visibility
-                ) * (directColor * 0.68 + 0.48) * paleDamp;
+                ) * (lerp(directColor, sunPower.xxx, 0.72) * 0.68 + 0.48) * paleDamp;
 
                 float crown =
                     smoothstep(-0.30, 0.65, dot(N, headUp));
@@ -782,7 +783,8 @@ Shader "CoastalSanctuary/GenshinCharacter"
 
                 float clothLum = dot(albedo, float3(0.299, 0.587, 0.114));
                 float ivory = smoothstep(0.35, 0.82, clothLum);
-                float clothPaleDamp = lerp(1.0, 0.48, ivory);
+                float navy = smoothstep(0.012, 0.07, albedo.b - albedo.r) * (1.0 - smoothstep(0.12, 0.30, clothLum));
+                float clothPaleDamp = lerp(1.0, 0.48, ivory) * (1.0 - 0.54 * navy);
 
                 // WHY: A hard ambient floor erased the shading between adjacent white pleats.
                 float fold = smoothstep(-0.52, 0.65, NoL) * lerp(0.52, 1.0, visibility);
@@ -798,7 +800,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
                     lerp(
                         rimTint,
                         sqrt(saturate(albedo)),
-                        0.36
+                        0.36 + 0.40 * navy
                     );
 
                 float warp = exp2(-48.0 * Sq(dot(T, H)) - 10.0 * Sq(dot(B, H)))
@@ -815,12 +817,6 @@ Shader "CoastalSanctuary/GenshinCharacter"
                     * float3(0.88, 0.94, 1.0)
                     * visibility * directColor * 0.48 * clothPaleDamp;
 
-                // WHY: Alicia_body shares exposed arms and blue cloth in a single cloth-mode atlas.
-                skinWeight = smoothstep(0.56, 0.90, albedo.r) * smoothstep(0.04, 0.14, albedo.r - albedo.b)
-                    * smoothstep(0.24, 0.48, albedo.g) * (1.0 - smoothstep(0.14, 0.26, abs(albedo.g - albedo.b)));
-                float3 wrappedSkin = albedo * (float3(0.75, 0.62, 0.65) + ambient * 0.46
-                    + directColor * (0.39 * halfLambert * lerp(0.72, 1.0, visibility)));
-                color = lerp(color, wrappedSkin, skinWeight);
             }
             else
             {
@@ -885,7 +881,7 @@ Shader "CoastalSanctuary/GenshinCharacter"
             if (fabricOrHair)
                 color = CompressPeak(color, 0.64, 1.20);
             else if (mode < 0.5)
-                color = CompressPeak(color, 0.70, 1.13);
+                color = CompressPeak(color, 0.57, 0.93);
             else if (mode < 2.5)
                 color = CompressPeak(color, 0.86, 1.48);
             else

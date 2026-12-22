@@ -8,7 +8,7 @@ using UnityEngine.Rendering.HighDefinition;
 namespace CoastalSanctuary.Runtime
 {
     // Living-world layer: soaring coastal seagulls, lantern fireflies, sakura petals,
-    // 2 interactive Sanctuary NPCs (Orla Cafe Merchant & Traveler Blacksmith),
+    // 2 interactive Sanctuary NPCs,
     // 3 interactive Treasure Chests, and the rotating Legendary Starblade Forge shrine.
     [DisallowMultipleComponent]
     public sealed class SanctuaryLivingWorld : MonoBehaviour
@@ -337,8 +337,8 @@ namespace CoastalSanctuary.Runtime
             Transform parent = new GameObject("SanctuaryNPCs").transform;
             parent.SetParent(transform, false);
 
-            SpawnNpc(parent, CafeNpcModel, "NPC_CafeMerchant_Orla", new Vector3(8.2f, 0f, -4.6f), -135f, glowGoldMat);
-            SpawnNpc(parent, ForgeNpcModel, "NPC_Blacksmith_Traveler", new Vector3(-9.2f, 0f, -4.4f), 125f, glowSapphireMat);
+            SpawnNpc(parent, CafeNpcModel, "NPC_CafeHost", new Vector3(8.2f, 0f, -4.6f), -135f, glowGoldMat);
+            SpawnNpc(parent, ForgeNpcModel, "NPC_ForgeMaster", new Vector3(-9.2f, 0f, -4.4f), 125f, glowSapphireMat);
         }
 
         private void SpawnNpc(Transform parent, GameObject prefab, string name, Vector3 pos, float yaw, Material ringMat)
@@ -360,6 +360,17 @@ namespace CoastalSanctuary.Runtime
                     anim.runtimeAnimatorController = HeroController;
                     anim.applyRootMotion = false;
                 }
+            }
+
+            else
+            {
+                var stand = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                stand.name = "Sanctuary Beacon";
+                stand.transform.SetParent(root, false);
+                stand.transform.localPosition = Vector3.up * 0.45f;
+                stand.transform.localScale = new Vector3(0.4f, 0.45f, 0.4f);
+                stand.GetComponent<Renderer>().sharedMaterial = bronze;
+                Destroy(stand.GetComponent<Collider>());
             }
 
             var ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder).transform;
@@ -495,6 +506,7 @@ namespace CoastalSanctuary.Runtime
                 }
             }
 
+            if (Time.timeScale <= 0f || (UIManager && UIManager.Combat && UIManager.Combat.ActiveMode != GameScreenMode.Play)) return;
             var k = Keyboard.current;
             if (!PlayerTransform || k == null || !k.fKey.wasPressedThisFrame || State == null)
                 return;
@@ -506,12 +518,12 @@ namespace CoastalSanctuary.Runtime
                 if (Vector3.Distance(PlayerTransform.position, c.root.position) <= 3.2f)
                 {
                     c.opened = true;
+                    SanctuaryAudio.PlayChestOpen();
                     c.aura.gameObject.SetActive(false);
                     State.Data.ownedRelics.Add(c.id);
                     State.Data.coins += 120;
                     State.Data.runeDust += 15;
                     State.Data.soulStones += 3;
-                    State.Save();
                     State.NotifyStateChanged();
                     if (UIManager) UIManager.ShowNotice(State.Data.vietnamese
                         ? "Mở rương! +120 Vàng · +15 Bụi Ngọc · +3 Đá Hồn"

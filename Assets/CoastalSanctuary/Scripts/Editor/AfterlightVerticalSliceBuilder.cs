@@ -260,8 +260,8 @@ namespace CoastalSanctuary.Editor
                 l.shadows = LightShadows.None;
                 l.lightmapBakeType = LightmapBakeType.Realtime;
                 var hd = lightGo.AddComponent<HDAdditionalLightData>();
-                hd.intensity = i < 3 ? 1650f : 950f;
-                hd.lightUnit = LightUnit.Lumen;
+                l.lightUnit = LightUnit.Lumen;
+                l.intensity = LightUnitUtils.LumenToCandela(i < 3 ? 1650f : 950f, LightUnitUtils.SphereSolidAngle);
                 hd.affectsVolumetric = false;
                 lanternLights.Add(l);
             }
@@ -391,7 +391,7 @@ namespace CoastalSanctuary.Editor
             localFog.parameters.positiveFade = new Vector3(0.28f, 0.25f, 0.28f);
             localFog.parameters.negativeFade = new Vector3(0.28f, 0.25f, 0.28f);
 
-            // LightProbeGroup for crisp dynamic lighting on Alicia VRM & Boss 2204
+            // LightProbeGroup for crisp dynamic lighting on Roxie_AAA & Boss 2204
             var lpgGo = new GameObject("HallLightProbes");
             lpgGo.transform.SetParent(root, false);
             var lpg = lpgGo.AddComponent<LightProbeGroup>();
@@ -483,8 +483,8 @@ namespace CoastalSanctuary.Editor
             l.shadows = LightShadows.None;
             l.lightmapBakeType = LightmapBakeType.Realtime;
             var hd = go.AddComponent<HDAdditionalLightData>();
-            hd.intensity = lumens;
-            hd.lightUnit = LightUnit.Lumen;
+            l.lightUnit = LightUnit.Lumen;
+            l.intensity = LightUnitUtils.LumenToCandela(lumens, LightUnitUtils.SphereSolidAngle);
             hd.affectsVolumetric = false;
         }
 

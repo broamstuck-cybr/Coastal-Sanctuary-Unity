@@ -137,8 +137,8 @@ namespace CoastalSanctuary.Runtime
     [Serializable]
     public class SaveData
     {
-        public int schemaVersion = 2;
-        public int saveVersion = 2;
+        public int schemaVersion = SanctuaryGameState.CurrentSchemaVersion;
+        public int saveVersion = SanctuaryGameState.CurrentSchemaVersion;
 
         public int coins = 180;
         public int shards = 6;
@@ -152,7 +152,7 @@ namespace CoastalSanctuary.Runtime
         public int landmarksVisited;
 
         public int[] upgrades = new int[2];
-        public int[] constellations = new int[6];
+        public int[] constellations = new int[SanctuaryGameState.HeroCount];
 
         public List<string> ownedRelics = new();
         public List<string> claimedQuests = new();
@@ -161,13 +161,13 @@ namespace CoastalSanctuary.Runtime
         public int wishes;
         public int pityCount;
 
-        public int selectedMeleeIndex = 2;
-        public int selectedRangedIndex = 3;
+        public int selectedMeleeIndex;
+        public int selectedRangedIndex;
         public int activeSlot;
 
-        public int selectedHeroIndex = 2;
-        public int partySlot0 = 2;
-        public int partySlot1 = 3;
+        public int selectedHeroIndex;
+        public int partySlot0;
+        public int partySlot1;
 
         public bool vietnamese = true;
         public bool freeLookCamera = true;
@@ -235,7 +235,7 @@ namespace CoastalSanctuary.Runtime
 
         private static HeroProgressData[] CreateHeroProgress()
         {
-            var result = new HeroProgressData[6];
+            var result = new HeroProgressData[SanctuaryGameState.HeroCount];
 
             for (int i = 0; i < result.Length; i++)
                 result[i] = new HeroProgressData();
@@ -333,9 +333,9 @@ namespace CoastalSanctuary.Runtime
     [DefaultExecutionOrder(-1000)]
     public class SanctuaryGameState : MonoBehaviour
     {
-        public const int CurrentSchemaVersion = 2;
+        public const int CurrentSchemaVersion = 3;
 
-        public const int HeroCount = 6;
+        public const int HeroCount = 1;
         public const int LandmarkCount = 8;
         public const int CafeLandmarkIndex = 2;
         public const int MaxWeaponRank = 5;
@@ -526,11 +526,6 @@ namespace CoastalSanctuary.Runtime
         private bool saveReadOnly;
         private bool saving;
 
-        private int previousMelee = 2;
-        private int previousRanged = 3;
-        private int previousActiveSlot;
-        private int previousSelectedHero = 2;
-
         private float nextDailyCheck;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -610,98 +605,8 @@ namespace CoastalSanctuary.Runtime
             new HeroMeta
             {
                 index = 0,
-                id = "traveler",
-                name = "Traveler",
-                rarity = 4,
-                role = HeroRole.Melee,
-                elementEn = "Hydro",
-                elementVi = "Thủy Triều",
-                elementColor = new Color32(66, 176, 239, 255),
-                weaponEn = "Runeblade",
-                weaponVi = "Kiếm Phù Văn",
-                titleEn = "Wanderer of the Tides",
-                titleVi = "Lữ Khách Thủy Triều",
-                passiveNameEn = "Returning Tide",
-                passiveNameVi = "Triều Dâng",
-                passiveDescEn = "Increases maximum HP by 12%.",
-                passiveDescVi = "Tăng 12% HP tối đa.",
-                quoteEn = "Every shore holds another beginning.",
-                quoteVi = "Mỗi bờ biển đều mở ra một hành trình mới.",
-                storiesEn = new[]
-                {
-                    "A broken compass brought Traveler to the sanctuary.",
-                    "The runes on their blade awaken beneath the waves.",
-                    "Somewhere beyond the horizon, an old promise waits."
-                },
-                storiesVi = new[]
-                {
-                    "Chiếc la bàn hỏng đã đưa Traveler đến vùng biển này.",
-                    "Phù văn trên lưỡi kiếm thức tỉnh dưới làn sóng.",
-                    "Bên kia chân trời vẫn còn một lời hẹn năm xưa."
-                },
-                constellationNamesEn = new[]
-                {
-                    "First Wave", "Sea Glass", "Quiet Current",
-                    "Moonlit Reef", "Deepwater Oath", "Endless Horizon"
-                },
-                constellationNamesVi = new[]
-                {
-                    "Sóng Đầu Mùa", "Thủy Tinh Biển", "Dòng Chảy Lặng",
-                    "Rạn San Hô Trăng", "Lời Thề Biển Sâu", "Chân Trời Vô Tận"
-                },
-                baseHp = 1120, baseAtk = 76, baseDef = 68,
-                baseCrit = 5f, baseCritDmg = 50f
-            },
-            new HeroMeta
-            {
-                index = 1,
-                id = "yuna",
-                name = "Yuna",
-                rarity = 4,
-                role = HeroRole.Melee,
-                elementEn = "Pyro",
-                elementVi = "Hỏa Đăng",
-                elementColor = new Color32(249, 103, 64, 255),
-                weaponEn = "Runeblade",
-                weaponVi = "Kiếm Phù Văn",
-                titleEn = "Keeper of the Flame",
-                titleVi = "Người Giữ Lửa",
-                passiveNameEn = "Ember Heart",
-                passiveNameVi = "Trái Tim Rực Lửa",
-                passiveDescEn = "Increases attack by 10%.",
-                passiveDescVi = "Tăng 10% tấn công.",
-                quoteEn = "A little spark can guide an entire fleet home.",
-                quoteVi = "Một đốm lửa nhỏ cũng có thể dẫn cả đoàn thuyền về nhà.",
-                storiesEn = new[]
-                {
-                    "Yuna grew up tending the lanterns along the harbor.",
-                    "Her first sword was forged from a lighthouse bell.",
-                    "She still lights a lantern for every ship lost at sea."
-                },
-                storiesVi = new[]
-                {
-                    "Yuna lớn lên bên những ngọn đèn dọc bến cảng.",
-                    "Thanh kiếm đầu tiên của cô được rèn từ chuông hải đăng.",
-                    "Cô vẫn thắp đèn cho từng con thuyền mất tích ngoài khơi."
-                },
-                constellationNamesEn = new[]
-                {
-                    "Kindling", "Crimson Wick", "Dancing Sparks",
-                    "Golden Hearth", "Beacon of Dawn", "Undying Flame"
-                },
-                constellationNamesVi = new[]
-                {
-                    "Mồi Lửa", "Bấc Đèn Đỏ", "Tàn Lửa Nhảy Múa",
-                    "Bếp Lửa Vàng", "Đèn Hiệu Bình Minh", "Lửa Bất Diệt"
-                },
-                baseHp = 980, baseAtk = 89, baseDef = 57,
-                baseCrit = 8f, baseCritDmg = 55f
-            },
-            new HeroMeta
-            {
-                index = 2,
-                id = "roxie",
-                name = "Alicia",
+                id = "Roxie_AAA",
+                name = "Roxie",
                 rarity = 5,
                 role = HeroRole.Melee,
                 elementEn = "Astral",
@@ -719,13 +624,13 @@ namespace CoastalSanctuary.Runtime
                 quoteVi = "Những vì sao luôn nhớ con đường ta đã chọn.",
                 storiesEn = new[]
                 {
-                    "Alicia appeared when a silver star fell into the bay.",
+                    "Roxie appeared when a silver star fell into the bay.",
                     "Her spear follows the hidden movements of the heavens.",
                     "She guards the sanctuary against the silence beyond the rift."
                 },
                 storiesVi = new[]
                 {
-                    "Alicia xuất hiện khi một ngôi sao bạc rơi xuống vịnh.",
+                    "Roxie xuất hiện khi một ngôi sao bạc rơi xuống vịnh.",
                     "Mũi thương của cô chuyển động theo quỹ đạo bí ẩn của bầu trời.",
                     "Cô bảo vệ thánh địa trước khoảng lặng bên kia khe nứt."
                 },
@@ -741,141 +646,6 @@ namespace CoastalSanctuary.Runtime
                 },
                 baseHp = 1280, baseAtk = 105, baseDef = 78,
                 baseCrit = 10f, baseCritDmg = 65f
-            },
-            new HeroMeta
-            {
-                index = 3,
-                id = "mira",
-                name = "Mira",
-                rarity = 4,
-                role = HeroRole.Ranged,
-                elementEn = "Cryo",
-                elementVi = "Băng Lam",
-                elementColor = new Color32(126, 221, 245, 255),
-                weaponEn = "Starfall Bow",
-                weaponVi = "Cung Thiên Tinh",
-                titleEn = "Archer of the Frost",
-                titleVi = "Cung Thủ Sương Lam",
-                passiveNameEn = "Clear Winter",
-                passiveNameVi = "Đông Trong Trẻo",
-                passiveDescEn = "Increases critical damage by 20 percentage points.",
-                passiveDescVi = "Tăng 20 điểm phần trăm sát thương bạo kích.",
-                quoteEn = "Listen closely. Even the snow has a song.",
-                quoteVi = "Lắng nghe nhé. Tuyết cũng có bài ca của riêng mình.",
-                storiesEn = new[]
-                {
-                    "Mira learned archery on the frozen northern cliffs.",
-                    "She crossed the sea following a flock of white birds.",
-                    "Her arrows carry the stillness of a winter morning."
-                },
-                storiesVi = new[]
-                {
-                    "Mira học bắn cung trên vách đá băng giá phương Bắc.",
-                    "Cô vượt biển theo một đàn chim trắng.",
-                    "Mũi tên của cô mang theo sự tĩnh lặng của buổi sớm mùa đông."
-                },
-                constellationNamesEn = new[]
-                {
-                    "First Snow", "Frozen Feather", "Glass Arrow",
-                    "Silent Glacier", "Winter Moon", "Everlasting Frost"
-                },
-                constellationNamesVi = new[]
-                {
-                    "Tuyết Đầu Mùa", "Lông Vũ Băng", "Mũi Tên Pha Lê",
-                    "Sông Băng Tĩnh Lặng", "Trăng Đông", "Băng Giá Vĩnh Hằng"
-                },
-                baseHp = 900, baseAtk = 87, baseDef = 49,
-                baseCrit = 9f, baseCritDmg = 60f
-            },
-            new HeroMeta
-            {
-                index = 4,
-                id = "orla",
-                name = "Orla",
-                rarity = 4,
-                role = HeroRole.Ranged,
-                elementEn = "Electro",
-                elementVi = "Tinh Lôi",
-                elementColor = new Color32(176, 116, 242, 255),
-                weaponEn = "Starfall Bow",
-                weaponVi = "Cung Thiên Tinh",
-                titleEn = "Storm Chaser",
-                titleVi = "Người Đuổi Bão",
-                passiveNameEn = "Charged String",
-                passiveNameVi = "Dây Cung Tích Điện",
-                passiveDescEn = "Increases energy recharge by 25 percentage points.",
-                passiveDescVi = "Tăng 25 điểm phần trăm hiệu quả nạp năng lượng.",
-                quoteEn = "Thunder is just the sky cheering us on!",
-                quoteVi = "Tiếng sấm là bầu trời đang cổ vũ chúng ta đấy!",
-                storiesEn = new[]
-                {
-                    "Orla built a weather vane from a shipwreck.",
-                    "A bolt of lightning once struck her bow during a storm.",
-                    "She now charts the thunderstorms gathering above the islands."
-                },
-                storiesVi = new[]
-                {
-                    "Orla làm chiếc chong chóng đo gió từ xác một con tàu.",
-                    "Một tia sét từng đánh trúng cây cung của cô giữa cơn bão.",
-                    "Giờ cô vẽ bản đồ những trận giông trên quần đảo."
-                },
-                constellationNamesEn = new[]
-                {
-                    "Static Spark", "Storm Signal", "Violet Bolt",
-                    "Thundercloud", "Tempest Eye", "Skybreaker"
-                },
-                constellationNamesVi = new[]
-                {
-                    "Tia Điện Nhỏ", "Tín Hiệu Bão", "Sét Tím",
-                    "Mây Giông", "Mắt Bão", "Xé Tan Bầu Trời"
-                },
-                baseHp = 940, baseAtk = 91, baseDef = 51,
-                baseCrit = 7f, baseCritDmg = 55f
-            },
-            new HeroMeta
-            {
-                index = 5,
-                id = "lyra",
-                name = "Lyra",
-                rarity = 5,
-                role = HeroRole.Ranged,
-                elementEn = "Dendro",
-                elementVi = "Nguyệt Ngọc",
-                elementColor = new Color32(129, 211, 122, 255),
-                weaponEn = "Starfall Bow",
-                weaponVi = "Cung Thiên Tinh",
-                titleEn = "Guardian of the Moon Grove",
-                titleVi = "Hộ Vệ Rừng Trăng",
-                passiveNameEn = "Jade Bloom",
-                passiveNameVi = "Ngọc Nở Hoa",
-                passiveDescEn = "Increases maximum HP and attack by 8%.",
-                passiveDescVi = "Tăng 8% HP tối đa và tấn công.",
-                quoteEn = "Let the moonlight show you where life begins.",
-                quoteVi = "Hãy để ánh trăng dẫn bạn đến nơi sự sống bắt đầu.",
-                storiesEn = new[]
-                {
-                    "Lyra was raised beneath the oldest tree on the island.",
-                    "Her bow grew from a branch touched by moonlight.",
-                    "Every seed she plants preserves a memory of the forest."
-                },
-                storiesVi = new[]
-                {
-                    "Lyra lớn lên dưới tán cây cổ thụ lâu đời nhất trên đảo.",
-                    "Cây cung của cô mọc từ một nhành cây đón ánh trăng.",
-                    "Mỗi hạt giống cô gieo đều lưu giữ một ký ức của khu rừng."
-                },
-                constellationNamesEn = new[]
-                {
-                    "Jade Seed", "Silver Leaf", "Moonlit Blossom",
-                    "Ancient Roots", "Emerald Canopy", "Garden of Eternity"
-                },
-                constellationNamesVi = new[]
-                {
-                    "Hạt Ngọc", "Lá Bạc", "Hoa Dưới Trăng",
-                    "Rễ Cổ Thụ", "Tán Cây Ngọc Bích", "Khu Vườn Vĩnh Cửu"
-                },
-                baseHp = 1100, baseAtk = 101, baseDef = 63,
-                baseCrit = 12f, baseCritDmg = 70f
             }
         };
 
@@ -915,11 +685,11 @@ namespace CoastalSanctuary.Runtime
         private static ShopItemDef[] CreateShopItems() => new[]
         {
             new ShopItemDef("tidePearl", "Tide Pearl", "Ngọc Thủy Triều",
-                "+120 HP for all heroes.", "+120 HP cho mọi nhân vật.",
+                "+120 HP for Roxie.", "+120 HP cho Roxie.",
                 140, 0, true, 0, 120),
 
             new ShopItemDef("emberSeal", "Ember Seal", "Ấn Hỏa Đăng",
-                "+12 ATK for all heroes.", "+12 tấn công cho mọi nhân vật.",
+                "+12 ATK for Roxie.", "+12 tấn công cho Roxie.",
                 180, 1, true, 12),
 
             new ShopItemDef("astralCrown", "Astral Crown", "Vương Miện Tinh Tú",
@@ -931,7 +701,7 @@ namespace CoastalSanctuary.Runtime
                 190, 1, true, 9, 90),
 
             new ShopItemDef("stormCore", "Storm Core", "Lõi Tinh Lôi",
-                "+18 ATK for all heroes.", "+18 tấn công cho mọi nhân vật.",
+                "+18 ATK for Roxie.", "+18 tấn công cho Roxie.",
                 260, 2, true, 18),
 
             new ShopItemDef("moonJade", "Moon Jade", "Nguyệt Ngọc",
@@ -987,116 +757,26 @@ namespace CoastalSanctuary.Runtime
 
         public int GetARLevel() => CalculateAccountLevel(Data.xp);
 
-        public int GetActiveHeroIndex()
-        {
-            return Data.activeSlot == 1
-                ? Data.selectedRangedIndex
-                : Data.selectedMeleeIndex;
-        }
+        public int GetActiveHeroIndex() => 0;
 
-        public HeroMeta GetActiveHero() => Heroes[GetActiveHeroIndex()];
+        public HeroMeta GetActiveHero() => Heroes[0];
 
         public bool SelectHero(int heroIndex)
         {
-            if (!ValidHero(heroIndex))
-                return false;
-
-            HeroRole role = Heroes[heroIndex].role;
-
-            if (role == HeroRole.Melee)
-                Data.selectedMeleeIndex = heroIndex;
-            else
-                Data.selectedRangedIndex = heroIndex;
-
-            Data.activeSlot = (int)role;
             SyncPartyFields(Data);
-            CapturePartyState();
-            Commit();
-            return true;
+            return ValidHero(heroIndex);
         }
 
-        public bool SetActiveSlot(int slot)
-        {
-            if ((uint)slot >= 2)
-                return false;
+        public bool SetActiveSlot(int slot) => SelectHero(slot);
 
-            if (Data.activeSlot == slot)
-                return true;
-
-            Data.activeSlot = slot;
-            SyncPartyFields(Data);
-            CapturePartyState();
-            Commit();
-            return true;
-        }
-
-        public bool SetParty(int meleeHeroIndex, int rangedHeroIndex)
-        {
-            if (!ValidHero(meleeHeroIndex) || !ValidHero(rangedHeroIndex))
-                return false;
-
-            if (Heroes[meleeHeroIndex].role != HeroRole.Melee ||
-                Heroes[rangedHeroIndex].role != HeroRole.Ranged)
-                return false;
-
-            Data.selectedMeleeIndex = meleeHeroIndex;
-            Data.selectedRangedIndex = rangedHeroIndex;
-
-            SyncPartyFields(Data);
-            CapturePartyState();
-            Commit();
-            return true;
-        }
+        public bool SetParty(int meleeHeroIndex, int rangedHeroIndex) =>
+            SelectHero(meleeHeroIndex) && ValidHero(rangedHeroIndex);
 
         private static void SyncPartyFields(SaveData state)
         {
-            state.partySlot0 = state.selectedMeleeIndex;
-            state.partySlot1 = state.selectedRangedIndex;
-
-            state.selectedHeroIndex = state.activeSlot == 1
-                ? state.selectedRangedIndex
-                : state.selectedMeleeIndex;
-        }
-
-        private void CapturePartyState()
-        {
-            previousMelee = Data.selectedMeleeIndex;
-            previousRanged = Data.selectedRangedIndex;
-            previousActiveSlot = Data.activeSlot;
-            previousSelectedHero = Data.selectedHeroIndex;
-        }
-
-        private void ReconcilePartyFields()
-        {
-            if (Data.partySlot0 != previousMelee &&
-                Data.selectedMeleeIndex == previousMelee &&
-                (uint)Data.partySlot0 < 3)
-            {
-                Data.selectedMeleeIndex = Data.partySlot0;
-            }
-
-            if (Data.partySlot1 != previousRanged &&
-                Data.selectedRangedIndex == previousRanged &&
-                Data.partySlot1 >= 3 && Data.partySlot1 < HeroCount)
-            {
-                Data.selectedRangedIndex = Data.partySlot1;
-            }
-
-            if (Data.selectedHeroIndex != previousSelectedHero &&
-                Data.activeSlot == previousActiveSlot &&
-                ValidHero(Data.selectedHeroIndex))
-            {
-                if (Data.selectedHeroIndex < 3)
-                {
-                    Data.selectedMeleeIndex = Data.selectedHeroIndex;
-                    Data.activeSlot = 0;
-                }
-                else
-                {
-                    Data.selectedRangedIndex = Data.selectedHeroIndex;
-                    Data.activeSlot = 1;
-                }
-            }
+            state.selectedMeleeIndex = state.selectedRangedIndex = 0;
+            state.partySlot0 = state.partySlot1 = 0;
+            state.selectedHeroIndex = state.activeSlot = 0;
         }
 
         public string GetChapterName(int chapter)
@@ -1771,25 +1451,7 @@ namespace CoastalSanctuary.Runtime
             float lifesteal = GetRuneBonus(RuneStat.Lifesteal);
             float cdr = GetRuneBonus(RuneStat.CDR);
 
-            switch (heroIndex)
-            {
-                case 0:
-                    hp *= 1.12f;
-                    break;
-
-                case 1:
-                    atk *= 1.10f;
-                    break;
-
-                case 2:
-                    critRate += 8f;
-                    break;
-
-                case 5:
-                    hp *= 1.08f;
-                    atk *= 1.08f;
-                    break;
-            }
+            critRate += 8f;
 
             return (
                 Mathf.Max(1, Mathf.RoundToInt(hp)),
@@ -1822,8 +1484,8 @@ namespace CoastalSanctuary.Runtime
                 def = combat.def,
                 critRate = Mathf.RoundToInt(combat.critRate),
                 critDmg = Mathf.RoundToInt(hero.baseCritDmg) +
-                    constellation * 5 + (heroIndex == 3 ? 20 : 0),
-                energy = 100 + constellation * 5 + (heroIndex == 4 ? 25 : 0),
+                    constellation * 5,
+                energy = 100 + constellation * 5,
                 constCount = constellation,
                 lifesteal = combat.lifesteal,
                 cdr = combat.cdr,
@@ -2067,9 +1729,7 @@ namespace CoastalSanctuary.Runtime
 
         public void NotifyStateChanged()
         {
-            ReconcilePartyFields();
             Normalize(Data);
-            CapturePartyState();
 
             AudioListener.volume = Data.volume;
             Commit();
@@ -2103,15 +1763,6 @@ namespace CoastalSanctuary.Runtime
 
             state.wishes = Mathf.Max(0, state.wishes);
             state.pityCount = Mathf.Clamp(state.pityCount, 0, 9);
-            state.activeSlot = Mathf.Clamp(state.activeSlot, 0, 1);
-
-            if ((uint)state.selectedMeleeIndex >= 3)
-                state.selectedMeleeIndex = 2;
-
-            if (state.selectedRangedIndex < 3 ||
-                state.selectedRangedIndex >= HeroCount)
-                state.selectedRangedIndex = 3;
-
             SyncPartyFields(state);
 
             state.qualityPreset = Mathf.Clamp(state.qualityPreset, 0, 3);
@@ -2299,12 +1950,7 @@ namespace CoastalSanctuary.Runtime
             var quests = new HashSet<string>(StringComparer.Ordinal);
             var landmarks = new HashSet<int>();
 
-            state.ownedRelics.RemoveAll(id =>
-                string.IsNullOrEmpty(id) ||
-                !relics.Add(id) ||
-                (id != "chest_0" && id != "chest_1" && id != "chest_2" &&
-                 id != "starblade_forged" && id != "harbor_relic" &&
-                 !Array.Exists(ShopItems, i => i.isRelic && i.id == id)));
+            state.ownedRelics.RemoveAll(id => string.IsNullOrEmpty(id) || !relics.Add(id));
 
             state.claimedQuests.RemoveAll(id =>
                 string.IsNullOrEmpty(id) ||
@@ -2338,25 +1984,13 @@ namespace CoastalSanctuary.Runtime
 
         private static void MigrateLegacy(SaveData state, string json)
         {
-            if (!json.Contains("\"selectedMeleeIndex\"") &&
-                (uint)state.partySlot0 < 3)
-                state.selectedMeleeIndex = state.partySlot0;
-
-            if (!json.Contains("\"selectedRangedIndex\"") &&
-                state.partySlot1 >= 3 && state.partySlot1 < HeroCount)
-                state.selectedRangedIndex = state.partySlot1;
-
-            if (!json.Contains("\"activeSlot\"") &&
-                json.Contains("\"selectedHeroIndex\"") &&
-                ValidHero(state.selectedHeroIndex))
-            {
-                state.activeSlot = state.selectedHeroIndex < 3 ? 0 : 1;
-
-                if (state.activeSlot == 0)
-                    state.selectedMeleeIndex = state.selectedHeroIndex;
-                else
-                    state.selectedRangedIndex = state.selectedHeroIndex;
-            }
+            // WHY: Roxie occupied slot 2 before schema 3. Move her progress before resizing.
+            const int legacyRoxie = 2;
+            if (state.heroes != null && state.heroes.Length > legacyRoxie && state.heroes[legacyRoxie] != null)
+                state.heroes[0] = state.heroes[legacyRoxie];
+            if (state.constellations != null && state.constellations.Length > legacyRoxie)
+                state.constellations[0] = state.constellations[legacyRoxie];
+            SyncPartyFields(state);
 
             state.campaignWins = Mathf.Max(state.campaignWins, state.clears);
             state.clears = state.campaignWins;
@@ -2446,6 +2080,18 @@ namespace CoastalSanctuary.Runtime
 
         public void Load()
         {
+            // WHY: Captures need the starting quest and must never migrate or overwrite a player's save.
+            if (SanctuaryPlaytestCapture.Requested)
+            {
+                saveReadOnly = true;
+                Data = new SaveData();
+                Normalize(Data);
+                ApplyDailyReset(Data);
+                AudioListener.volume = Data.volume;
+                if (initialized) OnStateChanged?.Invoke();
+                return;
+            }
+
             string path = SavePath;
             string legacy = LegacySavePath;
 
@@ -2524,13 +2170,10 @@ namespace CoastalSanctuary.Runtime
                 bool reset = ApplyDailyReset(Data);
                 dirty = requiresSave || loaded == null || reset;
 
-                CapturePartyState();
-
                 if (dirty)
                     Save();
             }
 
-            CapturePartyState();
             AudioListener.volume = Data.volume;
 
             if (initialized)
@@ -2547,10 +2190,8 @@ namespace CoastalSanctuary.Runtime
 
             try
             {
-                ReconcilePartyFields();
                 Normalize(Data);
                 ApplyDailyReset(Data);
-                CapturePartyState();
 
                 string directory = Application.persistentDataPath;
 

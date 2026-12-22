@@ -23,6 +23,7 @@ namespace CoastalSanctuary.Editor
 
         private const string VietnameseLower =
             "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ";
+        private const string VietnameseMarks = "\u0300\u0301\u0303\u0309\u0323\u0302\u0306\u031B";
         private const string ExtraSymbols = "·—–…×÷±°•";
 
         public static void BakeAndWireFonts(GenshinUIManager ui)
@@ -40,21 +41,12 @@ namespace CoastalSanctuary.Editor
         private static TMP_FontAsset CreateOrUpdateSdfAsset(string ttfPath, string assetPath)
         {
             if (!File.Exists(ttfPath))
-            {
-                Debug.LogWarning("[UiAssetBaker] Missing TTF: " + ttfPath);
-                return null;
-            }
+                throw new FileNotFoundException("Missing UI font", ttfPath);
 
             AssetDatabase.ImportAsset(ttfPath, ImportAssetOptions.ForceSynchronousImport);
             var sourceFont = AssetDatabase.LoadAssetAtPath<Font>(ttfPath);
             if (sourceFont == null)
-            {
-                Debug.LogWarning("[UiAssetBaker] Could not load Font: " + ttfPath);
-                return null;
-            }
-
-            if (File.Exists(assetPath))
-                AssetDatabase.DeleteAsset(assetPath);
+                throw new InvalidOperationException("Could not load UI font " + ttfPath);
 
             var fontAsset = TMP_FontAsset.CreateFontAsset(
                 sourceFont, 72, 7, GlyphRenderMode.SDFAA, 2048, 2048,
@@ -65,11 +57,9 @@ namespace CoastalSanctuary.Editor
 
             fontAsset.name = Path.GetFileNameWithoutExtension(assetPath);
             string chars = BuildCharacterSet();
-            fontAsset.TryAddCharacters(chars, out string missing, true);
-            if (!string.IsNullOrEmpty(missing))
-                Debug.LogWarning("[UiAssetBaker] " + fontAsset.name + " missing glyphs: " + missing);
+            if (!fontAsset.TryAddCharacters(chars, out string missing, true) || !fontAsset.atlasTexture || !fontAsset.material)
+                throw new InvalidOperationException($"Incomplete UI font {ttfPath}, missing glyphs: {missing}");
 
-            // Switch to Static so TMP serializes the full populated 2048x2048 SDF atlas & glyph table!
             fontAsset.atlasPopulationMode = AtlasPopulationMode.Static;
             if (fontAsset.atlasTexture != null)
             {
@@ -78,7 +68,9 @@ namespace CoastalSanctuary.Editor
             }
             Debug.Log($"[UiAssetBaker] {fontAsset.name} glyphs={fontAsset.glyphTable.Count} chars={fontAsset.characterTable.Count} atlas={fontAsset.atlasTexture?.width}x{fontAsset.atlasTexture?.height}");
 
-            // Keep atlas & material embedded as sub-assets so standalone player loads them reliably.
+            // WHY: Replace the previous atlas only after validating the new glyphs.
+            if (File.Exists(assetPath))
+                AssetDatabase.DeleteAsset(assetPath);
             AssetDatabase.CreateAsset(fontAsset, assetPath);
 
             if (fontAsset.atlasTexture != null)
@@ -87,6 +79,7 @@ namespace CoastalSanctuary.Editor
             if (fontAsset.material != null)
             {
                 fontAsset.material.name = fontAsset.name + " Material";
+                ShaderUtilities.GetShaderPropertyIDs();
                 fontAsset.material.EnableKeyword("UNDERLAY_ON");
                 fontAsset.material.SetColor(ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, 0.78f));
                 fontAsset.material.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, 0f);
@@ -108,6 +101,7 @@ namespace CoastalSanctuary.Editor
             for (int c = 32; c <= 126; c++) sb.Append((char)c);
             sb.Append(VietnameseLower);
             sb.Append(VietnameseLower.ToUpperInvariant());
+            sb.Append(VietnameseMarks);
             sb.Append(ExtraSymbols);
             return sb.ToString();
         }
