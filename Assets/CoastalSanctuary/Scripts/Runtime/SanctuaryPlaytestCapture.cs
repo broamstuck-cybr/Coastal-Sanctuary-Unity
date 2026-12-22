@@ -127,6 +127,11 @@ namespace CoastalSanctuary.Runtime
                 yield return new WaitForEndOfFrame();
                 CaptureFile("11-playmode-shop-forge-ui.png");
 
+                ui.OpenModalForPreview("map");
+                for (int i = 0; i < 10; i++) yield return null;
+                yield return new WaitForEndOfFrame();
+                CaptureFile("12-playmode-world-map-ui.png");
+
                 ui.OpenModalForPreview("none");
                 for (int i = 0; i < 8; i++) yield return null;
             }

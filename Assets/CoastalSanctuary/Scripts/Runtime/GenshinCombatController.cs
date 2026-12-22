@@ -104,6 +104,7 @@ namespace CoastalSanctuary.Runtime
         float regenTimer;
         float weaponTimer;
         float hitstop;
+        float aegisUntil;
         float attackLock;
         float landingOffset;
         float landingVelocity;
@@ -588,6 +589,7 @@ namespace CoastalSanctuary.Runtime
             }
 
             SkillCooldowns[slot] = SkillMaxCooldowns[slot];
+            if (slot == 3) aegisUntil = Time.time + 6f;
             attackLock = slot == 0 ? 0.21f : 0.34f;
             weaponTimer = WeaponStowDelay;
             RefreshWeapon();
@@ -1060,6 +1062,7 @@ namespace CoastalSanctuary.Runtime
         {
             if (!Playing || PlayerHp <= 0f || amount <= 0f || !float.IsFinite(amount)) return;
 
+            if (Time.time < aegisUntil) amount *= 0.55f;
             PlayerHp = Mathf.Max(0f, PlayerHp - amount);
 
             if (PlayerHp <= 0f)

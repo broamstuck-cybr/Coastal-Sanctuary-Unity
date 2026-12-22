@@ -440,16 +440,16 @@ namespace CoastalSanctuary.Runtime
                 Smooth(.55f, 1.2f, current.cloud) * .55f);
 
             Color sky = Color.Lerp(
-                new Color(.043f, .073f, .18f),
+                new Color(.088f, .135f, .275f),
                 new Color(.40f, .68f, .91f), day);
             sky = Color.Lerp(sky, new Color(.39f, .42f, .73f),
                 twilight * .54f);
             sky = Color.Lerp(sky,
-                new Color(.43f, .51f, .62f) * (.42f + day * .58f),
+                new Color(.43f, .51f, .62f) * (.48f + day * .52f),
                 clouds * .84f);
 
             Color horizon = Color.Lerp(
-                new Color(.095f, .15f, .285f),
+                new Color(.155f, .225f, .395f),
                 new Color(.77f, .865f, .925f), day);
             horizon = Color.Lerp(horizon,
                 Color.Lerp(new Color(1f, .79f, .61f),
@@ -488,7 +488,7 @@ namespace CoastalSanctuary.Runtime
                 runtimeShaft.SetColor("_Color", new Color(shaftTint.r, shaftTint.g,
                     shaftTint.b, shaftTint.a * power));
             }
-            float keyPower = (1.62f + 1.32f * day + .45f * midday - .7f * night) * current.sun
+            float keyPower = (1.62f + 1.32f * day + .45f * midday - .48f * night) * current.sun
                 * (1.08f + .35f * day + golden * (1.12f + .81f * day)) + lightning * 1.2f;
             if (SunLight)
             {
@@ -524,8 +524,8 @@ namespace CoastalSanctuary.Runtime
 
                 if (skyMat.HasProperty(Exposure))
                     skyMat.SetFloat(Exposure,
-                        Mathf.Lerp(.34f, 0.98f, day) *
-                        (1f - clouds * .22f) + lightning * .55f);
+                        Mathf.Lerp(.50f, 0.98f, day) *
+                        (1f - clouds * .16f) + lightning * .55f);
 
                 if (skyMat.HasProperty(Atmosphere))
                     skyMat.SetFloat(Atmosphere,

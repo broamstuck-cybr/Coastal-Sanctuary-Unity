@@ -345,6 +345,10 @@ namespace CoastalSanctuary.Editor
                 ui.Weather = world.WeatherManager;
                 ui.Boss = boss;
 
+                ShowProgress("Baking Vietnamese TMP SDF fonts & top-down minimap", 0.91f);
+                SanctuaryUiAssetBaker.BakeAndWireFonts(ui);
+                SanctuaryUiAssetBaker.BakeAndWireTopDownMinimap(ui, world.WeatherManager, player);
+
                 ShowProgress("Saving the game scene", 0.95f);
 
                 EditorSceneManager.MarkSceneDirty(scene);

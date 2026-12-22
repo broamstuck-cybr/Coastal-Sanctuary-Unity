@@ -28,7 +28,7 @@ Material:
     - _CloudCover: 0.48
     - _Day: 1
     - _Dusk: 0.30968517
-    - _Exposure: 0.8982445
+    - _Exposure: 0.92054147
     - _Night: 0
     m_Colors:
     - _MoonDir: {r: -0.6464249, g: -0.031983636, b: 0.762307, a: 0}
