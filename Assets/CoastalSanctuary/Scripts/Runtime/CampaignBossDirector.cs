@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
@@ -35,6 +34,7 @@ namespace CoastalSanctuary.Runtime
         public float BossMaxHp { get; private set; }
         public float BossStagger { get; private set; }
         public int ComboCount { get; private set; }
+        public bool LastHitCritical { get; private set; }
         public float ComboTimer { get; private set; }
         public string StatusBanner { get; private set; } = string.Empty;
         public GameModeType ActiveMode { get; private set; }
@@ -51,8 +51,8 @@ namespace CoastalSanctuary.Runtime
         public bool IsBossBroken => breakRemaining > 0f;
         public int ArenaRating => Progress.rating;
         public string ArenaTier => GetArenaTier(ArenaRating);
-        public int RuneDust => Progress.runeDust;
-        public int SoulStones => Progress.soulStones;
+        public int RuneDust => gameState ? gameState.Data.runeDust : 0;
+        public int SoulStones => gameState ? gameState.Data.soulStones : 0;
         public int UnlockedTowerFloor => Progress.towerFloor;
         public int UnlockedCampaignStage => Progress.campaignStage;
         public int RemainingFoes => enemies.Count;
@@ -75,7 +75,6 @@ namespace CoastalSanctuary.Runtime
         [SerializeField, Min(4f)] private float spawnRadius = 7.5f;
         [SerializeField, Min(0.1f)] private float waveDelay = 1.65f;
         [SerializeField, Min(10f)] private float trialDuration = 90f;
-        [SerializeField, Min(10f)] private float fallbackPlayerHp = 100f;
         [SerializeField] private GameObject boss2204Model;
         [SerializeField] private GameObject eliteSentinelModel;
         [SerializeField] private Shader litShader;
@@ -84,6 +83,7 @@ namespace CoastalSanctuary.Runtime
         [SerializeField, Min(0.1f)] private float comboLifetime = 3.5f;
         [SerializeField, Min(0.1f)] private float staggerDuration = 2.5f;
         [SerializeField, Min(1f)] private float vulnerableMultiplier = 1.65f;
+        public const float BeaconRadius = 3f;
         private const float ArenaRadius = 13f;
         private float DeckY => arenaCenter.y + OffshoreArena.DeckHeight;
 
@@ -102,11 +102,6 @@ namespace CoastalSanctuary.Runtime
         private static readonly int MetallicId = Shader.PropertyToID("_Metallic");
         private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
 
-        private static readonly FieldInfo DashTimerField =
-            typeof(GenshinCombatController).GetField(
-                "dashTimer",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-
         private static readonly Color Cyan = new Color32(46, 236, 255, 255);
         private static readonly Color Gold = new Color32(255, 205, 94, 255);
         private static readonly Color WarningRed = new Color32(255, 78, 58, 255);
@@ -115,7 +110,7 @@ namespace CoastalSanctuary.Runtime
 
         private static readonly string[] StageBossNames =
         {
-            "Saltbound Sentinel",
+            "Abyssal Sovereign 2204",
             "Breaker of Chains",
             "The Tide Marshal",
             "Ashen Castellan",
@@ -125,6 +120,8 @@ namespace CoastalSanctuary.Runtime
             "The Sunken King",
             "Sovereign of the Rift"
         };
+
+        private string SovereignName => gameState.Data.vietnamese ? "Thống Soái 2204" : StageBossNames[0];
 
         private enum EnemyKind
         {
@@ -136,8 +133,7 @@ namespace CoastalSanctuary.Runtime
             Titan,
             MiniBoss,
             Duelist,
-            Bladedancer,
-            Ally
+            Bladedancer
         }
 
         private enum ActionState
@@ -157,8 +153,6 @@ namespace CoastalSanctuary.Runtime
             public int campaignStage;
             public int towerFloor = 1;
             public int rating = 1000;
-            public int runeDust;
-            public int soulStones;
             public int[] campaignClears = new int[3];
             public int highestTowerClear;
             public float bestWorldBossDps;
@@ -205,8 +199,6 @@ namespace CoastalSanctuary.Runtime
             public int attackIndex;
             public bool flashing;
             public bool slam;
-            public bool targetsPlayer;
-            public Fighter target;
             public Telegraph telegraph;
             public EnemyRig rig;
             public Renderer[] runes;
@@ -218,12 +210,7 @@ namespace CoastalSanctuary.Runtime
                 kind == EnemyKind.Titan ||
                 kind == EnemyKind.MiniBoss;
 
-            public bool IsDuelist =>
-                kind == EnemyKind.Duelist ||
-                kind == EnemyKind.Bladedancer ||
-                kind == EnemyKind.Ally;
-
-            public bool IsAlly => kind == EnemyKind.Ally;
+            public bool IsDuelist => kind is EnemyKind.Duelist or EnemyKind.Bladedancer;
         }
 
         private sealed class EnemyRig
@@ -413,7 +400,6 @@ namespace CoastalSanctuary.Runtime
         private CombatProgress progress;
         private SanctuaryGameState gameState;
         private Fighter boss;
-        private Fighter ally;
         private Transform encounterRoot;
         private Transform targetingAnchor;
         private Vector3 arenaCenter;
@@ -423,14 +409,13 @@ namespace CoastalSanctuary.Runtime
         private float savedHubYaw;
         private bool hasHubReturn;
         private static readonly Vector3 arenaForward = Vector3.back;
-        private static readonly Vector3 arenaRight = Vector3.left;
         private float waveCountdown;
         private float breakRemaining;
-        private float fallbackHp;
         private float playerInvulnerability;
         private float staggerDelay;
         private float hudCountdown;
-        private float encounterClock;
+        private float battleStartTime;
+        private int maxCombo;
         private bool waitingForWave;
         private bool finishing;
         private bool graphicsReady;
@@ -452,7 +437,6 @@ namespace CoastalSanctuary.Runtime
         private Material shadowGlow;
         private Material redGlow;
         private Material goldGlow;
-        private Material allyGlow;
         private Material warningMaterial;
         private Material countdownMaterial;
         private Material whiteGlow;
@@ -572,7 +556,7 @@ namespace CoastalSanctuary.Runtime
 
             ResolvePlayer();
 
-            if (!PlayerTransform)
+            if (!PlayerTransform || !CombatController)
             {
                 ShowBanner("Player unavailable", 3f);
                 return;
@@ -593,8 +577,12 @@ namespace CoastalSanctuary.Runtime
                 return;
             }
 
+            if (mode == GameModeType.Campaign && !gameState.SelectStage(chapter + 1, stage + 1, difficulty))
+                return;
+
             ResetEncounter();
-            if (CombatController) CombatController.SetMode(GameScreenMode.Play);
+            gameState.ClearPendingBattleSummary();
+            CombatController.SetMode(GameScreenMode.Play);
             if (!hasHubReturn)
             {
                 savedHubPosition = PlayerTransform.position;
@@ -631,18 +619,20 @@ namespace CoastalSanctuary.Runtime
             TrialTimeRemaining = mode == GameModeType.DailyTrial ? trialDuration : 0f;
             breakRemaining = 0f;
             staggerDelay = 0f;
-            encounterClock = 0f;
+            battleStartTime = Time.time;
+            maxCombo = 0;
+            LastHitCritical = false;
             waveCountdown = 0f;
             playerInvulnerability = 0f;
             hudCountdown = 0f;
-            fallbackHp = fallbackPlayerHp;
             waitingForWave = false;
             worldDamageStarted = false;
             runCoins = 0;
             runDust = 0;
             runStones = 0;
 
-            if (CombatController) CombatController.HealFull();
+            CombatController.RefreshCombatStats();
+            CombatController.HealFull();
             SetupArena();
 
             encounterRoot = new GameObject("Coastal Sanctuary · " + mode).transform;
@@ -749,6 +739,44 @@ namespace CoastalSanctuary.Runtime
             if (!quay) quay = OffshoreArena.Build(root, OffshoreArena.Quay, quayMarker.position, runtimeDeck, surface);
         }
 
+        public bool TryGetBeaconPosition(GameModeType mode, out Vector3 position)
+        {
+            position = default;
+            if (!isActiveAndEnabled || IsActive || finishing || !gameState)
+                return false;
+
+            Transform deck = mode switch
+            {
+                GameModeType.Campaign => quay,
+                GameModeType.WorldBoss when !gameState.Data.worldBossRunActive &&
+                    gameState.Data.dailyBossAttempts < SanctuaryGameState.MaxDailyBossAttempts => crown,
+                _ => null
+            };
+            if (!deck || !deck.gameObject.activeInHierarchy) return false;
+
+            // WHY: Both stone bridges meet the +Z deck rim at 13.8 m.
+            position = deck.TransformPoint(0f, OffshoreArena.DeckHeight, 11.5f);
+            return true;
+        }
+
+        public bool TryStartBeacon(GameModeType mode)
+        {
+            if (!CombatController || CombatController.ActiveMode != GameScreenMode.Play ||
+                CombatController.PlayerHp <= 0f || Time.timeScale <= 0f || !PlayerTransform ||
+                !TryGetBeaconPosition(mode, out Vector3 point) ||
+                (PlayerTransform.position - point).sqrMagnitude > BeaconRadius * BeaconRadius)
+                return false;
+
+            StartMode(mode);
+            if (!IsActive) return false;
+            if (mode == GameModeType.WorldBoss && !gameState.BeginWorldBossRun())
+            {
+                StopCampaign();
+                return false;
+            }
+            return true;
+        }
+
         private void SetupArena()
         {
             arenaCenter = ActiveMode == GameModeType.Campaign || ActiveMode == GameModeType.DailyTrial
@@ -804,6 +832,8 @@ namespace CoastalSanctuary.Runtime
                 arenaEffects = new FlowBatch("Arena fire and warnings", VfxAstrolabe, VfxShockwave,
                     CombatController ? CombatController.VfxStarFlare : null);
             arenaEffects.Begin();
+            DrawBeacon(GameModeType.Campaign);
+            DrawBeacon(GameModeType.WorldBoss);
             if (boss != null && boss.kind == EnemyKind.Titan && boss.root && boss.state == ActionState.Windup)
             {
                 float u = Mathf.Clamp01(boss.stateTime / boss.stateDuration);
@@ -821,6 +851,18 @@ namespace CoastalSanctuary.Runtime
                 DrawBraziers(quay);
             }
             arenaEffects.Flush();
+        }
+
+        private void DrawBeacon(GameModeType mode)
+        {
+            if (!TryGetBeaconPosition(mode, out Vector3 point)) return;
+            float time = gameState.Data.reducedMotion ? 0f : Time.time;
+            Vector3 core = point + Vector3.up * (1.36f + 0.05f * Mathf.Sin(time * 1.8f));
+            Color accent = mode == GameModeType.Campaign ? Gold : Cyan;
+            Quaternion spin = Quaternion.AngleAxis(time * 12f, Vector3.forward);
+            arenaEffects.Ground(0, point + Vector3.up * 0.035f, 1.18f, -time * 9f, Gold * 2.2f, 0.7f);
+            arenaEffects.Quad(0, core, spin * Vector3.right * 0.68f, spin * Vector3.up * 0.68f, Gold * 3f, 0.9f);
+            arenaEffects.Quad(2, core, Vector3.right * 0.32f, Vector3.up * 0.56f, accent * 3f, 0.82f);
         }
 
         private void DrawBraziers(Transform arena)
@@ -863,13 +905,13 @@ namespace CoastalSanctuary.Runtime
             if (!IsActive)
                 return;
 
-            if (!PlayerTransform || !encounterRoot)
+            if (!PlayerTransform || !CombatController || !encounterRoot)
             {
                 StopCampaign();
                 return;
             }
 
-            if (CombatController && CombatController.ActiveMode != GameScreenMode.Play)
+            if (CombatController.ActiveMode != GameScreenMode.Play)
                 return;
 
             if (PlayerDefeated())
@@ -878,7 +920,6 @@ namespace CoastalSanctuary.Runtime
                 return;
             }
 
-            encounterClock += dt;
             playerInvulnerability = Mathf.Max(0f, playerInvulnerability - dt);
 
             if (ActiveMode != GameModeType.WorldBoss || worldDamageStarted)
@@ -938,12 +979,6 @@ namespace CoastalSanctuary.Runtime
                     return;
             }
 
-            if (ally != null && ally.root && ally.hp > 0f)
-                TickFighter(ally, dt);
-
-            if (!IsActive || version != runId)
-                return;
-
             UpdateTelegraphs();
             UpdateTargetingAnchor();
             UpdateHud(dt);
@@ -983,7 +1018,7 @@ namespace CoastalSanctuary.Runtime
                             EnemyKind.StageBoss,
                             SpawnPosition(0, 1),
                             scale,
-                            StageBossNames[stageIndex]);
+                            stageIndex == 0 ? SovereignName : StageBossNames[stageIndex]);
 
                         if (CurrentChapter > 0)
                         {
@@ -996,10 +1031,11 @@ namespace CoastalSanctuary.Runtime
                     else
                     {
                         int count = 2 + CurrentWave + CurrentChapter;
+                        string sentinelName = gameState.Data.vietnamese ? "Lính Gác Biển" : "Sea Sentinel";
 
                         for (int i = 0; i < count; i++)
                         {
-                            EnemyKind kind = ((i + CurrentWave) % 3) switch
+                            EnemyKind kind = stageIndex == 0 ? EnemyKind.Sentinel : ((i + CurrentWave) % 3) switch
                             {
                                 0 => EnemyKind.Lancer,
                                 1 => EnemyKind.Sentinel,
@@ -1008,12 +1044,11 @@ namespace CoastalSanctuary.Runtime
                                     : EnemyKind.Sentinel
                             };
 
-                            Spawn(kind, SpawnPosition(i, count), scale);
+                            Spawn(kind, SpawnPosition(i, count), scale, kind == EnemyKind.Sentinel ? sentinelName : null);
                         }
 
-                        ShowBanner(
-                            $"GO →  {CurrentChapter + 1}-{CurrentStage + 1}  ·  {CurrentWave}/{TotalWaves}",
-                            1.5f);
+                        string stage = gameState.GetStageName(CurrentChapter + 1, CurrentStage + 1);
+                        ShowBanner($"{stage}  ·  {CurrentWave}/{TotalWaves}", 1.5f);
                     }
 
                     break;
@@ -1025,7 +1060,7 @@ namespace CoastalSanctuary.Runtime
                         EnemyKind.Titan,
                         SpawnPosition(0, 1),
                         1f,
-                        "2204 — Abyssal Sovereign");
+                        SovereignName);
 
                     ShowBanner(CurrentBossName, 3f);
                     break;
@@ -1075,17 +1110,9 @@ namespace CoastalSanctuary.Runtime
                         0.8f,
                         2.4f);
 
-                    Vector3 rivalCenter = BossSpawn;
-
-                    Spawn(EnemyKind.Duelist, rivalCenter - arenaRight * 1.65f, scale);
-                    Spawn(EnemyKind.Bladedancer, rivalCenter + arenaRight * 1.65f, scale);
-
-                    ally = Spawn(
-                        EnemyKind.Ally,
-                        PlayerTransform.position + arenaRight * 1.8f,
-                        1f);
-
-                    ShowBanner($"2v2  ·  {ArenaTier}  ·  {ArenaRating}", 2.5f);
+                    EnemyKind rival = (Progress.rating / 100) % 2 == 0 ? EnemyKind.Duelist : EnemyKind.Bladedancer;
+                    Spawn(rival, BossSpawn, scale);
+                    ShowBanner($"{gameState.GetModeName(ActiveMode)}  ·  {ArenaTier}  ·  {ArenaRating}", 2.5f);
                     break;
                 }
 
@@ -1152,7 +1179,7 @@ namespace CoastalSanctuary.Runtime
                 radius = 0.46f,
                 speed = 3.15f,
                 range = 1.65f,
-                damage = 5f,
+                damage = 150f,
                 cooldown = 1.7f,
                 maxHp = 86f
             };
@@ -1164,7 +1191,7 @@ namespace CoastalSanctuary.Runtime
                 case EnemyKind.Lancer:
                     f.maxHp = 105f;
                     f.range = 2.65f;
-                    f.damage = 7f;
+                    f.damage = 175f;
                     f.speed = 3.45f;
                     f.cooldown = 1.95f;
                     break;
@@ -1173,14 +1200,14 @@ namespace CoastalSanctuary.Runtime
                     f.maxHp = 112f;
                     f.speed = 4.15f;
                     f.cooldown = 1.35f;
-                    f.damage = 5.5f;
+                    f.damage = 155f;
                     f.size = 0.96f;
                     break;
 
                 case EnemyKind.Guardian:
                     f.maxHp = 95f;
                     f.speed = 2.8f;
-                    f.damage = 5f;
+                    f.damage = 150f;
                     f.size = 1.1f;
                     f.radius = 0.55f;
                     break;
@@ -1188,7 +1215,7 @@ namespace CoastalSanctuary.Runtime
                 case EnemyKind.StageBoss:
                     f.maxHp = 2204f;
                     f.speed = 2.7f;
-                    f.damage = 13f;
+                    f.damage = 205f;
                     f.range = 3.15f;
                     f.cooldown = 2.1f;
                     f.radius = 0.95f;
@@ -1199,7 +1226,7 @@ namespace CoastalSanctuary.Runtime
                     f.maxHp = 12500f;
                     f.speed = 2.35f;
                     f.range = 3.65f;
-                    f.damage = 18f;
+                    f.damage = 225f;
                     f.cooldown = 2.25f;
                     f.radius = 1.18f;
                     f.size = 1.8f;
@@ -1209,7 +1236,7 @@ namespace CoastalSanctuary.Runtime
                     f.maxHp = 780f;
                     f.speed = 3.1f;
                     f.range = 2.75f;
-                    f.damage = 11f;
+                    f.damage = 190f;
                     f.cooldown = 1.8f;
                     f.radius = 0.81f;
                     f.size = 1.38f;
@@ -1219,7 +1246,7 @@ namespace CoastalSanctuary.Runtime
                     f.maxHp = 490f;
                     f.speed = 4.9f;
                     f.range = 2.1f;
-                    f.damage = 8f;
+                    f.damage = 180f;
                     f.cooldown = 1.25f;
                     break;
 
@@ -1227,25 +1254,16 @@ namespace CoastalSanctuary.Runtime
                     f.maxHp = 410f;
                     f.speed = 5.45f;
                     f.range = 1.85f;
-                    f.damage = 6.5f;
+                    f.damage = 160f;
                     f.cooldown = 0.95f;
                     f.size = 0.94f;
-                    break;
-
-                case EnemyKind.Ally:
-                    f.maxHp = 330f;
-                    f.speed = 4.8f;
-                    f.range = 2.15f;
-                    f.damage = 27f;
-                    f.cooldown = 1.05f;
                     break;
             }
 
             f.maxHp *= scale;
             f.hp = f.maxHp;
 
-            if (!f.IsAlly)
-                f.damage *= Mathf.Pow(scale, 0.38f);
+            f.damage = Mathf.Clamp(f.damage * Mathf.Pow(scale, 0.38f), 150f, 320f);
 
             f.body = Node("Rig", f.root, Vector3.zero);
 
@@ -1273,8 +1291,7 @@ namespace CoastalSanctuary.Runtime
             if (facing.sqrMagnitude > 0.001f)
                 f.root.rotation = Quaternion.LookRotation(facing);
 
-            if (!f.IsAlly)
-                enemies.Add(f);
+            enemies.Add(f);
 
             if (f.IsBoss)
             {
@@ -1384,13 +1401,7 @@ namespace CoastalSanctuary.Runtime
                 return;
             }
 
-            if (!AcquireTarget(f, out Vector3 target))
-            {
-                SetGroundedPosition(f, position);
-                AnimateFighter(f, 0f);
-                return;
-            }
-
+            Vector3 target = PlayerTransform.position;
             Vector3 delta = Flat(target - position);
             float distance = delta.magnitude;
             Vector3 direction = distance > 0.001f ? delta / distance : f.root.forward;
@@ -1453,62 +1464,6 @@ namespace CoastalSanctuary.Runtime
             AnimateFighter(f, movement);
         }
 
-        private bool AcquireTarget(Fighter f, out Vector3 position)
-        {
-            f.targetsPlayer = false;
-            f.target = null;
-
-            if (f.IsAlly)
-            {
-                float best = float.PositiveInfinity;
-
-                for (int i = 0; i < enemies.Count; i++)
-                {
-                    Fighter candidate = enemies[i];
-
-                    if (!candidate.root || candidate.hp <= 0f)
-                        continue;
-
-                    float distance = Flat(candidate.root.position - f.root.position).sqrMagnitude;
-
-                    if (distance < best)
-                    {
-                        best = distance;
-                        f.target = candidate;
-                    }
-                }
-
-                if (f.target != null)
-                {
-                    position = f.target.root.position;
-                    return true;
-                }
-
-                position = f.root.position;
-                return false;
-            }
-
-            position = PlayerTransform.position;
-            f.targetsPlayer = true;
-
-            if (ActiveMode == GameModeType.Arena &&
-                ally != null && ally.root && ally.hp > 0f)
-            {
-                float playerDistance = Flat(position - f.root.position).sqrMagnitude;
-                float allyDistance = Flat(ally.root.position - f.root.position).sqrMagnitude;
-                float preference = f.kind == EnemyKind.Bladedancer ? 1.6f : 0.65f;
-
-                if (allyDistance < playerDistance * preference)
-                {
-                    f.targetsPlayer = false;
-                    f.target = ally;
-                    position = ally.root.position;
-                }
-            }
-
-            return true;
-        }
-
         private Vector3 Separation(Fighter f)
         {
             Vector3 separation = Vector3.zero;
@@ -1568,23 +1523,7 @@ namespace CoastalSanctuary.Runtime
 
         private void ResolveSlash(Fighter f)
         {
-            Vector3 target;
-
-            if (f.targetsPlayer)
-            {
-                if (!PlayerTransform)
-                    return;
-
-                target = PlayerTransform.position;
-            }
-            else
-            {
-                if (f.target == null || !f.target.root || f.target.hp <= 0f)
-                    return;
-
-                target = f.target.root.position;
-            }
-
+            Vector3 target = PlayerTransform.position;
             Vector3 offset = Flat(target - f.root.position);
 
             if (offset.sqrMagnitude > (f.range + 0.45f) * (f.range + 0.45f))
@@ -1597,22 +1536,7 @@ namespace CoastalSanctuary.Runtime
             if (Mathf.Abs(target.y - f.root.position.y) > 1.55f)
                 return;
 
-            if (f.targetsPlayer)
-            {
-                DamagePlayer(f.damage);
-            }
-            else if (f.target != null)
-            {
-                float damage = f.IsAlly ? f.damage : f.damage * 2.2f;
-
-                DamageFighter(
-                    f.target,
-                    damage,
-                    f.root.position,
-                    false,
-                    false,
-                    false);
-            }
+            DamagePlayer(f.damage);
         }
 
         private static void SetState(Fighter f, ActionState state, float duration = 0f)
@@ -1803,7 +1727,7 @@ namespace CoastalSanctuary.Runtime
             float radius = ranged ? Mathf.Max(range, 1.05f) : range;
             bool launch = slot == 2 || slot == 4;
 
-            return ApplyAttack(center, radius, damage, launch, slot > 0) > 0;
+            return ApplyAttack(center, radius, damage, launch, slot > 0, slot) > 0;
         }
 
         private int ApplyAttack(
@@ -1811,13 +1735,19 @@ namespace CoastalSanctuary.Runtime
             float radius,
             float damage,
             bool launchAir,
-            bool isSkill)
+            bool isSkill,
+            int slot = 0)
         {
-            if (!IsActive || waitingForWave || finishing ||
+            LastHitCritical = false;
+            if (!IsActive || waitingForWave || finishing || !CombatController || CombatController.PlayerHp <= 0f ||
                 radius <= 0f || damage <= 0f ||
                 !float.IsFinite(radius) || !float.IsFinite(damage) ||
                 !Finite(origin))
                 return 0;
+
+            // WHY: Each attack carries its animation's percentage of ATK, including the combo step.
+            damage *= CombatController.Atk * 0.01f * CombatController.GetSkillDamageMultiplier(slot);
+            if (damage <= 0f || !float.IsFinite(damage)) return 0;
 
             int hits = 0;
             int version = runId;
@@ -1838,7 +1768,9 @@ namespace CoastalSanctuary.Runtime
                 if (Mathf.Abs(delta.y) > Mathf.Max(3.1f, radius + 0.6f))
                     continue;
 
-                DamageFighter(f, damage, origin, launchAir, isSkill, true);
+                bool critical = UnityEngine.Random.value < CombatController.CritRate;
+                LastHitCritical |= critical;
+                DamageFighter(f, critical ? damage * 1.55f : damage, origin, launchAir, isSkill, critical);
                 hits++;
 
                 if (!IsActive || version != runId)
@@ -1848,6 +1780,7 @@ namespace CoastalSanctuary.Runtime
             if (hits > 0 && IsActive && version == runId)
             {
                 ComboCount += hits;
+                maxCombo = Mathf.Max(maxCombo, ComboCount);
                 ComboTimer = comboLifetime;
                 UpdateTargetingAnchor();
             }
@@ -1861,7 +1794,7 @@ namespace CoastalSanctuary.Runtime
             Vector3 origin,
             bool launchAir,
             bool isSkill,
-            bool playerAttack)
+            bool critical)
         {
             if (f == null || !f.root || f.hp <= 0f ||
                 f.state == ActionState.Dodge || damage <= 0f)
@@ -1875,13 +1808,12 @@ namespace CoastalSanctuary.Runtime
             float dealt = Mathf.Min(f.hp, damage);
             f.hp = Mathf.Max(0f, f.hp - dealt);
 
-            if (playerAttack)
-            {
-                TotalDamage += dealt;
+            TotalDamage += dealt;
+            if (CombatController.Lifesteal > 0f)
+                CombatController.Heal(dealt * CombatController.Lifesteal);
 
-                if (ActiveMode == GameModeType.WorldBoss)
-                    worldDamageStarted = true;
-            }
+            if (ActiveMode == GameModeType.WorldBoss)
+                worldDamageStarted = true;
 
             Vector3 away = Flat(f.root.position - origin);
 
@@ -1900,14 +1832,14 @@ namespace CoastalSanctuary.Runtime
                 f.root.position + Vector3.up * (1.75f * f.size) +
                 Vector3.right * UnityEngine.Random.Range(-0.23f, 0.23f),
                 Mathf.CeilToInt(dealt).ToString(),
-                vulnerable ? Cyan : isSkill ? Gold : HitWhite,
-                vulnerable || isSkill);
+                critical ? Gold : vulnerable ? Cyan : HitWhite,
+                critical);
 
             if (f == boss)
             {
                 BossHp = f.hp;
 
-                if (!vulnerable && f.hp > 0f && playerAttack)
+                if (!vulnerable && f.hp > 0f)
                 {
                     float staggerGain = dealt / Mathf.Max(1f, f.maxHp) *
                                         (f.kind == EnemyKind.Titan ? 3.8f : 2.2f);
@@ -2031,16 +1963,6 @@ namespace CoastalSanctuary.Runtime
                 breakRemaining = 0f;
             }
 
-            if (f == ally)
-            {
-                ally = null;
-
-                if (defeated)
-                    ShowBanner("Ally defeated", 1.4f);
-
-                return;
-            }
-
             enemies.Remove(f);
 
             if (defeated && ActiveMode == GameModeType.DailyTrial)
@@ -2136,41 +2058,21 @@ namespace CoastalSanctuary.Runtime
 
         private void DamagePlayer(float amount)
         {
-            if (!IsActive || amount <= 0f || playerInvulnerability > 0f)
+            if (!IsActive || amount <= 0f || playerInvulnerability > 0f || CombatController.IsDashing ||
+                CombatController.ActiveMode != GameScreenMode.Play || CombatController.PlayerHp <= 0f)
                 return;
 
-            if (CombatController)
-            {
-                if (DashTimerField != null &&
-                    DashTimerField.GetValue(CombatController) is float dash &&
-                    dash > 0f)
-                    return;
-
-                if (CombatController.ActiveMode != GameScreenMode.Play)
-                    return;
-
-                CombatController.TakePlayerDamage(amount);
-            }
-            else
-            {
-                fallbackHp = Mathf.Max(0f, fallbackHp - amount);
-            }
-
+            CombatController.TakePlayerDamage(Mathf.Min(amount, 320f));
             playerInvulnerability = 0.32f;
 
             SpawnPopup(
                 PlayerTransform.position + Vector3.up * 1.9f,
-                "-" + Mathf.CeilToInt(amount),
+                "-" + Mathf.CeilToInt(CombatController.LastDamageTaken),
                 WarningRed,
                 false);
         }
 
-        private bool PlayerDefeated()
-        {
-            return CombatController
-                ? CombatController.PlayerHp <= 0f
-                : fallbackHp <= 0f;
-        }
+        private bool PlayerDefeated() => CombatController.PlayerHp <= 0f;
 
         private Telegraph CreateTelegraph(
             Fighter owner,
@@ -2245,22 +2147,6 @@ namespace CoastalSanctuary.Runtime
                     Mathf.Abs(delta.y) <= 1.2f)
                 {
                     DamagePlayer(t.owner.damage * 1.4f);
-                }
-
-                if (ally != null && ally.root && ally.hp > 0f)
-                {
-                    Vector3 allyDelta = Flat(ally.root.position - t.center);
-
-                    if (allyDelta.sqrMagnitude <= t.radius * t.radius)
-                    {
-                        DamageFighter(
-                            ally,
-                            t.owner.damage * 1.4f,
-                            t.center,
-                            false,
-                            false,
-                            false);
-                    }
                 }
 
                 SpawnImpact(t.center, t.radius * 1.08f, warningMaterial, 0.32f);
@@ -2367,6 +2253,9 @@ namespace CoastalSanctuary.Runtime
 
             GameModeType completedMode = ActiveMode;
             string result = message;
+            float duration = Time.time - battleStartTime;
+            float hpRatio = Mathf.Clamp01(CombatController.PlayerHp / CombatController.PlayerMaxHp);
+            int stars = victory ? 1 + (duration <= 90f ? 1 : 0) + (hpRatio >= 0.5f ? 1 : 0) : 0;
 
             if (victory)
             {
@@ -2386,10 +2275,9 @@ namespace CoastalSanctuary.Runtime
 
                         Progress.campaignClears[(int)Difficulty] |= 1 << index;
 
-                        if (gameState)
-                            gameState.RecordCampaignVictory(coins, shards, xp);
-
-                        runCoins += coins;
+                        int previousGold = gameState.Data.coins;
+                        gameState.RecordCampaignVictoryWithStars(stars, coins, shards, xp);
+                        runCoins += gameState.Data.coins - previousGold;
 
                         int dust = (10 + index * 2) * multiplier;
                         int stones = 2 * multiplier;
@@ -2406,7 +2294,7 @@ namespace CoastalSanctuary.Runtime
                             DamagePerSecond);
 
                         GrantRewards(1250, 160, 25);
-                        result = $"Warden defeated  ·  {TotalDamage:N0} DMG  ·  {DamagePerSecond:N1} DPS";
+                        result = $"{SovereignName}  ·  {TotalDamage:N0} DMG  ·  {DamagePerSecond:N1} DPS";
                         break;
                     }
 
@@ -2436,7 +2324,7 @@ namespace CoastalSanctuary.Runtime
 
                     case GameModeType.Arena:
                     {
-                        int gain = ally != null && ally.hp > 0f ? 32 : 24;
+                        const int gain = 24;
                         Progress.rating = SafeAdd(Progress.rating, gain);
 
                         GrantRewards(220, 24, 5);
@@ -2461,6 +2349,31 @@ namespace CoastalSanctuary.Runtime
                 result = $"{message}  ·  {runCoins} Gold  ·  {runDust} Dust  ·  {runStones} Souls";
             }
 
+            gameState.RecordBattleSummary(new BattleSummaryData
+            {
+                isVictory = victory,
+                stageId = completedMode switch
+                {
+                    GameModeType.Campaign => $"{CurrentChapter + 1}-{CurrentStage + 1}",
+                    GameModeType.WorldBoss => SanctuaryGameState.WorldBossId.ToString(),
+                    GameModeType.DemonTower => $"Tower-{CurrentTowerFloor}",
+                    _ => completedMode.ToString()
+                },
+                stageTitle = completedMode switch
+                {
+                    GameModeType.Campaign => gameState.GetStageName(CurrentChapter + 1, CurrentStage + 1),
+                    GameModeType.WorldBoss => gameState.Data.vietnamese ? "Vương Miện Tinh Tú" : "Astral Crown",
+                    _ => gameState.GetModeName(completedMode)
+                },
+                stars = stars,
+                totalDamageDealt = TotalDamage,
+                maxCombo = maxCombo,
+                durationSec = duration,
+                remainingHpRatio = hpRatio,
+                goldEarned = runCoins,
+                soulStonesEarned = runStones,
+                dustEarned = runDust
+            });
             SaveProgress();
 
             IsBossAlive = false;
@@ -2482,24 +2395,18 @@ namespace CoastalSanctuary.Runtime
 
         private void GrantRewards(int coins, int dust, int stones)
         {
-            coins = Mathf.Max(0, coins);
-            dust = Mathf.Max(0, dust);
-            stones = Mathf.Max(0, stones);
+            var wallet = gameState.Data;
+            coins = Mathf.Clamp(coins, 0, int.MaxValue - wallet.coins);
+            dust = Mathf.Clamp(dust, 0, int.MaxValue - wallet.runeDust);
+            stones = Mathf.Clamp(stones, 0, int.MaxValue - wallet.soulStones);
 
-            runCoins = SafeAdd(runCoins, coins);
-            runDust = SafeAdd(runDust, dust);
-            runStones = SafeAdd(runStones, stones);
-
-            Progress.runeDust = SafeAdd(Progress.runeDust, dust);
-            Progress.soulStones = SafeAdd(Progress.soulStones, stones);
-
-            if (gameState && gameState.Data != null)
-            {
-                gameState.Data.coins = SafeAdd(gameState.Data.coins, coins);
-                gameState.NotifyStateChanged();
-            }
-
-            SaveProgress();
+            wallet.coins += coins;
+            wallet.runeDust += dust;
+            wallet.soulStones += stones;
+            runCoins += coins;
+            runDust += dust;
+            runStones += stones;
+            gameState.NotifyStateChanged();
             OnRewardsGranted?.Invoke(coins, dust, stones);
         }
 
@@ -2531,8 +2438,6 @@ namespace CoastalSanctuary.Runtime
             progress.towerFloor = Mathf.Clamp(progress.towerFloor, 1, 50);
             progress.highestTowerClear = Mathf.Clamp(progress.highestTowerClear, 0, 50);
             progress.rating = Mathf.Max(0, progress.rating);
-            progress.runeDust = Mathf.Max(0, progress.runeDust);
-            progress.soulStones = Mathf.Max(0, progress.soulStones);
 
             if (!float.IsFinite(progress.bestWorldBossDps))
                 progress.bestWorldBossDps = 0f;
@@ -2593,11 +2498,7 @@ namespace CoastalSanctuary.Runtime
             }
             else if (ActiveMode == GameModeType.Arena)
             {
-                string allyStatus = ally != null && ally.hp > 0f
-                    ? $"Ally {Mathf.CeilToInt(ally.hp)} HP"
-                    : "Ally down";
-
-                ShowBanner($"{allyStatus}  ·  {enemies.Count} rivals{combo}", 0.21f);
+                ShowBanner($"{gameState.GetModeName(ActiveMode)}  ·  {ArenaTier}{combo}", 0.21f);
             }
             else if (IsBossAlive)
             {
@@ -2669,7 +2570,6 @@ namespace CoastalSanctuary.Runtime
             encounterRoot = null;
             targetingAnchor = null;
             boss = null;
-            ally = null;
 
             enemies.Clear();
             telegraphs.Clear();
@@ -2760,7 +2660,6 @@ namespace CoastalSanctuary.Runtime
             shadowGlow = CreateMaterial("Shadow Flame", ShadowViolet, 0.2f, 0.5f, 2.6f);
             redGlow = CreateMaterial("Ember Blade", new Color32(255, 91, 48, 255), 0.3f, 0.6f, 2.2f);
             goldGlow = CreateMaterial("Vault Light", Gold, 0.35f, 0.7f, 2.5f);
-            allyGlow = CreateMaterial("Ally Light", new Color32(91, 255, 168, 255), 0.2f, 0.6f, 2.5f);
             warningMaterial = CreateMaterial("Slam Warning", new Color32(236, 34, 14, 255), 0f, 0.3f, 1.2f);
             countdownMaterial = CreateMaterial("Slam Countdown", new Color32(255, 137, 45, 255), 0f, 0.3f, 0.9f);
             whiteGlow = CreateMaterial("Impact Light", HitWhite, 0f, 0.5f, 1.8f);
@@ -2901,7 +2800,6 @@ namespace CoastalSanctuary.Runtime
             Material armor = f.kind switch
             {
                 EnemyKind.Guardian => polishedGold,
-                EnemyKind.Ally => silver,
                 EnemyKind.Duelist => darkSteel,
                 EnemyKind.Lancer => darkSteel,
                 _ => obsidian
@@ -2911,7 +2809,6 @@ namespace CoastalSanctuary.Runtime
             {
                 EnemyKind.Guardian => bronze,
                 EnemyKind.Bladedancer => silver,
-                EnemyKind.Ally => darkSteel,
                 EnemyKind.Shadow => darkSteel,
                 _ => heavy ? bronze : silver
             };
@@ -2919,7 +2816,6 @@ namespace CoastalSanctuary.Runtime
             Material glow = f.kind switch
             {
                 EnemyKind.Guardian => goldGlow,
-                EnemyKind.Ally => allyGlow,
                 EnemyKind.Bladedancer => shadowGlow,
                 EnemyKind.Duelist => redGlow,
                 EnemyKind.Shadow => shadowGlow,
@@ -3518,6 +3414,7 @@ namespace CoastalSanctuary.Runtime
             Destroy(orb.GetComponent<Collider>());
 
             var pickup = beamRoot.AddComponent<LootDropPickup>();
+            pickup.Director = this;
             pickup.BeamMaterial = mat;
             pickup.Coins = legendary ? 45 : 20;
             pickup.Dust = legendary ? 6 : 2;
@@ -3525,6 +3422,7 @@ namespace CoastalSanctuary.Runtime
 
         private sealed class LootDropPickup : MonoBehaviour
         {
+            public CampaignBossDirector Director;
             public int Coins;
             public int Dust;
             public Material BeamMaterial;
@@ -3539,16 +3437,10 @@ namespace CoastalSanctuary.Runtime
             {
                 if (Time.time - born > 20f) { Destroy(gameObject); return; }
                 transform.Rotate(0f, Time.deltaTime * 60f, 0f);
-                var combat = FindFirstObjectByType<GenshinCombatController>();
-                if (combat && Vector3.Distance(combat.transform.position, transform.position) <= 2.4f)
+                if (Director && Director.IsActive && Director.PlayerTransform &&
+                    Vector3.Distance(Director.PlayerTransform.position, transform.position) <= 2.4f)
                 {
-                    var st = SanctuaryGameState.Instance;
-                    if (st != null)
-                    {
-                        st.Data.coins += Coins;
-                        st.Data.runeDust += Dust;
-                        st.NotifyStateChanged();
-                    }
+                    Director.GrantRewards(Coins, Dust, 0);
                     Destroy(gameObject);
                 }
             }

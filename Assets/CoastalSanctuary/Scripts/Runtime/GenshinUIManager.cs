@@ -10,6 +10,65 @@ using M = CoastalSanctuary.Runtime.GameScreenMode;
 namespace CoastalSanctuary.Runtime
 {
 
+    internal sealed class UiButtonJuice : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler,
+        IPointerDownHandler, IPointerUpHandler, ISubmitHandler
+    {
+        Button button;
+        bool hovering, pressed, animating;
+        float target = 1f;
+
+        void Awake() => button = GetComponent<Button>();
+
+        void Animate()
+        {
+            target = pressed ? .955f : hovering ? 1.045f : 1f;
+            animating = true;
+        }
+
+        public void OnPointerEnter(PointerEventData e)
+        {
+            if (!button.IsInteractable() || !Cursor.visible) return;
+            hovering = true;
+            if (e.delta.sqrMagnitude > 0f) SanctuaryAudio.PlayUiHover();
+            Animate();
+        }
+
+        public void OnPointerExit(PointerEventData e)
+        {
+            hovering = pressed = false;
+            Animate();
+        }
+
+        public void OnPointerDown(PointerEventData e)
+        {
+            if (!button.IsInteractable() || e.button != PointerEventData.InputButton.Left) return;
+            pressed = true;
+            SanctuaryAudio.PlayUiClick();
+            Animate();
+        }
+
+        public void OnPointerUp(PointerEventData e)
+        {
+            pressed = false;
+            Animate();
+        }
+
+        public void OnSubmit(BaseEventData e)
+        {
+            if (button.IsInteractable()) SanctuaryAudio.PlayUiClick();
+        }
+
+        void Update()
+        {
+            if (!animating) return;
+            bool reduced = SanctuaryGameState.Instance.Data.reducedMotion;
+            float scale = reduced ? 1f :
+                Mathf.MoveTowards(transform.localScale.x, target, Time.unscaledDeltaTime * 1.1f);
+            transform.localScale = Vector3.one * scale;
+            animating = !reduced && scale != target;
+        }
+    }
+
     [DisallowMultipleComponent, DefaultExecutionOrder(-100)]
     public sealed class GenshinUIManager : MonoBehaviour
     {
@@ -72,8 +131,10 @@ namespace CoastalSanctuary.Runtime
         static readonly Color Violet = new Color32(200, 164, 255, 255);
         static readonly string[] Difficulties = { "Normal", "Hard", "Hell" };
         static Color Tint(Color color, float opacity) => new Color(color.r, color.g, color.b, opacity);
-        static Color OnSurface(bool selected, Color normal, bool useGoldBtn = true) =>
-            selected ? (useGoldBtn ? new Color32(255,244,214,255) : Ink) : normal;
+        static readonly Color ButtonGold = new Color32(229,195,106,255);
+        static readonly Color KeyGold = new Color32(230,198,124,255);
+        static readonly Key[] MenuKeys = { Key.J, Key.C, Key.V, Key.T, Key.M, Key.Escape };
+        static readonly M[] MenuPages = { M.Campaign, M.Heroes, M.Heroes, M.Shop, M.Map, M.Settings };
         static Sprite Icon(Sprite[] icons, int index) => icons != null && (uint)index < icons.Length ? icons[index] : null;
         readonly System.Collections.Generic.List<Sprite> assets = new();
         M screen, back = M.Title;
@@ -90,10 +151,18 @@ namespace CoastalSanctuary.Runtime
         int questMeters;
         Action refreshMap;
         Image load, hp, energy, bossHp, balance, travelFade;
-        GameObject bossBackdrop, warTable;
+        GameObject bossBackdrop, firstFocus;
+        CanvasGroup interactHint, potionGroup;
+        Image potionSweep, damageEdges;
+        TMP_Text potionCount;
+        readonly Image[] diamonds = new Image[SanctuaryGameState.MaxConstellation];
+        int shownPotions, shownLevel;
+        bool previewSummary, adjustingSlider;
+        RectTransform focusMark;
+        TMP_Text interactKey, interactAction;
+        SanctuaryLivingWorld world;
         RectTransform needle, viewCone, minimapLayer;
         readonly Image[] sigils = new Image[5], sweep = new Image[5];
-        int heroMaxHp;
         Image bossGuard, bossAttack;
         TMP_Text dashKey, encounter;
         readonly TMP_Text[] timers = new TMP_Text[5], numbers = new TMP_Text[20];
@@ -120,6 +189,9 @@ namespace CoastalSanctuary.Runtime
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 120;
             canvas.pixelPerfect = true;
+            damageEdges = Art(root.transform,Make(Shape.Damage),Color.clear,0,0,0,0);
+            damageEdges.rectTransform.anchorMin = Vector2.zero;
+            damageEdges.rectTransform.anchorMax = Vector2.one;
             safe = Box(root.transform,0,0,1,1);
             travelFade = Art(root.transform,null,Ink,0,0,0,0);
             travelFade.rectTransform.anchorMin = Vector2.zero;
@@ -146,7 +218,7 @@ namespace CoastalSanctuary.Runtime
             mode=D.selectedMode; ch=D.selectedChapter-1; st=D.selectedStage-1; diff=(int)D.selectedDifficulty;
             State.OnStateChanged += Changed;
             Boss.OnModeFinished += Finish;
-            Boss.OnRewardsGranted += Reward;
+            world = FindFirstObjectByType<SanctuaryLivingWorld>();
             ready = true;
             Equip();
             if (!preview) Go(M.Loading);
@@ -165,7 +237,14 @@ namespace CoastalSanctuary.Runtime
             dirty = true;
         }
 
-        void Changed() => dirty = true;
+        void Changed()
+        {
+            if (adjustingSlider) return;
+            if (screen == M.Play && Combat.ActiveMode == M.Play &&
+                (shownPotions != State.Potions || shownLevel != State.ConstellationLevel)) return;
+            dirty = true;
+        }
+
         void SyncPause(M mode)
         {
             bool blocking = mode is M.Settings or M.Map or M.Shop or M.Heroes or M.Campaign
@@ -195,12 +274,12 @@ namespace CoastalSanctuary.Runtime
         {
             Time.timeScale = 1f;
             if (State) State.OnStateChanged -= Changed;
-            if(Boss){Boss.OnModeFinished -= Finish;Boss.OnRewardsGranted -= Reward;}
+            if (Boss) Boss.OnModeFinished -= Finish;
             if(solid) Destroy(solid);
             foreach (var sprite in assets) { Destroy(sprite.texture); Destroy(sprite); }
         }
 
-        enum Shape { Glass, Metal, Disc, Ring, Jewel, Fade, Halo, Star, Card, EmptyStar, Vignette, Pill, SmallRing, ChartRing, ViewCone, Arrow, CenterFade, QuestScrim }
+        enum Shape { Glass, Metal, Disc, Ring, Jewel, Fade, Halo, Star, Card, EmptyStar, Vignette, Pill, SmallRing, ChartRing, ViewCone, Arrow, CenterFade, QuestScrim, Damage }
 
         Sprite Make(Shape kind)
         {
@@ -224,7 +303,7 @@ namespace CoastalSanctuary.Runtime
                     c = kind switch
                     {
                         Shape.Glass => Color.Lerp(new Color32(10,16,28,239), new Color32(24,36,54,225), v),
-                        Shape.Metal => Color.Lerp(new Color32(219,192,145,255), new Color32(255,244,217,255), v),
+                        Shape.Metal => ButtonGold,
                         Shape.Pill => Color.white,
                         _ => Color.Lerp(new Color32(20,30,46,207), new Color32(46,63,85,175), v)
                     };
@@ -279,6 +358,8 @@ namespace CoastalSanctuary.Runtime
                     Shape.Jewel => Mathf.Clamp01((.5f-Mathf.Abs(u-.5f)-Mathf.Abs(v-.5f))*n),
                     Shape.Fade => Mathf.Pow(1-u,1.55f),
                     Shape.Halo => Mathf.Pow(Mathf.Max(0,1-r*r),2),
+                    Shape.Damage => Mathf.SmoothStep(0,1,Mathf.InverseLerp(.58f,1f,
+                        Mathf.Max(Mathf.Max(Mathf.Abs(px),Mathf.Abs(py)),r*.81f))),
                     Shape.Vignette => (1-v)*(1-v),
                     _ => Mathf.SmoothStep(0,1,u)
                 };
@@ -337,18 +418,18 @@ namespace CoastalSanctuary.Runtime
             t.alignment = left ? TextAlignmentOptions.Left : TextAlignmentOptions.Center;
             t.extraPadding = true;
             t.enableAutoSizing = true;
-            t.fontSizeMin = Mathf.Min(size,14);
+            t.fontSizeMin = Mathf.Min(size,17);
             t.fontSizeMax = size;
             t.textWrappingMode = (value != null && value.IndexOf('\n') >= 0)
                 ? TextWrappingModes.Normal : TextWrappingModes.NoWrap;
-            t.overflowMode = TextOverflowModes.Overflow;
+            t.overflowMode = TextOverflowModes.Ellipsis;
             return t;
         }
 
         Transform Card(float x,float y,float w,float h)
         {
             var root = Art(panel,card,White,x,y,w,h).transform;
-            if (UiCardFrame) Art(root,UiCardFrame,White,0,0,w,h);
+            if (UiCardFrame && h>=152) Art(root,UiCardFrame,White,0,0,w,h);
             return root;
         }
 
@@ -372,18 +453,9 @@ namespace CoastalSanctuary.Runtime
 
         Image ButtonAt(Transform p,string name,float x,float y,float w,float h,Action click,bool hot=false)
         {
-            Sprite btnSprite = hot ? (UiBtnGold ? UiBtnGold : metal) : (UiCardFrame ? UiCardFrame : card);
-            var bg = Art(p,btnSprite,Color.white,x,y,w,h);
-            if (!hot && UiCardFrame)
-            {
-                var fill = Art(bg.transform,glass,new Color(.05f,.08f,.14f,.86f),4,4,w-8,h-8);
-                fill.transform.SetAsFirstSibling();
-            }
+            var bg = Art(p,hot ? metal : glass,Color.white,x,y,w,h);
             Bind(bg,name,click,hot);
-            Color labelCol = hot
-                ? (UiBtnGold ? new Color32(255,244,214,255) : Ink)
-                : White;
-            if (name.Length > 0) Label(bg.transform,name,16,0,w-32,h,h<=50 ? 17 : 19,labelCol);
+            if (name.Length > 0) Label(bg.transform,name,12,0,w-24,h,h<=50 ? 18 : 20,hot ? Ink : White);
             return bg;
         }
 
@@ -391,20 +463,26 @@ namespace CoastalSanctuary.Runtime
         {
             bg.name = name; bg.raycastTarget = true;
             var b = bg.gameObject.AddComponent<Button>();
+            if (!firstFocus) firstFocus = bg.gameObject;
+            var rt = bg.rectTransform;
+            rt.pivot = Vector2.one*.5f;
+            rt.anchoredPosition += new Vector2(rt.sizeDelta.x,-rt.sizeDelta.y)*.5f;
+            bg.gameObject.AddComponent<UiButtonJuice>();
             b.targetGraphic = bg;
             var colors = b.colors;
             colors.normalColor = Color.white;
             colors.highlightedColor = colors.selectedColor = hot ? new Color(1.08f,1.06f,1.02f) : new Color(1.32f,1.34f,1.44f);
-            colors.pressedColor = new Color(.78f,.82f,.88f);
+            colors.pressedColor = hot ? new Color(1f,.99f,.96f) : new Color(.78f,.82f,.88f);
             colors.fadeDuration = D.reducedMotion ? 0 : .08f;
             b.colors = colors;
-            b.onClick.AddListener(() => { SanctuaryAudio.PlayUiClick(); click(); });
+            b.onClick.AddListener(() => click());
             return bg;
         }
 
         void TabAt(Transform p,string name,float x,float y,float w,float h,Action click,bool active)
         {
             var hit = Bind(Art(p,active ? halo : null,active ? Tint(Gold,.14f) : Color.clear,x,y,w,h),name,click);
+            if (active) firstFocus = hit.gameObject;
             var text = Label(hit.transform,name,16,0,w-32,h-16,21,active ? Gold : Muted);
             hit.GetComponent<Button>().targetGraphic = text;
             if (active && UiTabActive)
@@ -430,14 +508,14 @@ namespace CoastalSanctuary.Runtime
         void Chip(Transform parent,string text,float x,float y,float w,Color tint)
         {
             var bg = Ribbon(parent,x,y,w,40);
-            Label(bg.transform,text,8,0,w-16,40,17,tint);
+            Label(bg.transform,text,8,0,w-16,40,18,tint);
         }
 
         void Stars(Transform parent,int count,int total,float cx,float y,float size,bool hot=false)
         {
             float step = size+4;
             for (int i=0;i<total;i++)
-                Art(parent,i<count ? star : emptyStar,OnSurface(hot,i<count ? Gold : Muted),
+                Art(parent,i<count ? star : emptyStar,i<count ? (hot ? ButtonGold : Gold) : Muted,
                     cx+(i-(total-1)*.5f)*step-size/2,y,size,size);
         }
 
@@ -481,7 +559,12 @@ namespace CoastalSanctuary.Runtime
         void Go(M target)
         {
             if (!HasSystems) return;
-            if(screen==M.Settings && target!=M.Settings)State.Save();
+            if (screen == M.Settings && target != M.Settings) State.Save();
+            if (screen == M.System && target != M.System)
+            {
+                if (!previewSummary) State.ClearPendingBattleSummary();
+                previewSummary = false;
+            }
             if (Combat.ActiveMode == M.Title || Combat.ActiveMode == M.Play) back = Combat.ActiveMode;
             if (target == M.Loading) started = Time.unscaledTime;
             if (target == M.Campaign && !Boss.IsInCampaign) State.RefreshDailyProgress();
@@ -492,6 +575,12 @@ namespace CoastalSanctuary.Runtime
 
         public void OpenModalForPreview(string modalName)
         {
+            if (modalName == "victory")
+            {
+                previewSummary = !State.BattleSummary.hasPendingSummary;
+                ShowScreenForCapture(nameof(M.System));
+                return;
+            }
             tab = modalName == "runes" ? 2 : modalName == "heroes" ? 1 : 0;
             shopTab = modalName == "forge" ? 1 : 0;
             ShowScreenForCapture(modalName switch
@@ -500,6 +589,12 @@ namespace CoastalSanctuary.Runtime
                 "shop" or "forge" => "Shop",
                 "weather" => "TimeWeather", "none" => "Play", _ => modalName
             },-1,tab);
+        }
+
+        internal void OpenWorldMenu(M target, bool forge = false)
+        {
+            shopTab = forge ? 1 : 0;
+            Go(target);
         }
 
         public void ShowNotice(string message) => Toast(message);
@@ -514,30 +609,27 @@ namespace CoastalSanctuary.Runtime
             if (ready) { Draw(); Canvas.ForceUpdateCanvases(); }
         }
 
-        bool CanOpenWarTable => Combat.ActiveMode == M.Play && Combat.PlayerHp>0 &&
-            !Boss.IsInCampaign && Combat.NearWarTable;
-
-        void OpenWarTable()
-        {
-            if (CanOpenWarTable) Go(M.Campaign);
-        }
-
-        void Update()
-        {
-            if (!ready || !HasSystems || SanctuaryPlaytestCapture.Requested || Combat.ActiveMode != M.Play) return;
-            if (Keyboard.current != null && Keyboard.current.fKey.wasPressedThisFrame && CanOpenWarTable)
-            {
-                OpenWarTable();
-                return;
-            }
-        }
-
         void LateUpdate()
         {
             if (!ready) return;
             if (!HasSystems) { enabled=false; return; }
             if (area != Screen.safeArea && Screen.safeArea.width>0) Resize();
+            if (!SanctuaryPlaytestCapture.Requested && Combat.ActiveMode == M.Play &&
+                !Boss.IsActive && State.BattleSummary.hasPendingSummary)
+                Go(M.System);
             if (dirty || screen != Combat.ActiveMode) Draw();
+            UpdateDamageEdges();
+            if (focusMark && EventSystem.current)
+            {
+                var selected = EventSystem.current.currentSelectedGameObject;
+                bool show = selected && selected.transform.IsChildOf(page);
+                if (focusMark.gameObject.activeSelf != show) focusMark.gameObject.SetActive(show);
+                if (show && focusMark.parent != selected.transform)
+                {
+                    focusMark.SetParent(selected.transform,false);
+                    focusMark.anchoredPosition = new Vector2(-6,0);
+                }
+            }
             float travel = (Time.unscaledTime - Combat.LastTravelTime) / .24f;
             travelFade.enabled = !D.reducedMotion && travel < 1f;
             if (travelFade.enabled) travelFade.color = Tint(Ink,Mathf.SmoothStep(.96f,0f,travel));
@@ -556,20 +648,47 @@ namespace CoastalSanctuary.Runtime
                 if (t>=1) Go(M.Title);
                 return;
             }
-            var k = SanctuaryPlaytestCapture.Requested ? null : Keyboard.current;
-            if (screen == M.Play)
-            {
-                bool locked = !SanctuaryPlaytestCapture.Requested && D.freeLookCamera && Mouse.current!=null && Mouse.current.rightButton.isPressed;
-                Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
-                Cursor.visible = !locked;
-                Tick();
-                if (k!=null && k.cKey.wasPressedThisFrame) { tab=0; Go(M.Heroes); }
-                else if (k!=null && k.mKey.wasPressedThisFrame) Go(M.Map);
-            }
+            if (screen == M.Play) Tick();
+            if (screen == M.Play || (screen == M.Sit && world)) UpdateInteraction();
             if (screen == M.Map && Time.unscaledTime>=nextTick) refreshMap?.Invoke();
             if (screen == M.TimeWeather && clock && Time.unscaledTime>=nextTick) { clock.text = TimeLabel(); nextTick=Time.unscaledTime+.1f; }
-            if (k!=null && k.escapeKey.wasPressedThisFrame && screen!=M.Title)
-                Go(screen==M.Play ? M.Settings : screen==M.Sit ? M.Play : back);
+
+            var k = Keyboard.current;
+            if (k == null || SanctuaryPlaytestCapture.Requested || screen == M.Title) return;
+            var focus = EventSystem.current?.currentSelectedGameObject;
+            if (focus && (focus.TryGetComponent<TMP_InputField>(out var tmp) && tmp.isFocused ||
+                          focus.TryGetComponent<InputField>(out var input) && input.isFocused)) return;
+            if (screen == M.Play)
+            {
+                for (int i=0;i<MenuKeys.Length;i++)
+                {
+                    if (!k[MenuKeys[i]].wasPressedThisFrame) continue;
+                    SanctuaryAudio.PlayUiClick();
+                    OpenShortcut(i);
+                    break;
+                }
+            }
+            else if (k.escapeKey.wasPressedThisFrame) Go(screen==M.Sit ? M.Play : back);
+        }
+
+        void OpenShortcut(int index)
+        {
+            tab = MenuKeys[index] == Key.V ? 1 : 0;
+            shopTab = 0;
+            Go(MenuPages[index]);
+        }
+
+        void UpdateDamageEdges()
+        {
+            float ratio = Combat.PlayerHp / Mathf.Max(1f,Combat.PlayerMaxHp);
+            float alpha = 0f;
+            if (ratio > 0f && ratio < .30f)
+                alpha = D.reducedMotion ? .18f : .22f + .08f*Mathf.Sin(Time.unscaledTime*2f*Mathf.PI*.85f);
+            float age = Time.unscaledTime - Combat.LastDamagedTime;
+            if (age >= 0f && age < .28f)
+                alpha = Mathf.Max(alpha,Mathf.SmoothStep(D.reducedMotion ? .22f : .68f,0f,age/.28f));
+            damageEdges.enabled = alpha > 0f && screen != M.Title && screen != M.Loading;
+            if (damageEdges.enabled) damageEdges.color = new Color(.82f,.025f,.105f,alpha);
         }
 
         void Draw()
@@ -578,15 +697,17 @@ namespace CoastalSanctuary.Runtime
             string pendingNotice = notice && Time.unscaledTime<hideAt && screen==Combat.ActiveMode ? notice.text : null;
             notice=null;
             refreshMap=null;
+            firstFocus=null;
+            focusMark=null;
             if (page) { page.gameObject.SetActive(false); Destroy(page.gameObject); }
             page = Box(safe,0,0,width,height);
             screen = Combat.ActiveMode;
             SyncPause(screen);
-            Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+            if (screen != M.Play) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
             if (CameraRig)
             {
                 CameraRig.ReducedMotion = D.reducedMotion;
-                CameraRig.FreeLookEnabled = screen != M.Play || D.freeLookCamera;
+                CameraRig.FreeLookEnabled = D.freeLookCamera;
                 CameraRig.SetMode(screen==M.Showcase ? CameraMode.ShowcasePedestal :
                     screen==M.Title || screen==M.Loading || (screen!=M.Play && screen!=M.Sit && back==M.Title)
                     ? CameraMode.TitleOrbit : CameraMode.GameplayOrbit);
@@ -595,7 +716,11 @@ namespace CoastalSanctuary.Runtime
             if (screen == M.Loading || screen == M.Title) Intro();
             else if (screen == M.Play) Hud();
             else if (screen == M.Showcase) return;
-            else if (screen == M.Sit) ButtonAt(page,L("Đứng dậy","Stand up"),width/2-100,height-110,200,62,Combat.TriggerSitToggle);
+            else if (screen == M.Sit)
+            {
+                if (world) InteractionPrompt(width/2-160,height-128);
+                else ButtonAt(page,L("Đứng dậy","Stand up"),width/2-100,height-110,200,62,Combat.TriggerSitToggle);
+            }
             else
             {
                 Art(page,null,new Color(.01f,.02f,.05f,.60f),0,0,width,height).raycastTarget=true;
@@ -616,12 +741,15 @@ namespace CoastalSanctuary.Runtime
                     Stroke(closeBtn.transform,19,19,37,37,2,White);
                     Stroke(closeBtn.transform,19,37,37,19,2,White);
                 }
-                if (screen==M.Campaign) Modes();
+                firstFocus = null;
+                if (screen==M.System) Summary();
+                else if (screen==M.Campaign) Modes();
                 else if (screen==M.Heroes) Heroes();
                 else if (screen==M.Shop) ShopForge();
                 else if (screen==M.TimeWeather) Climate();
                 else if (screen==M.Map) Map();
                 else Settings();
+                if (!firstFocus) firstFocus = closeBtn.gameObject;
             }
             if (pendingNotice!=null)
             {
@@ -629,10 +757,13 @@ namespace CoastalSanctuary.Runtime
                 Toast(pendingNotice);
                 hideAt = until;
             }
-            if (screen!=M.Play && EventSystem.current && !SanctuaryPlaytestCapture.Requested)
+            if (!SanctuaryPlaytestCapture.Requested && screen is not (M.Play or M.Sit) && firstFocus)
             {
-                var first = page.GetComponentInChildren<Button>();
-                if (first) EventSystem.current.SetSelectedGameObject(first.gameObject);
+                focusMark = Art(page,jewel,KeyGold,0,0,10,16).rectTransform;
+                focusMark.anchorMin = focusMark.anchorMax = new Vector2(0,.5f);
+                focusMark.pivot = Vector2.one*.5f;
+                focusMark.gameObject.SetActive(false);
+                EventSystem.current?.SetSelectedGameObject(firstFocus);
             }
         }
 
@@ -680,7 +811,7 @@ namespace CoastalSanctuary.Runtime
             Art(page,halo,Tint(Ink,.62f),-200,y-126,1060,420);
             var enter = ButtonAt(page,"",96,y,378,76,()=>Go(M.Play),true);
             enter.name = L("Vào Thánh Địa","Enter Sanctuary");
-            Label(enter.transform,enter.name,24,0,330,76,26,UiBtnGold ? new Color32(255,244,214,255) : Ink);
+            Label(enter.transform,enter.name,24,0,330,76,26,Ink);
             Art(enter.transform,jewel,Ink,28,31,10,14);
             Art(enter.transform,jewel,Ink,340,31,10,14);
             void Nav(int glyph,string title,float x,float w,M target)
@@ -715,14 +846,21 @@ namespace CoastalSanctuary.Runtime
             HeroVitals(mid);
             SkillBar();
 
-            var hint = Bind(Ribbon(page,mid-128,height-312,256,48),L("Bàn tác chiến","War Table"),OpenWarTable);
-            warTable = hint.gameObject;
-            Art(hint.transform,UiKeycap ? UiKeycap : disc,UiKeycap ? Color.white : Ink,16,4,40,40);
-            Label(hint.transform,"F",16,4,40,40,16,Gold);
-            Label(hint.transform,hint.name,64,0,168,48,18,White);
-            streak = Label(page,"",width-312,152,280,64,36,Gold);
+            InteractionPrompt(mid+64,height-360);
+            var combo = Art(page,centerFade,White,width-312,176,280,72);
+            streak = Label(combo.transform,"",0,0,280,72,34,Gold);
             nextTick=0;
-            Tick();
+        }
+
+        void InteractionPrompt(float x,float y)
+        {
+            var hint = Bind(Ribbon(page,x,y,320,56),L("Tương tác","Interact"),
+                () => { if (world) world.TryExecuteBestInteract(Combat.transform.position); });
+            interactHint = hint.gameObject.AddComponent<CanvasGroup>();
+            interactHint.alpha = 0;
+            Art(hint.transform,disc,KeyGold,8,8,40,40);
+            interactKey = Label(hint.transform,"",8,8,40,40,18,Ink);
+            interactAction = Label(hint.transform,"",64,0,232,56,18,White,true);
         }
 
         void Compass()
@@ -761,13 +899,21 @@ namespace CoastalSanctuary.Runtime
             Cardinal("E",288,160);
             Cardinal("S",160,288);
             Cardinal("W",32,160);
-            var timePill = Bind(Ribbon(page,248,24,184,40),L("Thời tiết","Weather"),()=>Go(M.TimeWeather));
-            clock = Label(timePill.transform,TimeLabel(),8,0,168,40,15,White);
+            var timePill = Bind(Ribbon(page,248,24,208,40),L("Thời tiết","Weather"),()=>Go(M.TimeWeather));
+            clock = Label(timePill.transform,TimeLabel(),8,0,192,40,18,White);
+            var constellation = Ribbon(page,272,72,168,32);
+            shownLevel = -1;
+            for (int i=0;i<diamonds.Length;i++)
+            {
+                float x = 16+i*24;
+                Art(constellation.transform,jewel,KeyGold,x,6,16,20);
+                diamonds[i] = Art(constellation.transform,jewel,Ink,x+2,9,12,14);
+            }
 
             void Cardinal(string letter,int x,int y)
             {
                 Art(page,halo,Tint(Ink,.86f),x-24,y-24,48,48);
-                Label(page,letter,x-16,y-16,32,32,letter=="N" ? 18 : 15,Gold,false,true);
+                Label(page,letter,x-16,y-16,32,32,letter=="N" ? 20 : 18,Gold,false,true);
             }
         }
 
@@ -788,42 +934,70 @@ namespace CoastalSanctuary.Runtime
             if (UiBossHpFrame) Art(root,UiBossHpFrame,Color.white,0,32,720,72);
             else Art(root,null,Gold,120,60,480,1);
             balance = Bar(root,128,88,464,4,Amber,0);
-            wave = Label(root,"",136,96,448,32,15,White);
+            wave = Label(root,"",56,96,608,32,18,White);
             bossAttack = Art(root,Icon(SkillIcons,0) ?? jewel,White,312,128,32,32);
             Art(root,Icon(SkillIcons,1) ?? jewel,White,344,128,32,32);
             bossGuard = Art(root,Icon(SkillIcons,3) ?? jewel,White,376,128,32,32);
-            encounter = Label(page,"",mid-240,24,480,40,19,Gold);
+            var banner = Art(page,centerFade,White,mid-328,16,656,64);
+            encounter = Label(banner.transform,"",24,8,608,48,19,Gold);
             bossBackdrop.SetActive(false);
         }
 
         void HeroVitals(float mid)
         {
-            // WHY: Combat uses a normalized health pool. Show the same HP units as equipment.
-            heroMaxHp = State.GetHeroCombatStats(hero).hp;
             Art(page,halo,Tint(Ink,.82f),mid-352,height-240,704,312);
             var portrait = Portrait(page,hero,mid-72,height-240,144);
             Bind(portrait,L("Nhân vật","Character"),()=>{tab=0;Go(M.Heroes);});
             if (UiMinimapRing) Art(page,UiMinimapRing,Color.white,mid-96,height-264,192,192);
-            var level = Ribbon(page,mid-104,height-136,80,32);
-            Label(level.transform,$"Lv. {D.heroes[hero].level}",0,0,80,32,16,Gold,false,true);
-            for (int i=0;i<SanctuaryGameState.MaxConstellation;i++)
-            {
-                float x = mid+88+i*20;
-                Art(page,jewel,Gold,x,height-124,12,16);
-                Art(page,jewel,i<D.constellations[hero] ? White : Ink,x+2,height-122,8,12);
-            }
+            var level = Ribbon(page,mid-112,height-136,88,32);
+            Label(level.transform,$"Lv. {D.heroes[hero].level}",0,0,88,32,18,Gold,false,true);
             hp = Bar(page,mid-224,height-92,448,24,UiHpFillJade ? White : Jade);
             if (UiHpFillJade) hp.sprite = UiHpFillJade;
             if (UiHpFrame) Art(page,UiHpFrame,Color.white,mid-272,height-104,544,48);
             Art(page,centerFade,Color.white,mid-112,height-90,224,20);
-            life = Label(page,"",mid-96,height-96,192,32,16,White,false,true);
+            life = Label(page,"",mid-96,height-96,192,32,18,White,false,true);
             energy = Bar(page,mid-208,height-52,416,8,Amber);
             for (int i=-1;i<=1;i+=2)
                 Art(page,jewel,Gold,mid+i*216-6,height-56,12,16);
 
-            var dash = Bind(Ribbon(page,mid+232,height-64,88,32),L("Lướt","Dash"),Combat.TriggerDash);
-            ShowcaseIcon(dash.transform,Icon(SkillIcons,5),Ice,4,0,32);
-            dashKey = Label(dash.transform,"Shift",32,0,48,32,14,Gold);
+            var dash = Bind(Ribbon(page,width-512,height-72,112,48),L("Lướt","Dash"),Combat.TriggerDash);
+            ShowcaseIcon(dash.transform,Icon(SkillIcons,5),Ice,8,8,32);
+            dashKey = Label(dash.transform,"Shift",40,0,64,48,18,Gold);
+            PotionSlot();
+        }
+
+        void PotionSlot()
+        {
+            var slot = Bind(Art(page,disc,Tint(Ink,.95f),width-496,height-192,80,80),
+                L("Bình Hồi Sinh Lực","Vitality Elixir"),()=>Combat.TryUsePotion());
+            var root = slot.transform;
+            potionGroup = slot.gameObject.AddComponent<CanvasGroup>();
+            Art(root,ring,KeyGold,0,0,80,80);
+            Vial(root,16,8,48);
+            potionSweep = Art(root,disc,Tint(Ink,.75f),2,2,76,76);
+            potionSweep.type = Image.Type.Filled;
+            potionSweep.fillMethod = Image.FillMethod.Radial360;
+            potionSweep.fillOrigin = (int)Image.Origin360.Top;
+            var cap = Art(root,disc,KeyGold,26,64,28,28);
+            Label(cap.transform,"H",0,0,28,28,15,Ink);
+            var count = Art(root,pill,Ink,52,40,48,32);
+            potionCount = Label(count.transform,"",0,0,48,32,18,White);
+            shownPotions = -1;
+        }
+
+        void Vial(Transform parent,float x,float y,float size)
+        {
+            var root = Box(parent,x,y,48,48);
+            root.localScale = Vector3.one*(size/48f);
+            Art(root,pill,KeyGold,16,2,16,6);
+            Art(root,null,White,19,8,10,10);
+            Art(root,disc,White,8,13,32,32);
+            Art(root,disc,Ink,10,15,28,28);
+            Art(root,disc,new Color32(193,44,73,255),12,18,24,24);
+            Art(root,pill,KeyGold,16,10,16,4);
+            Art(root,null,White,22,23,4,14);
+            Art(root,null,White,17,28,14,4);
+            Art(root,disc,White,15,20,4,4);
         }
 
         void QuestTracker()
@@ -844,9 +1018,9 @@ namespace CoastalSanctuary.Runtime
             if (!collecting && !challenge && (D.upgrades[0]>=1 || D.ownedRelics.Contains("starblade_forged"))) return;
 
             string quest = collecting ? L($"Mở Rương Thánh Địa · {opened}/3",$"Open Chests · {opened}/3")
-                : challenge ? L("Khiêu chiến Boss 2204","Challenge Boss 2204") : L("Rèn Kiếm Tinh Tú","Forge Starblade");
+                : challenge ? L("Khiêu chiến Boss 2204","Challenge Boss 2204") : L("Rèn Tinh Bàn","Forge Astrolabe");
             Art(page,questScrim,Color.white,0,296,472,120);
-            var hit = Bind(Art(page,null,Color.clear,24,312,376,88),quest,()=>
+            var hit = Bind(Art(page,null,Color.clear,24,312,400,88),quest,()=>
             {
                 if (collecting) Go(M.Map);
                 else if (challenge) { mode=GameModeType.WorldBoss; Go(M.Campaign); }
@@ -855,11 +1029,11 @@ namespace CoastalSanctuary.Runtime
             var icon = Art(hit.transform,HudQuestStarIcon ? HudQuestStarIcon : jewel,
                 HudQuestStarIcon ? White : Gold,8,40,32,32);
             hit.GetComponent<Button>().targetGraphic = icon;
-            Label(hit.transform,L("NHIỆM VỤ","QUEST"),16,0,272,32,16,Gold,true,true).characterSpacing = 2;
+            Label(hit.transform,L("NHIỆM VỤ","QUEST"),16,0,272,32,18,Gold,true,true).characterSpacing = 2;
             Art(hit.transform,null,Tint(Gold,.64f),16,32,280,1);
             Art(hit.transform,jewel,Gold,6,28,8,9);
-            Label(hit.transform,quest,48,40,248,32,17,White,true,true);
-            questDistance = Label(hit.transform,"",304,40,64,32,16,Gold,true);
+            Label(hit.transform,quest,48,40,264,32,18,White,true,true);
+            questDistance = Label(hit.transform,"",320,40,72,32,18,Gold,true);
         }
 
         void UpdateQuestDistance()
@@ -885,27 +1059,25 @@ namespace CoastalSanctuary.Runtime
 
         void HudMenu()
         {
-            string[] names = { L("Chế độ","Modes"),L("Trang bị và ngọc","Gear & Runes"),
-                L("Cửa hàng và lò rèn","Shop & Forge"),L("Thời tiết","Weather"),L("Bản đồ","Map"),L("Cài đặt","Settings") };
-            M[] pages = { M.Campaign,M.Heroes,M.Shop,M.TimeWeather,M.Map,M.Settings };
-            var tooltip = Ribbon(page,width-248,88,216,40);
-            var tip = Label(tooltip.transform,"",8,0,200,40,16,White);
+            string[] names = { L("Chế độ chơi","Game modes"), L("Nhân vật · Cung Mệnh","Hero · Constellations"),
+                L("Trang bị · Ngọc Rune","Gear · Runes"), L("Cửa hàng · Lò rèn","Shop · Forge"),
+                L("Bản đồ","Map"), L("Cài đặt","Settings") };
+            var tooltip = Ribbon(page,width-296,112,264,48);
+            var tip = Label(tooltip.transform,"",8,0,248,48,18,White);
             tooltip.gameObject.SetActive(false);
-            Sprite[] hudIcons = { HudCombatIcon, HudGearIcon, HudShopIcon, HudWeatherIcon, HudMapIcon, HudSettingsIcon };
+            Sprite[] hudIcons = { HudCombatIcon, HudHeroesIcon, HudGearIcon, HudShopIcon, HudMapIcon, HudSettingsIcon };
             for (int i=0;i<names.Length;i++)
             {
                 int id = i;
-                var btn = Bind(Art(page,disc,new Color(.04f,.06f,.11f,.72f),width-360+i*56,32,48,48),names[i],()=>
-                {
-                    tab = id == 1 ? 1 : 0;
-                    if (id == 2) shopTab = 0;
-                    Go(pages[id]);
-                });
-                Art(btn.transform,ring,Tint(Gold,.42f),0,0,48,48);
+                var btn = Bind(Art(page,disc,Tint(Ink,.90f),width-400+i*64,24,56,56),names[i],()=>OpenShortcut(id));
+                Art(btn.transform,ring,Tint(Gold,.80f),0,0,56,56);
                 if (hudIcons[id])
-                    Art(btn.transform,hudIcons[id],Color.white,6,6,36,36).preserveAspect = true;
-                else
-                    Glyph(btn.transform,id==0 ? 0 : id+1,24,24,.9f,Color.white);
+                    Art(btn.transform,hudIcons[id],Color.white,8,6,40,40).preserveAspect = true;
+                else Glyph(btn.transform,id<4 ? id : id+1,28,26,1f,Color.white);
+                bool escape = MenuKeys[i] == Key.Escape;
+                int badgeWidth = escape ? 44 : 28;
+                var cap = Art(btn.transform,pill,KeyGold,28-badgeWidth/2,48,badgeWidth,28);
+                Label(cap.transform,escape ? "Esc" : MenuKeys[i].ToString(),0,0,badgeWidth,28,15,Ink);
                 var trigger = btn.gameObject.AddComponent<EventTrigger>();
                 void Tip(EventTriggerType type,bool show)
                 {
@@ -913,7 +1085,7 @@ namespace CoastalSanctuary.Runtime
                     entry.callback.AddListener(_=>
                     {
                         tip.text=names[id];
-                        tooltip.rectTransform.anchoredPosition = new Vector2(Mathf.Min(width-248,width-444+id*56),-88);
+                        tooltip.rectTransform.anchoredPosition = new Vector2(Mathf.Min(width-296,width-504+id*64),-112);
                         tooltip.gameObject.SetActive(show);
                     });
                     trigger.triggers.Add(entry);
@@ -966,7 +1138,7 @@ namespace CoastalSanctuary.Runtime
                 }
                 timers[slot] = Label(root,"",8,size/2-20,size-16,40,23,White,false,true);
                 var cap = Art(root,UiKeycap ? UiKeycap : disc,UiKeycap ? White : Ink,size/2-20,size-20,40,40);
-                Label(cap.transform,Keys[slot],0,0,40,40,16,Gold,false,true);
+                Label(cap.transform,Keys[slot],0,0,40,40,18,Gold,false,true);
             }
         }
 
@@ -1033,10 +1205,35 @@ namespace CoastalSanctuary.Runtime
             }
         }
 
+        void UpdateInteraction()
+        {
+            if (!interactHint) return;
+            bool available = false;
+            if (world && world.TryGetBestInteract(Combat.transform.position, out var key, out var action, out _))
+            {
+                available = true;
+                interactKey.text = key;
+                interactAction.text = action;
+            }
+            if (interactHint.interactable != available)
+                interactHint.blocksRaycasts = interactHint.interactable = available;
+            interactHint.alpha = Mathf.MoveTowards(interactHint.alpha,available ? 1f : 0f,Time.unscaledDeltaTime*8f);
+        }
+
         void Tick()
         {
-            bool nearGate = CanOpenWarTable;
-            if (warTable.activeSelf != nearGate) warTable.SetActive(nearGate);
+            if (shownLevel != State.ConstellationLevel)
+            {
+                shownLevel = State.ConstellationLevel;
+                for (int i=0;i<diamonds.Length;i++) diamonds[i].color = i<shownLevel ? KeyGold : Ink;
+            }
+            if (shownPotions != State.Potions)
+            {
+                shownPotions = State.Potions;
+                potionCount.SetText("×{0}",shownPotions);
+                potionGroup.alpha = shownPotions == 0 ? .52f : 1f;
+            }
+            potionSweep.fillAmount = Combat.PotionCooldownRemaining / GenshinCombatController.PotionCooldownMax;
             hp.fillAmount = Combat.PlayerHp / Mathf.Max(1f,Combat.PlayerMaxHp);
             energy.fillAmount = Combat.Stamina / Mathf.Max(1f,Combat.MaxStamina);
             if (viewCone && view) viewCone.localRotation = Quaternion.Euler(0,0,-view.transform.eulerAngles.y);
@@ -1066,6 +1263,7 @@ namespace CoastalSanctuary.Runtime
                 var pop=Boss.Popups[Boss.Popups.Count-1-i];
                 var pos=view.WorldToScreenPoint(pop.worldPos);
                 float age=Time.time-pop.bornTime;
+                t.fontSizeMax = pop.isCrit ? 32f : 25f;
                 t.text=pos.z>0?pop.text:"";
                 t.color=Color.Lerp(pop.color,Color.clear,Mathf.Clamp01((age-.55f)*2));
                 t.rectTransform.anchoredPosition=new Vector2((pos.x-area.xMin)/canvas.scaleFactor-72,
@@ -1092,12 +1290,15 @@ namespace CoastalSanctuary.Runtime
             clock.text=TimeLabel();
             UpdateQuestDistance();
             dashKey.text = Combat.DashCooldownRemaining>0 ? Combat.DashCooldownRemaining.ToString("0.0") : "Shift";
-            life.SetText("{0} / {1}",Mathf.CeilToInt(hp.fillAmount*heroMaxHp),heroMaxHp);
+            life.SetText("{0} / {1}",Mathf.CeilToInt(Combat.PlayerHp),Combat.PlayerMaxHp);
             if (!boss && !Boss.IsInCampaign) encounter.text = "";
             else
             {
                 string progress = Boss.TotalWaves>0
                     ? L("Đợt ","Wave ")+Boss.CurrentWave+"/"+Boss.TotalWaves : ModeTitle((int)Boss.ActiveMode);
+                bool quay = Boss.ActiveMode == GameModeType.Campaign && Boss.CurrentChapter == 0 && Boss.CurrentStage == 0;
+                if (quay)
+                    progress = State.GetStageName(1,1) + " · " + progress;
                 if (boss)
                 {
                     encounter.text = "";
@@ -1111,16 +1312,95 @@ namespace CoastalSanctuary.Runtime
                 {
                     string foes = Boss.RemainingFoes>0 ? L("Còn lại ","Remaining ")+Boss.RemainingFoes :
                         L("Chuẩn bị","Get ready");
+                    if (quay && Boss.RemainingFoes > 0)
+                        foes = L("Lính Gác Biển","Sea Sentinel") + " ×" + Boss.RemainingFoes;
                     encounter.text = progress+"   ·   "+foes;
                 }
             }
+            encounter.transform.parent.gameObject.SetActive(encounter.text.Length > 0);
+            streak.transform.parent.gameObject.SetActive(Boss.IsActive && Boss.ComboCount>1);
             streak.text=Boss.IsActive && Boss.ComboCount>1?Boss.ComboCount+" COMBO":"";
         }
 
-        void Launch()
+        void Summary()
+        {
+            var data = previewSummary ? new BattleSummaryData
+            {
+                isVictory = true, stageId = "1-1", stageTitle = State.GetStageName(1,1),
+                stars = 3, totalDamageDealt = 18420, maxCombo = 27, durationSec = 76f,
+                remainingHpRatio = .82f, goldEarned = 150, soulStonesEarned = 2, dustEarned = 10, potionsEarned = 1
+            } : State.BattleSummary;
+            bool won = data.isVictory;
+            Color accent = won ? KeyGold : new Color32(238,142,131,255);
+            Label(panel,won ? L("Chiến Thắng","Victory") : L("Thất Bại","Defeat"),
+                240,24,960,72,44,accent,false,true);
+            Label(panel,$"{data.stageTitle}  ·  {data.stageId}",240,120,960,40,23,White);
+            for (int i=0;i<3;i++)
+            {
+                bool lit = won && i<data.stars;
+                float x = 608+i*80;
+                if (lit) Art(panel,halo,Tint(ButtonGold,.24f),x-16,152,96,96);
+                Art(panel,star,lit ? new Color32(240,201,109,255) : new Color32(59,68,88,255),x,168,64,64);
+            }
+
+            void Stat(int index,string name,string value)
+            {
+                var cell = Card(176+552*(index%2),256+112*(index/2),536,96);
+                Label(cell,name,32,16,256,64,21,Muted,true);
+                Label(cell,value,296,16,208,64,30,White,false,true).alignment = TextAlignmentOptions.Right;
+            }
+            int seconds = Mathf.FloorToInt(data.durationSec);
+            Stat(0,L("Sát Thương","Damage"),data.totalDamageDealt.ToString("0"));
+            Stat(1,L("Combo Cao Nhất","Best Combo"),data.maxCombo.ToString());
+            Stat(2,L("Thời Gian","Time"),$"{seconds/60:00}:{seconds%60:00}");
+            Stat(3,L("Máu Còn Lại","HP Remaining"),$"{Mathf.RoundToInt(data.remainingHpRatio*100)}%");
+            Art(panel,null,Hairline,176,504,392,1);
+            Art(panel,null,Hairline,872,504,392,1);
+            Label(panel,L("Phần Thưởng","Rewards"),576,480,288,48,23,Gold,false,true);
+            int step = data.potionsEarned>0 ? 272 : 360;
+            void Reward(int i,int amount,string unit,Color tint)
+            {
+                var row = Ribbon(panel,(data.potionsEarned>0 ? 184 : 188)+i*step,544,step-16,56);
+                Label(row.transform,$"+{amount}  {unit}",12,0,step-40,56,20,tint);
+            }
+            Reward(0,data.goldEarned,L("Vàng","Gold"),ButtonGold);
+            Reward(1,data.soulStonesEarned,L("Đá Hồn","Soul Stones"),Violet);
+            Reward(2,data.dustEarned,L("Bụi Ngọc","Rune Dust"),Ice);
+            if (data.potionsEarned>0) Reward(3,data.potionsEarned,L("Bình Hồi","Potions"),Jade);
+
+            const int perChapter = SanctuaryGameState.StagesPerChapter;
+            int current = Boss.CurrentChapter*perChapter + Boss.CurrentStage;
+            bool campaign = Boss.ActiveMode == GameModeType.Campaign;
+            bool tower = Boss.ActiveMode == GameModeType.DemonTower;
+            bool hasNext = previewSummary || won && (campaign && current+1 < SanctuaryGameState.StageCount &&
+                State.IsStageUnlocked((current+1)/perChapter+1,(current+1)%perChapter+1,Boss.Difficulty)
+                || tower && Boss.CurrentTowerFloor < D.towerFloor);
+            void Replay(bool advance)
+            {
+                if (previewSummary) { Go(back); return; }
+                mode = Boss.ActiveMode;
+                int index = current + (advance ? 1 : 0);
+                if (campaign)
+                {
+                    ch = index/perChapter;
+                    st = index%perChapter;
+                    diff = (int)Boss.Difficulty;
+                }
+                Launch(tower ? Boss.CurrentTowerFloor + (advance ? 1 : 0) : D.towerFloor);
+            }
+            ButtonAt(panel,L("Đánh Lại","Retry"),176,664,352,72,()=>Replay(false),true);
+            var next = ButtonAt(panel,L("Màn Tiếp Theo","Next Stage"),544,664,352,72,()=>Replay(true));
+            next.GetComponent<Button>().interactable = hasNext;
+            if (!hasNext) next.gameObject.AddComponent<CanvasGroup>().alpha = .5f;
+            ButtonAt(panel,L("Về Thánh Địa","Return to Sanctuary"),912,664,352,72,()=>Go(M.Play));
+        }
+
+        void Launch() => Launch(D.towerFloor);
+
+        void Launch(int towerFloor)
         {
             if(Boss.IsInCampaign){Go(M.Play);return;}
-            if(mode==GameModeType.Campaign && !State.SelectStage(ch+1,st+1,(StageDifficulty)diff))
+            if(mode==GameModeType.Campaign && !State.IsStageUnlocked(ch+1,st+1,(StageDifficulty)diff))
             { Toast(L("Chưa mở màn này","Stage locked"));return; }
             if(mode==GameModeType.WorldBoss && State.RemainingBossAttempts==0 ||
                 mode==GameModeType.DailyTrial && State.RemainingDailyTrials==0 ||
@@ -1129,16 +1409,9 @@ namespace CoastalSanctuary.Runtime
             State.SelectMode(mode);
             Go(M.Play);
             if(mode==GameModeType.Campaign)Boss.StartMode(GameModeType.Campaign,ch,st,(StageDifficulty)diff);
-            else Boss.StartMode(mode,0,0,StageDifficulty.Normal,D.towerFloor);
+            else Boss.StartMode(mode,0,0,StageDifficulty.Normal,towerFloor);
             if(!Boss.IsActive){result=Boss.LastBanner;return;}
             if(mode==GameModeType.WorldBoss)State.BeginWorldBossRun();
-        }
-
-        void Reward(int coins,int dust,int souls)
-        {
-            D.runeDust=(int)Math.Min(int.MaxValue,(long)D.runeDust+dust);
-            D.soulStones=(int)Math.Min(int.MaxValue,(long)D.soulStones+souls);
-            State.NotifyStateChanged();
         }
 
         void Finish(GameModeType played,bool won)
@@ -1146,13 +1419,7 @@ namespace CoastalSanctuary.Runtime
             switch(played)
             {
                 case GameModeType.Campaign:
-                    if(won)
-                    {
-                        int index=(int)Boss.Difficulty*9+Boss.CurrentChapter*3+Boss.CurrentStage;
-                        float ratio=Combat.PlayerHp/Combat.PlayerMaxHp;
-                        D.stageStars[index]=Mathf.Max(D.stageStars[index],ratio>.75f?3:ratio>.4f?2:1);
-                    }
-                    else State.EndCampaignRun();
+                    if (!won) State.EndCampaignRun();
                     break;
                 case GameModeType.WorldBoss:
                     D.worldBossRunActive=false;
@@ -1177,13 +1444,13 @@ namespace CoastalSanctuary.Runtime
             }
             State.NotifyStateChanged();
             Combat.HealFull();
-            result=won?L("Chiến thắng","Victory"):L("Kết thúc trận","Battle ended");
+            result = State.BattleSummary.hasPendingSummary ? null : L("Kết thúc trận","Battle ended");
         }
 
         string ModeTitle(int id)=>id switch
         {
             0=>L("Chiến Dịch","Campaign"),1=>L("Boss Thế Giới","World Boss"),
-            2=>L("Tháp Quỷ","Demon Tower"),3=>L("Đấu Trường","Arena"),_=>L("Thử Thách Ngày","Daily Trial")
+            2=>L("Tháp Quỷ","Demon Tower"),3=>L("Quyết Đấu 1v1","Duel 1v1"),_=>L("Thử Thách Ngày","Daily Trial")
         };
 
         void Heading(string title)
@@ -1192,7 +1459,7 @@ namespace CoastalSanctuary.Runtime
             Label(panel,title,96,32,512,56,25,White,true,true);
             var wallet = Art(panel,pill,Tint(Ink,.62f),632,32,680,56);
             Label(wallet.transform,$"{D.coins} "+L("Vàng","Gold")+$"   ·   {D.runeDust} "+L("Bụi Ngọc","Dust")+
-                $"   ·   {D.soulStones} "+L("Đá Hồn","Souls"),16,0,648,56,17,Gold);
+                $"   ·   {D.soulStones} "+L("Đá Hồn","Souls"),16,0,648,56,18,Gold);
         }
 
         void Modes()
@@ -1200,7 +1467,7 @@ namespace CoastalSanctuary.Runtime
             Heading(L("Chế độ   ·   LoS1","Modes   ·   LoS1"));
             if(Boss.IsInCampaign)
             {
-                Label(panel,ModeTitle((int)mode),280,224,880,96,52,Gold,false,true);
+                Label(panel,ModeTitle((int)Boss.ActiveMode),280,224,880,96,52,Gold,false,true);
                 ButtonAt(panel,L("Tiếp tục","Resume"),424,432,280,72,()=>Go(M.Play),true);
                 ButtonAt(panel,L("Rút lui","Retreat"),736,432,280,72,()=>{Boss.RetreatCampaign();Go(M.Play);});
                 return;
@@ -1208,7 +1475,7 @@ namespace CoastalSanctuary.Runtime
             for(int i=0;i<5;i++)
             {
                 int n=i;
-                TabAt(panel,ModeTitle(i),48+272*i,128,256,56,()=>{mode=(GameModeType)n;Changed();},i==(int)mode);
+                TabAt(panel,ModeTitle(i),48+272*i,128,256,56,()=>{if ((int)mode!=n) { mode=(GameModeType)n; Changed(); }},i==(int)mode);
             }
             string action, detail;
             bool campaign = mode==GameModeType.Campaign;
@@ -1237,7 +1504,7 @@ namespace CoastalSanctuary.Runtime
                     case GameModeType.Arena:
                         detail=State.GetArenaTierName()
                             +"   ·   "+D.arenaRating+$"\n{D.arenaWins} W   /   {D.arenaLosses} L";
-                        action=L("Đấu 2v2","Fight 2v2");break;
+                        action=L("Quyết Đấu 1v1","Duel 1v1");break;
                     default:
                         Label(panel,L("Vàng    ·    Bụi Ngọc    ·    Đá Hồn","Gold    ·    Rune Dust    ·    Soul Stones"),72,488,768,64,23,Gold);
                         detail=State.RemainingDailyTrials+" / 3   ·   00:00 UTC";
@@ -1253,9 +1520,14 @@ namespace CoastalSanctuary.Runtime
             Art(info,null,Hairline,32,184,432,1);
             if (campaign)
             {
-                Chip(info,L("Lính gác","Sentinel"),24,208,136,Muted);
-                Chip(info,L("Thương thủ","Lancer"),168,208,160,Muted);
-                Chip(info,L("Bóng tối","Shadow"),336,208,136,Muted);
+                if (ch == 0 && st == 0)
+                    Chip(info,L("Lính Gác Biển · Thống Soái 2204","Sea Sentinel · Sovereign 2204"),24,208,448,Muted);
+                else
+                {
+                    Chip(info,L("Lính gác","Sentinel"),24,208,136,Muted);
+                    Chip(info,L("Thương thủ","Lancer"),168,208,160,Muted);
+                    Chip(info,L("Bóng tối","Shadow"),336,208,136,Muted);
+                }
                 Label(info,L("4 đợt   ·   Trùm cuối","4 waves   ·   Stage boss"),24,256,448,40,18,Ice);
             }
             int index=ch*3+st;
@@ -1285,8 +1557,8 @@ namespace CoastalSanctuary.Runtime
                 int row = i;
                 bool chosen = diff==i;
                 var segment = Bind(Art(panel,pill,chosen ? Gold : Color.clear,56+i*176,216,176,48),
-                    Difficulties[i],()=>{diff=row;Changed();},chosen);
-                Label(segment.transform,Difficulties[i],0,0,176,48,20,OnSurface(chosen,Muted,false));
+                    Difficulties[i],()=>{if (diff!=row) { diff=row; Changed(); }},chosen);
+                Label(segment.transform,Difficulties[i],0,0,176,48,20,chosen ? Ink : Muted);
                 float y = 304+i*120;
                 Label(panel,L("Chương ","Chapter ")+(i+1),48,y,152,104,23,Gold,true);
                 for (int j=0;j<3;j++)
@@ -1294,7 +1566,7 @@ namespace CoastalSanctuary.Runtime
                     int col = j;
                     bool open = State.IsStageUnlocked(i+1,j+1,(StageDifficulty)diff);
                     bool selected = ch==i && st==j;
-                    var tile = TileButtonAt(panel,"",208+j*224,y,208,104,()=>{ch=row;st=col;Changed();},selected);
+                    var tile = TileButtonAt(panel,"",208+j*224,y,208,104,()=>{if (ch!=row || st!=col) { ch=row; st=col; Changed(); }},selected);
                     tile.name = $"{i+1} - {j+1}";
                     Color ink = selected ? Gold : (open ? White : Muted);
                     if (!open)
@@ -1323,7 +1595,7 @@ namespace CoastalSanctuary.Runtime
             for(int i=0;i<3;i++)
             {
                 int n=i;
-                TabAt(panel,tabs[i],464+i*312,128,304,56,()=>{tab=n;Changed();},tab==i);
+                TabAt(panel,tabs[i],464+i*312,128,304,56,()=>{if (tab!=n) { tab=n; Changed(); }},tab==i);
             }
             string[] names = tab switch
             {
@@ -1333,11 +1605,43 @@ namespace CoastalSanctuary.Runtime
             };
             for (int i=0;i<names.Length;i++) ItemSlot(i,names[i]);
             if (tab!=0) return;
-            var row = Card(464,576,928,176);
-            Stars(row,Rank(hero),5,128,72,32);
+            var row = Card(464,528,928,88);
+            Stars(row,Rank(hero),5,128,28,32);
             int cost = State.GetHeroAscensionCost(hero);
-            Label(row,cost==0 ? L("Tối đa","Maximum") : cost+L(" Đá Hồn"," Soul Stones"),264,56,296,64,22,Gold);
-            if (cost>0) ButtonAt(row,L("Nâng Sao","Ascend"),592,56,304,64,()=>Upgrade(-1),true);
+            Label(row,cost==0 ? L("Tối đa","Maximum") : cost+L(" Đá Hồn"," Soul Stones"),256,16,296,56,20,Gold);
+            if (cost>0) ButtonAt(row,L("Nâng Sao","Ascend"),592,16,304,56,()=>Upgrade(-1),true);
+            Constellations();
+        }
+
+        void Constellations()
+        {
+            int level = State.ConstellationLevel;
+            int cost = State.GetConstellationUnlockCost(level+1);
+            var row = Card(464,624,928,128);
+            Label(row,L("Cung Mệnh (C1–C6)","Constellations (C1–C6)"),24,12,280,40,20,Gold,true,true);
+            Label(row,$"+{level*4}% HP · +{level*4}% ATK",24,64,248,40,18,White,true);
+            for (int i=0;i<SanctuaryGameState.MaxConstellation;i++)
+            {
+                int x = 296+i*48;
+                bool lit = i<level;
+                Art(row,jewel,lit ? KeyGold : Muted,x,28,28,36);
+                if (!lit) Art(row,jewel,Ink,x+3,32,22,28);
+                Label(row,$"C{i+1}",x-8,68,44,32,18,lit ? KeyGold : Muted);
+            }
+            Label(row,cost>0 ? cost+L(" Đá Hồn"," Soul Stones") : "C6",592,8,304,36,18,Gold);
+            string action = cost>0 ? L($"Mở Bậc C{level+1}",$"Unlock C{level+1}") : L("Đã Tối Đa","Max Level");
+            var unlock = ButtonAt(row,action,592,52,304,56,()=>
+            {
+                if (dirty) return;
+                if (Boss.IsActive || !State.UnlockConstellation(0))
+                {
+                    SanctuaryAudio.PlayError();
+                    Toast(Boss.IsActive ? L("Đang trong trận","Battle in progress") : L("Thiếu Đá Hồn","Not enough Soul Stones"));
+                    return;
+                }
+                Combat.RefreshCombatStats();
+            },cost>0);
+            unlock.GetComponent<Button>().interactable = cost>0;
         }
 
         void Showcase()
@@ -1356,7 +1660,7 @@ namespace CoastalSanctuary.Runtime
                 const int lineHeight = 40;
                 int y=352+row*lineHeight;
                 Art(root,null,Hairline,32,y,320,1);
-                Label(root,label,32,y,208,lineHeight,17,Muted,true);
+                Label(root,label,32,y,208,lineHeight,18,Muted,true);
                 Label(root,value,248,y,104,lineHeight,18,White).alignment = TextAlignmentOptions.Right;
             }
             Stat(0,L("Sinh lực","Health"),stats.hp.ToString());
@@ -1375,9 +1679,15 @@ namespace CoastalSanctuary.Runtime
                 State.GetEquipmentUpgradeCost((EquipmentSlot)i) : State.GetRuneUpgradeCost((RuneStat)i);
             int grade = tab==1 ? (int)D.equipment[i].rarity : (level-1)/3;
             Color rarity = grade>=3 ? Gold : grade==2 ? Violet : grade==1 ? Ice : Jade;
-            var tile = Card(464+i%2*472,208+i/2*184,456,176);
+            int stride = tab==0 ? 160 : 184;
+            var tile = Card(464+i%2*472,208+i/2*stride,456,stride-8);
             Sprite sprite = tab==0 ? Icon(SkillIcons,i+1) : Icon(tab==1 ? EquipmentIcons : RuneIcons,i);
-            ShowcaseIcon(tile,sprite,rarity,16,32,112);
+            if (tab==1 && i==0)
+            {
+                name = L("Tinh Bàn","Astrolabe");
+                sprite = VfxAstrolabe;
+            }
+            ShowcaseIcon(tile,sprite,rarity,16,tab==0 ? 20 : 32,112);
             Art(tile,jewel,Ink,96,24,32,40);
             Art(tile,star,rarity,102,34,20,20);
             string bonus;
@@ -1392,12 +1702,13 @@ namespace CoastalSanctuary.Runtime
                 bonus = $"{stat}  +{State.GetEquipmentBonus((EquipmentSlot)i):0.##}"+(i==4 ? "%" : "");
             }
             else bonus = $"+{State.GetRuneBonus((RuneStat)i):0.##}"+(i==1 || i>=4 ? "%" : "");
-            Label(tile,name,136,16,296,40,21,White,true,true);
-            Label(tile,(tab==1 ? "+" : L("Cấp ","Lv. "))+level+"   ·   "+bonus,136,56,296,40,17,rarity,true);
+            int top = tab==0 ? 8 : 16;
+            Label(tile,name,136,top,296,40,21,White,true,true);
+            Label(tile,(tab==1 ? "+" : L("Cấp ","Lv. "))+level+"   ·   "+bonus,136,top+36,296,40,18,rarity,true);
             Label(tile,cost==0 ? L("Tối đa","Max") : cost+(tab==2 ? L(" Bụi"," Dust") : L(" Vàng"," Gold")),
-                136,104,112,48,17,Gold,true);
+                136,top+80,120,48,18,Gold,true);
             if (cost>0) ButtonAt(tile,tab==0 ? L("Nâng Cấp","Upgrade") : tab==1 ?
-                L("Cường Hóa","Enhance") : L("Nâng Ngọc","Refine"),256,104,176,48,()=>Upgrade(slot));
+                L("Cường Hóa","Enhance") : L("Nâng Ngọc","Refine"),264,top+80,168,48,()=>Upgrade(slot));
         }
 
         void ShowcaseIcon(Transform parent,Sprite sprite,Color accent,float x,float y,float size)
@@ -1422,18 +1733,20 @@ namespace CoastalSanctuary.Runtime
             else Toast(L("Thiếu tài nguyên","Insufficient resources"));
         }
 
-        void SliderAt(float y,float value,Action<float> change)
+        void SliderAt(float x,float y,float w,float value,Action<float> change,float min=0f,float max=1f)
         {
-            var root = Box(panel,176,y,1088,56);
-            Art(root,null,Ink,0,25,1088,6);
-            Art(root,null,Hairline,0,27,1088,2);
-            var fill = Art(root,null,Gold,0,26,0,-52);
-            var track = Art(root,null,Color.clear,0,0,1088,56);
+            var root = Box(panel,x,y,w,56);
+            var track = Art(root,null,Color.clear,0,0,w,56);
             track.raycastTarget = true;
-            var handle = Art(track.transform,jewel,Gold,0,0,26,-20);
+            Art(root,pill,Ink,0,24,w,8);
+            var fill = Art(Box(root,0,24,w,8),null,ButtonGold,0,0,0,-2);
+            fill.rectTransform.pivot = Vector2.one*.5f;
+            var handle = Art(track.transform,jewel,KeyGold,0,0,26,-20);
             handle.rectTransform.pivot = Vector2.one*.5f;
             handle.raycastTarget = true;
             var slider = root.gameObject.AddComponent<Slider>();
+            slider.minValue = min;
+            slider.maxValue = max;
             slider.handleRect = handle.rectTransform;
             slider.fillRect = fill.rectTransform;
             slider.targetGraphic = handle;
@@ -1448,14 +1761,19 @@ namespace CoastalSanctuary.Runtime
             {
                 int id=i;
                 bool active = Weather.WeatherIndex==i;
-                var b=TileButtonAt(panel,"",48+i%5*272,128+i/5*168,256,152,()=>{Weather.SetWeather(id);Changed();},active);
+                var b=TileButtonAt(panel,"",48+i%5*272,128+i/5*168,256,152,()=>
+                {
+                    if (Weather.WeatherIndex==id) return;
+                    Weather.SetWeather(id);
+                    Changed();
+                },active);
                 b.name=L(Skies[i],Weather.WeatherNames!=null && i<Weather.WeatherNames.Length ? Weather.WeatherNames[i] : Skies[i]);
                 SkyMark(b.transform,i,active ? Gold : (i==6 ? Gold : Ice));
                 Label(b.transform,b.name,16,88,224,40,21,active ? Gold : White);
             }
             Card(48,480,1344,272);
             clock=Label(panel,TimeLabel(),144,512,1152,72,34,Gold);
-            SliderAt(592,Weather.TimeOfDay/24,v=>{Weather.AutoCycleTime=false;Weather.SetTime(v*23.999f);});
+            SliderAt(176,592,1088,Weather.TimeOfDay/24,v=>{Weather.AutoCycleTime=false;Weather.SetTime(v*23.999f);});
             for(int i=0;i<=4;i++)Label(panel,$"{i*6:00}:00",128+i*272,656,96,48,19,White);
         }
 
@@ -1522,7 +1840,7 @@ namespace CoastalSanctuary.Runtime
             {
                 var badge = Art(chart,disc,new Color(.03f,.05f,.09f,.98f),x,y,24,24);
                 Art(badge.transform,ring,Gold,0,0,24,24);
-                Label(badge.transform,letter,0,0,24,24,12,Gold);
+                Label(badge.transform,letter,0,0,24,24,17,Gold);
             }
             Cardinal("N",292,28);
             Cardinal("S",292,572);
@@ -1571,7 +1889,7 @@ namespace CoastalSanctuary.Runtime
                 placed[i] = marker;
                 var pin = Art(chart,disc,pinBase,288+marker.x,296+marker.y,32,32);
                 Art(pin.transform,ring,Gold,0,0,32,32);
-                var number = Label(pin.transform,(i+1).ToString(),0,0,32,32,14,Gold);
+                var number = Label(pin.transform,(i+1).ToString(),0,0,32,32,17,Gold);
                 string title = point.id=="RiftBossArena" ? L("Cổng Khe Nứt phía Bắc","North Rift Gate") :
                     L(point.labelVi,point.labelEn);
                 var row = Art(panel,null,Color.clear,680+i%2*368,128+i/2*stride,rowWidth,stride);
@@ -1581,18 +1899,22 @@ namespace CoastalSanctuary.Runtime
                     Go(M.Play);
                     Vector3 destination = point.position;
                     if (point.id == "OffshoreBossArena" || point.id == "LanternQuay")
-                        destination.y += OffshoreArena.DeckHeight;
+                    {
+                        var challenge = point.id == "LanternQuay" ? GameModeType.Campaign : GameModeType.WorldBoss;
+                        destination = Boss.TryGetBeaconPosition(challenge, out var beacon)
+                            ? beacon + Vector3.back * 1.5f : destination + Vector3.up * OffshoreArena.DeckHeight;
+                    }
                     Combat.TeleportTo(destination,point.yaw);
                     State.RecordLandmarkVisited(point.index);
                 });
                 if (i>=2) Art(row.transform,null,new Color(1,.93f,.78f,.14f),0,0,rowWidth,1);
-                Label(row.transform,(i+1).ToString("00"),8,0,32,stride,16,Gold);
-                var name = Label(row.transform,title,48,8,216,stride-16,17,White,true);
+                Label(row.transform,(i+1).ToString("00"),8,0,32,stride,18,Gold);
+                var name = Label(row.transform,title,48,8,216,stride-16,18,White,true);
                 name.textWrappingMode = TextWrappingModes.Normal;
                 row.GetComponent<Button>().targetGraphic = name;
-                var meters = Label(row.transform,"",272,0,64,stride,15,Muted);
+                var meters = Label(row.transform,"",272,0,64,stride,18,Muted);
                 meters.alignment = TextAlignmentOptions.Right;
-                entries[i] = (pin,number,name,meters,row.rectTransform.anchoredPosition);
+                entries[i] = (pin,number,name,meters,new Vector2(680+i%2*368,-(128+i/2*stride)));
             }
 
             var playerArrow = Art(chart,arrowSprite,Color.white,0,0,28,28).rectTransform;
@@ -1640,37 +1962,34 @@ namespace CoastalSanctuary.Runtime
             {
                 int n = i;
                 TabAt(panel, L("Cửa Hàng|Lò Rèn","Shop|Forge").Split('|')[i],
-                    48 + i * 336, 128, 320, 56, () => { shopTab = n; Changed(); }, shopTab == i);
+                    48 + i * 336, 128, 320, 56, () => { if (shopTab!=n) { shopTab=n; Changed(); } }, shopTab == i);
             }
             if (shopTab == 0)
             {
-                var items = new (string name, string desc, int goldCost, int iconIdx, Action buy)[]
+                int[] icons = { 0, 5, 4, 2 };
+                for (int i = 0; i < icons.Length; i++)
                 {
-                    (L("Hộp Bụi Ngọc","Rune Dust Crate"), L("+25 Bụi Ngọc","+25 Rune Dust"), 100, 0, () =>
-                        { D.runeDust += 25; Toast(L("Đã mua +25 Bụi Ngọc","Bought +25 Dust")); }),
-                    (L("Đá Hồn Anh Hùng","Hero Soul Stones"), L("+4 Đá Hồn","+4 Soul Stones"), 120, 5, () =>
-                        { D.soulStones += 4; Toast(L("Đã mua +4 Đá Hồn","Bought +4 Souls")); }),
-                    (L("Triệu Hồi Tinh Tú","Astral Wish ×1"), L("+2 Mảnh   ·   +15 Bụi Ngọc","+2 Shards   ·   +15 Rune Dust"), 160, 4, () =>
-                        { D.wishes++; D.pityCount = (D.pityCount + 1) % 10; D.shards += 2; D.runeDust += 15;
-                          if (D.pityCount == 0) { D.soulStones += 8; Toast(L("Nổ Bảo Hiểm! +8 Đá Hồn","Pity Hit! +8 Souls")); }
-                          else Toast(L("Triệu hồi +2 Mảnh · +15 Bụi","Wish +2 Shards · +15 Dust")); }),
-                    (L("Bình Hồi Sinh Lực","Vitality Elixir"), L("Hồi đầy HP","Full heal"), 60, 2, () =>
-                        { Combat.HealFull(); Toast(L("Đã hồi đầy HP","Fully healed")); })
-                };
-                for (int i = 0; i < items.Length; i++)
-                {
-                    var it = items[i];
+                    var item = State.ShopItems[i];
                     var c = Card(48+i%2*680,208+i/2*280,664,264);
                     Color accent = i switch { 0=>Gold, 1=>Red, 2=>Violet, _=>Jade };
-                    ShowcaseIcon(c,Icon(RuneIcons,it.iconIdx),accent,24,32,200);
-                    Label(c,it.name,248,32,384,56,25,White,true,true);
-                    Label(c,it.desc,248,88,384,48,19,Ice,true);
+                    if (item.potionBonus>0) Vial(c,40,48,168);
+                    else ShowcaseIcon(c,Icon(RuneIcons,icons[i]),accent,24,32,200);
+                    Label(c,L(item.nameVi,item.nameEn),248,32,384,56,25,White,true,true);
+                    string description = item.potionBonus>0 ? L("+1 Bình vào túi (H)","+1 Potion in bag (H)") :
+                        L(item.descVi,item.descEn);
+                    Label(c,description,248,88,384,48,19,Ice,true);
                     Art(c,null,Hairline,248,152,384,1);
-                    Chip(c,it.goldCost+L(" Vàng"," Gold"),248,184,160,Gold);
+                    Chip(c,item.costCoins+L(" Vàng"," Gold"),248,184,160,Gold);
                     ButtonAt(c,L("Mua","Buy"),432,176,200,56,()=>
                     {
-                        if (D.coins < it.goldCost) { Toast(L("Không đủ Vàng","Not enough Gold")); return; }
-                        D.coins -= it.goldCost; it.buy(); State.NotifyStateChanged();
+                        if (State.BuyItem(item.id))
+                            Toast(L("Đã mua ","Bought ") + L(item.nameVi,item.nameEn));
+                        else
+                        {
+                            SanctuaryAudio.PlayError();
+                            Toast(item.potionBonus > SanctuaryGameState.MaxPotions - State.Potions
+                                ? L("Túi bình đã đầy","Potion bag full") : L("Không đủ Vàng","Not enough Gold"));
+                        }
                     }, true);
                 }
             }
@@ -1678,10 +1997,10 @@ namespace CoastalSanctuary.Runtime
             {
                 var forgeList = new (string name, string desc, int gold, int dust, int souls, string id, Sprite ic)[]
                 {
-                    (L("Kiếm Tinh Tú","Legendary Starblade"),
-                     L("Vũ khí cận chiến   ·   Bậc 1","Melee weapon   ·   Rank 1"),
+                    (L("Tinh Bàn","Astrolabe"),
+                     L("Vũ khí Roxie   ·   Bậc 1","Roxie weapon   ·   Rank 1"),
                      240, 20, 4, "starblade_forged",
-                     Icon(EquipmentIcons,0)),
+                     VfxAstrolabe),
                     (L("Thánh Vật Hải Cảng","Harbor Sanctuary Relic"),
                      L("Vũ khí tầm xa   ·   Bậc 1","Ranged weapon   ·   Rank 1"),
                      200, 15, 3, "harbor_relic",
@@ -1720,28 +2039,75 @@ namespace CoastalSanctuary.Runtime
         void Settings()
         {
             Heading(L("Cài Đặt","Settings"));
-            Card(48,128,1344,336);
-            void Option(int row,string title,string value,bool active,Action toggle)
+            Card(48,128,1344,440);
+            float Row(int index,string name)
             {
-                float y = 152+row*112;
-                if(row>0) Art(panel,null,Hairline,96,y-24,1248,1);
-                Label(panel,title,128,y,704,64,23,White,true);
-                TileButtonAt(panel,value,976,y,336,64,()=>{toggle();State.NotifyStateChanged();},active);
+                float y = 144+index*72;
+                if (index>0) Art(panel,null,Hairline,96,y-8,1248,1);
+                Label(panel,name,104,y,384,56,21,White,true);
+                return y;
             }
-            string Yes(bool b)=>b ? L("Bật","On") : L("Tắt","Off");
-            Option(0,L("Ngôn ngữ","Language"),L("Tiếng Việt","English"),true,()=>D.vietnamese=!D.vietnamese);
-            Option(1,L("Giảm chuyển động","Reduced motion"),Yes(D.reducedMotion),D.reducedMotion,()=>D.reducedMotion=!D.reducedMotion);
-            Option(2,L("Giữ chuột phải để xoay","Hold RMB to look"),Yes(D.freeLookCamera),D.freeLookCamera,()=>D.freeLookCamera=!D.freeLookCamera);
-            Card(48,488,1344,152);
-            var volume=Label(panel,"",128,504,1024,48,23,Gold,true);
-            void Volume(float v)
+
+            void Choice(int index,string title,string left,string right,bool selected,Action<bool> set)
             {
-                AudioListener.volume=D.volume=v;
-                volume.text=L("Âm lượng   ","Volume   ")+Mathf.RoundToInt(v*100)+"%";
+                float y = Row(index,title);
+                void Select(bool value)
+                {
+                    if (value == selected) return;
+                    set(value);
+                    State.NotifyStateChanged();
+                }
+                var a = ButtonAt(panel,left,520,y,400,56,()=>Select(true),selected);
+                var b = ButtonAt(panel,right,936,y,400,56,()=>Select(false),!selected);
+                if (index==0) firstFocus = (selected ? a : b).gameObject;
             }
-            Volume(D.volume);
-            SliderAt(560,D.volume,Volume);
-            if(back==M.Play && !Boss.IsInCampaign) ButtonAt(panel,L("Màn Hình Chính","Title Screen"),504,688,432,64,()=>Go(M.Title));
+
+            void Percent(int index,string title,float value,Action<float> set,float min=0f,float max=1f)
+            {
+                float y = Row(index,title);
+                var readout = Label(panel,"",1224,y,112,56,21,KeyGold);
+                readout.alignment = TextAlignmentOptions.Right;
+                readout.SetText("{0}%",Mathf.RoundToInt(value*100));
+                SliderAt(536,y,664,value,v=>
+                {
+                    int percent = Mathf.RoundToInt(v*100);
+                    readout.SetText("{0}%",percent);
+                    // WHY: The saved properties notify synchronously while the slider owns the pointer.
+                    adjustingSlider = true;
+                    try { set(percent*.01f); }
+                    finally { adjustingSlider = false; }
+                },min,max);
+            }
+
+            Choice(0,L("Ngôn ngữ","Language"),"Tiếng Việt","English",D.vietnamese,v=>D.vietnamese=v);
+            Choice(1,L("Kiểu xoay camera","Camera control"),L("Tự do (Alt hiện chuột)","Free look (Alt for cursor)"),
+                L("Giữ chuột phải","Hold right mouse"),D.freeLookCamera,v=>D.freeLookCamera=v);
+            Percent(2,L("Độ nhạy chuột","Mouse sensitivity"),State.CameraSensitivity,v=>State.CameraSensitivity=v,.25f,2.5f);
+            Percent(3,L("Cường độ rung","Camera shake"),State.ShakeStrength,v=>State.ShakeStrength=v);
+            Choice(4,L("Giảm chuyển động","Reduced motion"),L("Bật","On"),L("Tắt","Off"),D.reducedMotion,v=>D.reducedMotion=v);
+            Percent(5,L("Âm lượng","Volume"),D.volume,v=>SanctuaryAudio.SetVolume(D.volume=v));
+
+            var keys = Card(48,584,1344,104);
+            Label(keys,L("Bảng Phím Tắt","Keyboard"),24,8,192,88,20,Gold,true,true);
+            Art(keys,null,Hairline,224,16,1,72);
+            void Hint(int x,int y,int w,string key,string action)
+            {
+                int size = key.Length>6 ? 120 : key.Length>3 ? 88 : 56;
+                var cap = Art(keys,pill,Ink,x,y,size,36);
+                Label(cap.transform,key,0,0,size,36,17,KeyGold);
+                Label(keys,action,x+size+8,y,w-size-8,36,18,White,true);
+            }
+            Hint(248,12,216,"WASD",L("Di chuyển","Move"));
+            Hint(464,12,200,"LMB/K",L("Đánh","Attack"));
+            Hint(664,12,224,"Q/E/X/R",L("Kỹ năng","Skills"));
+            Hint(888,12,216,"Shift",L("Lướt","Dash"));
+            Hint(1104,12,216,"H",L("Bình máu","Potion"));
+            Hint(248,56,216,"F",L("Tương tác","Interact"));
+            Hint(464,56,200,"Alt",L("Chuột","Cursor"));
+            Hint(664,56,224,"J/C/V/T/M",L("Bảng","Menus"));
+            Hint(888,56,216,"Esc",L("Đóng","Close"));
+            if (back==M.Play && !Boss.IsInCampaign)
+                ButtonAt(panel,L("Màn Hình Chính","Title Screen"),504,704,432,56,()=>Go(M.Title));
         }
     }
 }

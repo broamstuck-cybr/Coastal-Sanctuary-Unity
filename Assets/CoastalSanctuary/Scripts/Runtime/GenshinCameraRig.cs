@@ -148,7 +148,11 @@ namespace CoastalSanctuary.Runtime
             new ShowcasePreset(1.55f, 0.92f, 32f)
         };
 
+        private float OrbitSensitivity => Sensitivity *
+            (SanctuaryGameState.Instance ? SanctuaryGameState.Instance.CameraSensitivity : 1f);
+
         private Camera _camera;
+        private GenshinCombatController _combat;
         private Transform _cachedTransform;
         private Transform _lastTarget;
 
@@ -180,7 +184,7 @@ namespace CoastalSanctuary.Runtime
 
         private float _titleAngle;
         private float _titleTime;
-        private float _shakeAmount;
+        private float _trauma;
         private float _shakeTime;
         private float _impact;
         private float _impactSide;
@@ -194,6 +198,7 @@ namespace CoastalSanctuary.Runtime
         {
             _cachedTransform = transform;
             _camera = GetComponent<Camera>();
+            if (GameplayTarget) _combat = GameplayTarget.GetComponent<GenshinCombatController>();
 
             _camera.orthographic = false;
             _camera.nearClipPlane = Mathf.Clamp(_camera.nearClipPlane, 0.01f, 0.08f);
@@ -220,13 +225,15 @@ namespace CoastalSanctuary.Runtime
 
         private void OnDisable()
         {
+            SetCursorLock(false);
             ResetMotion();
-            _shakeAmount = _impact = 0f;
+            _trauma = _impact = 0f;
         }
 
         private void OnApplicationFocus(bool hasFocus)
         {
             _applicationFocused = hasFocus;
+            if (!hasFocus) SetCursorLock(false);
             _skipMouseDelta = true;
             _showcaseDragging = false;
             _showcaseAngularVelocity = 0f;
@@ -261,7 +268,7 @@ namespace CoastalSanctuary.Runtime
             Mode = mode;
             _snapPending = true;
             _skipMouseDelta = true;
-            _shakeAmount = _impact = 0f;
+            _trauma = _impact = 0f;
             _lastTarget = null;
 
             ResetMotion();
@@ -317,7 +324,7 @@ namespace CoastalSanctuary.Runtime
             gameplayYaw = WrapAngle(yaw);
             _snapPending = true;
             _skipMouseDelta = true;
-            _shakeAmount = _impact = 0f;
+            _trauma = _impact = 0f;
             _burstDuration = 0f;
         }
 
@@ -348,12 +355,14 @@ namespace CoastalSanctuary.Runtime
             return Mathf.SmoothStep(1f, 0f, (_burstElapsed - peak) / (_burstDuration - peak));
         }
 
-        public void AddShake(float amount)
+        public void AddShake(float amount) => AddTrauma(amount);
+
+        public void AddTrauma(float amount)
         {
             if (ReducedMotion || amount <= 0f || !float.IsFinite(amount))
                 return;
 
-            _shakeAmount = Mathf.Clamp01(_shakeAmount + amount);
+            _trauma = Mathf.Clamp01(_trauma + amount);
         }
 
         public void AddImpact(Vector3 direction, float strength)
@@ -364,6 +373,17 @@ namespace CoastalSanctuary.Runtime
             AddShake(strength);
             _impact = Mathf.Max(_impact, Mathf.Clamp01(strength));
             _impactSide = Vector3.Dot(direction.normalized, RightDirectionXZ);
+        }
+
+        private void SetCursorLock(bool locked)
+        {
+            var mode = locked ? CursorLockMode.Locked : CursorLockMode.None;
+            if (Cursor.lockState != mode)
+            {
+                Cursor.lockState = mode;
+                _skipMouseDelta = true;
+            }
+            if (Cursor.visible == locked) Cursor.visible = !locked;
         }
 
         private void LateUpdate()
@@ -379,17 +399,20 @@ namespace CoastalSanctuary.Runtime
             Mouse mouse = Mouse.current;
             Keyboard keyboard = Keyboard.current;
 
-            bool pointerLocked = Cursor.lockState == CursorLockMode.Locked;
+            bool allowInput = _applicationFocused && !SanctuaryPlaytestCapture.Requested
+                && mouse != null && (keyboard == null || !keyboard.escapeKey.wasPressedThisFrame);
+            bool alt = keyboard != null && (keyboard.leftAltKey.isPressed || keyboard.rightAltKey.isPressed);
+            bool gameplayInput = allowInput && Mode == CameraMode.GameplayOrbit && GameplayTarget
+                && Time.timeScale > 0f && (!_combat || _combat.ActiveMode == GameScreenMode.Play)
+                && !(FreeLookEnabled && alt);
 
+            SetCursorLock(gameplayInput && FreeLookEnabled);
+            bool pointerLocked = Cursor.lockState == CursorLockMode.Locked;
             if (_wasPointerLocked != pointerLocked)
             {
                 _wasPointerLocked = pointerLocked;
                 _skipMouseDelta = true;
             }
-
-            bool allowInput = _applicationFocused
-                && mouse != null
-                && (keyboard == null || !keyboard.escapeKey.wasPressedThisFrame);
 
             Vector2 mouseDelta = allowInput && !_skipMouseDelta
                 ? mouse.delta.ReadValue()
@@ -400,7 +423,7 @@ namespace CoastalSanctuary.Runtime
             switch (Mode)
             {
                 case CameraMode.GameplayOrbit:
-                    UpdateGameplay(mouse, mouseDelta, allowInput && Time.timeScale > 0f, pointerLocked, dt);
+                    UpdateGameplay(mouse, mouseDelta, gameplayInput, pointerLocked, dt);
                     break;
 
                 case CameraMode.ShowcasePedestal:
@@ -414,12 +437,12 @@ namespace CoastalSanctuary.Runtime
 
             if (ReducedMotion)
             {
-                _shakeAmount = _impact = 0f;
+                _trauma = _impact = 0f;
             }
             else
             {
-                _shakeAmount = Mathf.MoveTowards(_shakeAmount, 0f, shakeDecay * dt);
-                _impact = Mathf.MoveTowards(_impact, 0f, 3.8f * dt);
+                _trauma = Mathf.MoveTowards(_trauma, 0f, shakeDecay * Time.unscaledDeltaTime);
+                _impact = Mathf.MoveTowards(_impact, 0f, 3.8f * Time.unscaledDeltaTime);
                 _shakeTime += dt * shakeFrequency;
             }
         }
@@ -441,14 +464,11 @@ namespace CoastalSanctuary.Runtime
 
             if (allowInput)
             {
-                bool dragging = mouse.rightButton.isPressed
-                    || mouse.leftButton.isPressed;
-
-                bool looking = FreeLookEnabled ? pointerLocked : dragging;
+                bool looking = FreeLookEnabled ? pointerLocked : mouse.rightButton.isPressed;
 
                 if (looking)
                 {
-                    float speed = mouseDegreesPerPixel * Mathf.Max(0f, Sensitivity);
+                    float speed = mouseDegreesPerPixel * OrbitSensitivity;
 
                     gameplayYaw = WrapAngle(gameplayYaw + mouseDelta.x * speed);
                     gameplayPitch = Mathf.Clamp(
@@ -507,8 +527,7 @@ namespace CoastalSanctuary.Runtime
 
             TrackTarget(ShowcaseTarget);
 
-            bool dragging = allowInput
-                && (mouse.leftButton.isPressed || mouse.rightButton.isPressed);
+            bool dragging = allowInput && mouse.rightButton.isPressed;
 
             bool externalInput = _lastShowcaseInputFrame == Time.frameCount;
 
@@ -522,7 +541,7 @@ namespace CoastalSanctuary.Runtime
                 {
                     float delta = mouseDelta.x
                         * showcaseDragSpeed
-                        * Mathf.Max(0f, Sensitivity);
+                        * OrbitSensitivity;
 
                     showcaseYaw = WrapAngle(showcaseYaw + delta);
 
@@ -686,15 +705,17 @@ namespace CoastalSanctuary.Runtime
             }
 
             float burst = resolveCollision ? UpdateBurst(dt) : 0f;
-            float pulse = resolveCollision && !ReducedMotion ? _impact * _impact : 0f;
+            float shakeStrength = !resolveCollision || ReducedMotion ? 0f :
+                (SanctuaryGameState.Instance ? SanctuaryGameState.Instance.ShakeStrength : 0.75f);
+            float pulse = _impact * _impact * shakeStrength;
             _camera.fieldOfView = _smoothedFov - 6f * burst - 2.6f * pulse;
             Quaternion rotation = Quaternion.Euler(_viewPitch, _viewYaw, 0f);
             Vector3 offset = rotation * Vector3.back * _smoothedDistance;
             offset -= rotation * new Vector3(_impactSide, 0.4f, 0f) * (shakePositionStrength * pulse);
 
-            if (!ReducedMotion && _shakeAmount > 0f && resolveCollision)
+            if (shakeStrength > 0f && _trauma > 0f)
             {
-                float strength = _shakeAmount * _shakeAmount;
+                float strength = _trauma * _trauma * shakeStrength;
 
                 float x = SampleNoise(13.17f);
                 float y = SampleNoise(37.83f);

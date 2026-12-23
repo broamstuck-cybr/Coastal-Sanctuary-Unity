@@ -52,8 +52,19 @@ namespace CoastalSanctuary.Runtime
 
         public GameScreenMode ActiveMode { get; private set; } = GameScreenMode.Loading;
         public float Stamina { get; private set; } = 100f;
-        public float PlayerHp { get; private set; } = 100f;
-        public float PlayerMaxHp { get; private set; } = 100f;
+        public float PlayerHp { get; private set; }
+        public float PlayerMaxHp { get; private set; }
+        public float MaxHp => PlayerMaxHp;
+        public float Atk { get; private set; }
+        public float Def { get; private set; }
+        public float CritRate { get; private set; }
+        public float Lifesteal { get; private set; }
+        public float Cdr { get; private set; }
+        public bool IsDashing => dashTimer > 0f;
+        public float LastDamagedTime { get; private set; } = float.NegativeInfinity;
+        public float LastDamageTaken { get; private set; }
+        public const float PotionCooldownMax = 4f;
+        public float PotionCooldownRemaining { get; private set; }
         public float[] SkillCooldowns { get; } = new float[5];
         public float[] SkillMaxCooldowns { get; } = new float[5];
         internal float DashCooldownRemaining => dashCooldown;
@@ -99,6 +110,12 @@ namespace CoastalSanctuary.Runtime
             Animator.StringToHash("SkillE"), Animator.StringToHash("SkillR")
         };
 
+        static readonly int WetnessId = Shader.PropertyToID("_SanctuaryWetness");
+        SanctuaryGameState state;
+        SanctuaryLivingWorld world;
+        GenshinUIManager ui;
+        Vector3 lastSafeGroundPos;
+        float stride;
         CharacterController controller;
         Transform view;
         Transform nearestBench;
@@ -151,10 +168,13 @@ namespace CoastalSanctuary.Runtime
         }
 
         readonly List<Effect> effects = new(12);
-        Vector3 warTable = new(0f, 5.2f, -26f);
+        internal Vector3 WarTablePosition { get; private set; } = new(0f, 5.2f, 26f);
+        internal const float WarTableRange = 4.2f;
+        internal bool CanSit => CanAct && !IsDashing && hitstop <= 0f && attackLock <= 0f &&
+            (!BossDirector || !BossDirector.IsActive);
         public float LastTravelTime { get; private set; } = float.NegativeInfinity;
         public bool NearWarTable => Playing && PlayerHp > 0f && (!BossDirector || !BossDirector.IsActive)
-            && (transform.position - warTable).sqrMagnitude <= 4.2f * 4.2f;
+            && (transform.position - WarTablePosition).sqrMagnitude <= WarTableRange * WarTableRange;
 
         bool Playing => ActiveMode == GameScreenMode.Play;
         bool CanAct => Playing && PlayerHp > 0f && Time.timeScale > 0f;
@@ -169,11 +189,14 @@ namespace CoastalSanctuary.Runtime
 
             // WHY: Prefer the imported landmark, which includes the glTF Z conversion.
             if (WeatherManager && WeatherManager.TryGetLandmark("RiftBossArena", out var gate))
-                warTable = gate.position;
+                WarTablePosition = gate.position;
             ResolveView();
             MaxStamina = Mathf.Max(1f, MaxStamina);
             Stamina = MaxStamina;
-            Array.Copy(Cooldowns, SkillMaxCooldowns, Cooldowns.Length);
+            lastSafeGroundPos = transform.position;
+            state = SanctuaryGameState.Instance;
+            ui = FindFirstObjectByType<GenshinUIManager>();
+            world = FindFirstObjectByType<SanctuaryLivingWorld>();
 
             if (HeroContainer) visualOrigin = HeroContainer.localPosition;
 
@@ -182,6 +205,31 @@ namespace CoastalSanctuary.Runtime
             RefreshWeapon();
             FindNearestBench();
         }
+
+        public void RefreshCombatStats()
+        {
+            var stats = state.GetHeroCombatStats(0);
+            float ratio = PlayerMaxHp > 0f ? Mathf.Clamp01(PlayerHp / PlayerMaxHp) : 1f;
+            if (PlayerMaxHp != stats.hp)
+            {
+                PlayerMaxHp = stats.hp;
+                PlayerHp = PlayerMaxHp * ratio;
+            }
+            Atk = stats.atk;
+            Def = stats.def;
+            CritRate = stats.critRate * .01f;
+            Lifesteal = stats.lifesteal * .01f;
+            Cdr = Mathf.Clamp(stats.cdr * .01f, 0f, .45f);
+            for (int i = 0; i < Cooldowns.Length; i++)
+            {
+                float previous = SkillMaxCooldowns[i];
+                SkillMaxCooldowns[i] = Cooldowns[i] * (1f - Cdr);
+                if (previous > 0f) SkillCooldowns[i] *= SkillMaxCooldowns[i] / previous;
+            }
+        }
+
+        public float GetSkillDamageMultiplier(int slotIndex) =>
+            slotIndex == 0 ? 1f : state.GetHeroSkillMultiplier(0, slotIndex - 1);
 
         void ResolveView()
         {
@@ -200,16 +248,26 @@ namespace CoastalSanctuary.Runtime
             Keyboard keyboard = SanctuaryPlaytestCapture.Requested ? null : Keyboard.current;
             Mouse mouse = SanctuaryPlaytestCapture.Requested ? null : Mouse.current;
 
-            if (ActiveMode == GameScreenMode.Sit)
+            if (Time.timeScale <= 0f || (!Playing && ActiveMode != GameScreenMode.Sit))
             {
-                if (keyboard != null &&
-                    (keyboard.fKey.wasPressedThisFrame || keyboard.spaceKey.wasPressedThisFrame))
-                    TriggerSitToggle();
-
+                bufferedAction = -1;
                 return;
             }
 
-            if (!Playing) return;
+            if (Playing && (!BossDirector || !BossDirector.IsActive) && transform.position.y < -1.1f)
+            {
+                TeleportTo(lastSafeGroundPos + Vector3.up * .15f, transform.eulerAngles.y);
+                if (ui) ui.ShowNotice(state.Data.vietnamese ? "Đã quay về bến đá an toàn" : "Back on safe ground");
+                return;
+            }
+
+            if (keyboard != null && keyboard.fKey.wasPressedThisFrame && world &&
+                world.TryExecuteBestInteract(transform.position)) return;
+            if (ActiveMode == GameScreenMode.Sit)
+            {
+                if (keyboard != null && keyboard.spaceKey.wasPressedThisFrame) TriggerSitToggle();
+                return;
+            }
 
             if (hitstop > 0f)
             {
@@ -220,6 +278,7 @@ namespace CoastalSanctuary.Runtime
             for (int i = 0; i < SkillCooldowns.Length; i++)
                 SkillCooldowns[i] = Mathf.Max(0f, SkillCooldowns[i] - dt);
 
+            PotionCooldownRemaining = Mathf.Max(0f, PotionCooldownRemaining - dt);
             attackLock = Mathf.Max(0f, attackLock - dt);
             dashCooldown = Mathf.Max(0f, dashCooldown - dt);
             comboTimer = Mathf.Max(0f, comboTimer - dt);
@@ -231,9 +290,7 @@ namespace CoastalSanctuary.Runtime
             {
                 if (keyboard != null)
                 {
-                    if (keyboard.fKey.wasPressedThisFrame && !NearWarTable) TriggerSitToggle();
-
-                    if (!Playing) return;
+                    if (keyboard.hKey.wasPressedThisFrame) TryUsePotion();
 
                     if (keyboard.leftShiftKey.wasPressedThisFrame ||
                         keyboard.rightShiftKey.wasPressedThisFrame)
@@ -247,7 +304,9 @@ namespace CoastalSanctuary.Runtime
 
                 if ((keyboard != null && keyboard.kKey.wasPressedThisFrame) ||
                     (mouse != null && mouse.leftButton.wasPressedThisFrame &&
-                     (!EventSystem.current || !EventSystem.current.IsPointerOverGameObject())))
+                     (keyboard == null || (!keyboard.leftAltKey.isPressed && !keyboard.rightAltKey.isPressed)) &&
+                     (Cursor.lockState == CursorLockMode.Locked || !EventSystem.current ||
+                      !EventSystem.current.IsPointerOverGameObject())))
                     TriggerSkill(0);
 
                 FlushInput();
@@ -349,7 +408,8 @@ namespace CoastalSanctuary.Runtime
 
             verticalSpeed = Mathf.Max(verticalSpeed - Gravity * dt, -45f);
             float impactSpeed = verticalSpeed;
-            Vector3 stepTarget = transform.position + (planarVelocity + Vector3.up * verticalSpeed) * dt;
+            Vector3 beforeMove = transform.position;
+            Vector3 stepTarget = beforeMove + (planarVelocity + Vector3.up * verticalSpeed) * dt;
             if (BossDirector && BossDirector.IsActive) stepTarget = BossDirector.ClampToArena(stepTarget);
             CollisionFlags flags = controller.Move(stepTarget - transform.position);
 
@@ -362,6 +422,23 @@ namespace CoastalSanctuary.Runtime
 
             if (landed && verticalSpeed < 0f) verticalSpeed = -2f;
             wasGrounded = landed;
+
+            Vector3 position = transform.position;
+            if (landed && position.y >= .25f && Time.frameCount % 5 == 0 &&
+                (!BossDirector || !BossDirector.IsActive))
+                lastSafeGroundPos = position;
+
+            if (landed && moving && !dashing)
+            {
+                stride += Vector3.ProjectOnPlane(position - beforeMove, Vector3.up).magnitude;
+                float stepLength = sprinting ? 2.05f : 1.65f;
+                if (stride >= stepLength)
+                {
+                    stride %= stepLength;
+                    SanctuaryAudio.PlayFootstep(sprinting, Shader.GetGlobalFloat(WetnessId) > .45f);
+                }
+            }
+            else stride = 0f;
 
             landingOffset = Mathf.SmoothDamp(landingOffset, 0f, ref landingVelocity,
                 0.11f, Mathf.Infinity, dt);
@@ -397,7 +474,7 @@ namespace CoastalSanctuary.Runtime
             if (attackLock > 0f || hitstop > 0f || cooldown > 0f)
             {
                 bufferedAction = action;
-                bufferedUntil = Time.unscaledTime + InputBuffer;
+                bufferedUntil = Time.time + InputBuffer;
                 return false;
             }
 
@@ -408,7 +485,7 @@ namespace CoastalSanctuary.Runtime
         void FlushInput()
         {
             if (bufferedAction < 0) return;
-            if (Time.unscaledTime > bufferedUntil)
+            if (Time.time > bufferedUntil)
             {
                 bufferedAction = -1;
                 return;
@@ -611,6 +688,7 @@ namespace CoastalSanctuary.Runtime
         {
             Array.Clear(SkillCooldowns, 0, SkillCooldowns.Length);
             combo = 0;
+            PotionCooldownRemaining = 0f;
             dashTimer = dashCooldown = attackLock = comboTimer = aegisUntil = 0f;
             ClearEffects();
         }
@@ -723,10 +801,10 @@ namespace CoastalSanctuary.Runtime
                 (!TryTarget(out Vector3 foe) || Vector3.Dot(e.Direction, (foe - e.Origin).normalized) < -0.05f))
                 return;
 
-            bool critical = BossDirector.IsBossBroken || e.Slot != 0;
             bool hit = BossDirector.ApplyPlayerHit(e.Origin, e.Center, e.Radius, e.Damage, e.Slot,
                 e.Projectile || e.Slot == 2 || e.Slot == 4);
             if (!hit) return;
+            bool critical = BossDirector.LastHitCritical;
             SanctuaryAudio.PlayHit(critical);
             if (!BossDirector.IsActive || !CanAct) return;
 
@@ -736,7 +814,7 @@ namespace CoastalSanctuary.Runtime
                 preImpactScale = Time.timeScale;
                 Time.timeScale = preImpactScale * HitstopScale;
             }
-            hitstop = Mathf.Max(hitstop, e.Slot != 0 ? 0.070f : e.Slam ? 0.045f : 0.025f);
+            hitstop = Mathf.Max(hitstop, critical ? .08f : e.Slot != 0 ? .07f : e.Slam ? .045f : .025f);
         }
 
         void UpdateEffects(float dt)
@@ -773,6 +851,8 @@ namespace CoastalSanctuary.Runtime
 
         void OnEnable()
         {
+            state.OnStateChanged += RefreshCombatStats;
+            RefreshCombatStats();
             fx = new ElementalMesh(this);
         }
 
@@ -1165,7 +1245,7 @@ namespace CoastalSanctuary.Runtime
         public void TriggerSitToggle()
         {
             if (ActiveMode == GameScreenMode.Sit) SetMode(GameScreenMode.Play);
-            else if (CanAct && dashTimer <= 0f && hitstop <= 0f && attackLock <= 0f) SetMode(GameScreenMode.Sit);
+            else if (CanSit) SetMode(GameScreenMode.Sit);
         }
 
         public void TeleportTo(Vector3 pos, float yaw)
@@ -1189,7 +1269,7 @@ namespace CoastalSanctuary.Runtime
             if (enabledBefore) controller.enabled = true;
 
             planarVelocity = Vector3.zero;
-            verticalSpeed = turnVelocity = dashTimer = coyoteTimer = 0f;
+            verticalSpeed = turnVelocity = dashTimer = coyoteTimer = stride = 0f;
             landingOffset = landingVelocity = 0f;
             wasGrounded = false;
 
@@ -1203,8 +1283,13 @@ namespace CoastalSanctuary.Runtime
         {
             if (!Playing || PlayerHp <= 0f || amount <= 0f || !float.IsFinite(amount)) return;
 
-            if (Time.time < aegisUntil) amount *= 0.55f;
-            PlayerHp = Mathf.Max(0f, PlayerHp - amount);
+            float mitigated = amount * (100f / (100f + Mathf.Max(0f, Def) * .55f));
+            if (Time.time < aegisUntil) mitigated *= .55f;
+            LastDamageTaken = Mathf.Min(PlayerHp, Mathf.Max(1f, mitigated));
+            LastDamagedTime = Time.unscaledTime;
+            PlayerHp -= LastDamageTaken;
+            if (CameraRig) CameraRig.AddTrauma(Mathf.Clamp(.16f + 2.4f * LastDamageTaken / PlayerMaxHp, .16f, .85f));
+            SanctuaryAudio.PlayPlayerHurt();
 
             if (PlayerHp <= 0f)
             {
@@ -1213,6 +1298,31 @@ namespace CoastalSanctuary.Runtime
                 ClearEffects();
                 RefreshWeapon();
             }
+        }
+
+        public void Heal(float amount)
+        {
+            if (PlayerHp > 0f && amount > 0f && float.IsFinite(amount))
+                PlayerHp = Mathf.Min(PlayerMaxHp, PlayerHp + amount);
+        }
+
+        public bool TryUsePotion()
+        {
+            if (!CanAct) return false;
+            bool vi = state.Data.vietnamese;
+            if (PotionCooldownRemaining > 0f || PlayerHp >= PlayerMaxHp || !state.TryConsumePotion())
+            {
+                SanctuaryAudio.PlayError();
+                if (ui) ui.ShowNotice(PotionCooldownRemaining > 0f ? (vi ? "Bình đang hồi" : "Potion cooling down") :
+                    PlayerHp >= PlayerMaxHp ? (vi ? "Đã đầy máu" : "Health full") : (vi ? "Hết bình máu" : "No potions"));
+                return false;
+            }
+
+            PotionCooldownRemaining = PotionCooldownMax;
+            Heal(.45f * PlayerMaxHp);
+            SanctuaryAudio.PlayHeal();
+            if (ui) ui.ShowNotice(vi ? $"Đã hồi máu · Còn {state.Potions} bình" : $"Healed · {state.Potions} potions left");
+            return true;
         }
 
         public void HealFull()
@@ -1243,6 +1353,7 @@ namespace CoastalSanctuary.Runtime
 
         void OnDisable()
         {
+            if (state) state.OnStateChanged -= RefreshCombatStats;
             ClearEffects();
             fx?.Dispose();
             fx = null;

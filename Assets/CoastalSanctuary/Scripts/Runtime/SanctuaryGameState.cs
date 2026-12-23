@@ -142,6 +142,7 @@ namespace CoastalSanctuary.Runtime
 
         public int coins = 180;
         public int shards = 6;
+        public int potions = 2;
         public int xp;
         public int accountLevel = 1;
 
@@ -153,6 +154,7 @@ namespace CoastalSanctuary.Runtime
 
         public int[] upgrades = new int[2];
         public int[] constellations = new int[SanctuaryGameState.HeroCount];
+        public int constellationLevel;
 
         public List<string> ownedRelics = new();
         public List<string> claimedQuests = new();
@@ -171,6 +173,8 @@ namespace CoastalSanctuary.Runtime
 
         public bool vietnamese = true;
         public bool freeLookCamera = true;
+        public float cameraSensitivity = 1f;
+        public float shakeStrength = 0.75f;
         public int qualityPreset = 2;
         public float volume = 0.8f;
         public bool reducedMotion;
@@ -271,6 +275,15 @@ namespace CoastalSanctuary.Runtime
         public float lifesteal, cdr;
     }
 
+    public struct BattleSummaryData
+    {
+        public bool hasPendingSummary, isVictory;
+        public string stageId, stageTitle;
+        public int stars, maxCombo;
+        public float totalDamageDealt, durationSec, remainingHpRatio;
+        public int goldEarned, soulStonesEarned, dustEarned, potionsEarned;
+    }
+
     [Serializable]
     public class CommissionDef
     {
@@ -301,6 +314,7 @@ namespace CoastalSanctuary.Runtime
         public int costCoins, costShards;
         public bool isRelic;
         public int atkBonus, hpBonus;
+        public int dustBonus, soulBonus, potionBonus;
 
         public ShopItemDef(
             string id, string nameEn, string nameVi,
@@ -333,13 +347,14 @@ namespace CoastalSanctuary.Runtime
     [DefaultExecutionOrder(-1000)]
     public class SanctuaryGameState : MonoBehaviour
     {
-        public const int CurrentSchemaVersion = 3;
+        public const int CurrentSchemaVersion = 4;
 
         public const int HeroCount = 1;
         public const int LandmarkCount = 8;
         public const int CafeLandmarkIndex = 2;
         public const int MaxWeaponRank = 5;
         public const int MaxConstellation = 6;
+        public const int MaxPotions = 9;
         public const int MaxARLevel = 60;
 
         public const int ChapterCount = 3;
@@ -370,6 +385,36 @@ namespace CoastalSanctuary.Runtime
 
         public SaveData Data { get; private set; } = new();
         public SaveData data => Data;
+        public BattleSummaryData BattleSummary { get; private set; }
+
+        public int Potions
+        {
+            get => Data.potions;
+            set => SetSaved(ref Data.potions, Mathf.Clamp(value, 0, MaxPotions));
+        }
+
+        public float CameraSensitivity
+        {
+            get => Data.cameraSensitivity;
+            set => SetSaved(ref Data.cameraSensitivity, ClampSensitivity(value));
+        }
+
+        public float ShakeStrength
+        {
+            get => Data.shakeStrength;
+            set => SetSaved(ref Data.shakeStrength, ClampShake(value));
+        }
+
+        public int ConstellationLevel
+        {
+            get => Data.constellationLevel;
+            set
+            {
+                int level = Mathf.Clamp(value, 0, MaxConstellation);
+                Data.constellations[0] = level;
+                SetSaved(ref Data.constellationLevel, level);
+            }
+        }
 
         public HeroMeta[] Heroes { get; } = CreateHeroes();
         public CommissionDef[] Commissions { get; } = CreateCommissions();
@@ -429,7 +474,7 @@ namespace CoastalSanctuary.Runtime
 
         private static readonly string[] StageNamesVi =
         {
-            "Hồ Gương",
+            "Bến Đèn Lồng",
             "Bến Đèn",
             "Rạn San Hô",
             "Đảo Sương Lam",
@@ -442,7 +487,7 @@ namespace CoastalSanctuary.Runtime
 
         private static readonly string[] StageNamesEn =
         {
-            "Mirror Lake",
+            "Lantern Quay",
             "Lantern Harbor",
             "Coral Reef",
             "Frostmist Island",
@@ -645,7 +690,7 @@ namespace CoastalSanctuary.Runtime
                     "Vương Miện Tinh Tú", "Phá Nhật Thực", "Thiên Khung Vô Tận"
                 },
                 baseHp = 1280, baseAtk = 105, baseDef = 78,
-                baseCrit = 10f, baseCritDmg = 65f
+                baseCrit = 10f, baseCritDmg = 55f
             }
         };
 
@@ -684,6 +729,20 @@ namespace CoastalSanctuary.Runtime
 
         private static ShopItemDef[] CreateShopItems() => new[]
         {
+            new ShopItemDef("runeDust", "Rune Dust Crate", "Hộp Bụi Ngọc",
+                "+25 Rune Dust", "+25 Bụi Ngọc", 100, 0, false) { dustBonus = 25 },
+
+            new ShopItemDef("soulStones", "Hero Soul Stones", "Đá Hồn Anh Hùng",
+                "+4 Soul Stones", "+4 Đá Hồn", 120, 0, false) { soulBonus = 4 },
+
+            new ShopItemDef("astralCrystal", "Astral Crystal", "Tinh Thạch Tinh Tú",
+                "+25 Rune Dust · +2 Soul Stones", "+25 Bụi Ngọc · +2 Đá Hồn",
+                160, 0, false) { dustBonus = 25, soulBonus = 2 },
+
+            new ShopItemDef("vitalityElixir", "Vitality Elixir", "Bình Hồi Sinh Lực",
+                "+1 Potion · Restores 45% HP", "+1 Bình · Hồi 45% HP",
+                60, 0, false) { potionBonus = 1 },
+
             new ShopItemDef("tidePearl", "Tide Pearl", "Ngọc Thủy Triều",
                 "+120 HP for Roxie.", "+120 HP cho Roxie.",
                 140, 0, true, 0, 120),
@@ -707,9 +766,6 @@ namespace CoastalSanctuary.Runtime
             new ShopItemDef("moonJade", "Moon Jade", "Nguyệt Ngọc",
                 "+15 ATK and +250 HP.", "+15 tấn công và +250 HP.",
                 360, 4, true, 15, 250),
-
-            new ShopItemDef("starShard", "Star Shard", "Mảnh Sao",
-                "Obtain 1 star shard.", "Nhận 1 mảnh sao.", 75, 0, false),
 
             new ShopItemDef("adventureJournal", "Adventure Journal", "Nhật Ký Phiêu Lưu",
                 "Gain 100 adventure XP.", "Nhận 100 kinh nghiệm phiêu lưu.",
@@ -812,7 +868,7 @@ namespace CoastalSanctuary.Runtime
                 GameModeType.DemonTower =>
                     Data.vietnamese ? "Tháp Ma" : "Demon Tower",
                 GameModeType.Arena =>
-                    Data.vietnamese ? "Đấu Trường 2v2" : "Arena 2v2",
+                    Data.vietnamese ? "Quyết Đấu 1v1" : "Duel 1v1",
                 GameModeType.DailyTrial =>
                     Data.vietnamese ? "Thử Thách Ngày" : "Daily Trial",
                 _ => string.Empty
@@ -934,6 +990,22 @@ namespace CoastalSanctuary.Runtime
                 previousIndex / StagesPerChapter + 1,
                 previousIndex % StagesPerChapter + 1,
                 difficulty) > 0;
+        }
+
+        public void RecordBattleSummary(BattleSummaryData summary)
+        {
+            summary.hasPendingSummary = true;
+            summary.stars = summary.isVictory ? Mathf.Clamp(summary.stars, 1, MaxStageStars) : 0;
+            summary.remainingHpRatio = Mathf.Clamp01(summary.remainingHpRatio);
+            BattleSummary = summary;
+            OnStateChanged?.Invoke();
+        }
+
+        public void ClearPendingBattleSummary()
+        {
+            if (!BattleSummary.hasPendingSummary) return;
+            BattleSummary = default;
+            OnStateChanged?.Invoke();
         }
 
         public void BeginCampaignRun()
@@ -1398,13 +1470,12 @@ namespace CoastalSanctuary.Runtime
             HeroProgressData progress = Data.heroes[heroIndex];
 
             int rank = Data.upgrades[(int)hero.role];
-            int constellation = Data.constellations[heroIndex];
+            float constellationBonus = 1f + ConstellationLevel * 0.04f;
 
             float growth =
                 1f +
                 (GetARLevel() - 1) * 0.035f +
-                (progress.level - 1) * 0.045f +
-                constellation * 0.05f;
+                (progress.level - 1) * 0.045f;
 
             float ascension = 1f + (progress.stars - 1) * 0.15f;
 
@@ -1443,7 +1514,6 @@ namespace CoastalSanctuary.Runtime
 
             float critRate =
                 hero.baseCrit +
-                constellation * 2f +
                 (progress.stars - 1) +
                 GetEquipmentBonus(EquipmentSlot.Ring) +
                 GetRuneBonus(RuneStat.CRIT);
@@ -1454,8 +1524,8 @@ namespace CoastalSanctuary.Runtime
             critRate += 8f;
 
             return (
-                Mathf.Max(1, Mathf.RoundToInt(hp)),
-                Mathf.Max(1, Mathf.RoundToInt(atk)),
+                Mathf.Max(1, Mathf.RoundToInt(hp * constellationBonus)),
+                Mathf.Max(1, Mathf.RoundToInt(atk * constellationBonus)),
                 Mathf.Max(0, Mathf.RoundToInt(def)),
                 Mathf.Clamp(critRate, 0f, 100f),
                 Mathf.Clamp(lifesteal, 0f, 50f),
@@ -1467,7 +1537,6 @@ namespace CoastalSanctuary.Runtime
         {
             var combat = GetHeroCombatStats(heroIndex);
             HeroMeta hero = Heroes[heroIndex];
-            int constellation = Data.constellations[heroIndex];
 
             var labels = new List<string>(6);
 
@@ -1483,10 +1552,9 @@ namespace CoastalSanctuary.Runtime
                 atk = combat.atk,
                 def = combat.def,
                 critRate = Mathf.RoundToInt(combat.critRate),
-                critDmg = Mathf.RoundToInt(hero.baseCritDmg) +
-                    constellation * 5,
-                energy = 100 + constellation * 5,
-                constCount = constellation,
+                critDmg = Mathf.RoundToInt(hero.baseCritDmg),
+                energy = 100,
+                constCount = ConstellationLevel,
                 lifesteal = combat.lifesteal,
                 cdr = combat.cdr,
                 relicLabel = labels.Count > 0
@@ -1545,7 +1613,9 @@ namespace CoastalSanctuary.Runtime
                 (item.isRelic && Data.ownedRelics.Contains(id)))
                 return false;
 
-            if (id == "starShard" && Data.shards == int.MaxValue)
+            if (item.potionBonus > MaxPotions - Potions ||
+                item.dustBonus > int.MaxValue - Data.runeDust ||
+                item.soulBonus > int.MaxValue - Data.soulStones)
                 return false;
 
             if (id == "adventureJournal" && GetARLevel() >= MaxARLevel)
@@ -1556,11 +1626,12 @@ namespace CoastalSanctuary.Runtime
 
             if (item.isRelic)
                 Data.ownedRelics.Add(id);
-            else if (id == "starShard")
-                Grant(0, 1, 0);
-            else
+            else if (id == "adventureJournal")
                 Grant(0, 0, 100);
 
+            Data.runeDust += item.dustBonus;
+            Data.soulStones += item.soulBonus;
+            Data.potions += item.potionBonus;
             Commit();
             return true;
         }
@@ -1672,27 +1743,35 @@ namespace CoastalSanctuary.Runtime
             return true;
         }
 
-        public int GetConstellationCost(int heroIndex)
-        {
-            if (!ValidHero(heroIndex))
-                return 0;
+        public int GetConstellationUnlockCost(int nextLevel) =>
+            nextLevel >= 1 && nextLevel <= MaxConstellation
+                ? ConstellationCosts[nextLevel - 1] : 0;
 
-            int rank = Data.constellations[heroIndex];
+        public int GetConstellationCost(int heroIndex) =>
+            ValidHero(heroIndex) ? GetConstellationUnlockCost(ConstellationLevel + 1) : 0;
 
-            return (uint)rank < MaxConstellation
-                ? ConstellationCosts[rank]
-                : 0;
-        }
-
-        public bool UnlockConstellation(int heroIndex)
+        public bool UnlockConstellation(int heroIndex = 0)
         {
             int cost = GetConstellationCost(heroIndex);
 
-            if (cost <= 0 || !Spend(0, cost))
+            if (cost <= 0 || Data.soulStones < cost)
                 return false;
 
-            Data.constellations[heroIndex]++;
-            Commit();
+            Data.soulStones -= cost;
+            ConstellationLevel++;
+            return true;
+        }
+
+        public void AddPotions(int amount)
+        {
+            if (amount > 0)
+                Potions = AddSafe(Potions, amount);
+        }
+
+        public bool TryConsumePotion()
+        {
+            if (Potions <= 0) return false;
+            Potions--;
             return true;
         }
 
@@ -1731,9 +1810,22 @@ namespace CoastalSanctuary.Runtime
         {
             Normalize(Data);
 
-            AudioListener.volume = Data.volume;
+            SanctuaryAudio.SetVolume(Data.volume);
             Commit();
         }
+
+        private void SetSaved<T>(ref T field, T value) where T : IEquatable<T>
+        {
+            if (field.Equals(value)) return;
+            field = value;
+            Commit();
+        }
+
+        private static float ClampSensitivity(float value) =>
+            float.IsFinite(value) ? Mathf.Clamp(value, 0.25f, 2.5f) : 1f;
+
+        private static float ClampShake(float value) =>
+            float.IsFinite(value) ? Mathf.Clamp01(value) : 0.75f;
 
         private void Commit()
         {
@@ -1749,6 +1841,9 @@ namespace CoastalSanctuary.Runtime
 
             state.coins = Mathf.Max(0, state.coins);
             state.shards = Mathf.Max(0, state.shards);
+            state.potions = Mathf.Clamp(state.potions, 0, MaxPotions);
+            state.cameraSensitivity = ClampSensitivity(state.cameraSensitivity);
+            state.shakeStrength = ClampShake(state.shakeStrength);
             state.xp = Mathf.Max(0, state.xp);
             state.accountLevel = CalculateAccountLevel(state.xp);
 
@@ -1862,11 +1957,8 @@ namespace CoastalSanctuary.Runtime
             for (int i = 0; i < state.upgrades.Length; i++)
                 state.upgrades[i] = Mathf.Clamp(state.upgrades[i], 0, MaxWeaponRank);
 
-            for (int i = 0; i < HeroCount; i++)
-            {
-                state.constellations[i] = Mathf.Clamp(
-                    state.constellations[i], 0, MaxConstellation);
-            }
+            state.constellationLevel = Mathf.Clamp(state.constellationLevel, 0, MaxConstellation);
+            state.constellations[0] = state.constellationLevel;
 
             NormalizeEquipment(state);
             NormalizeRunes(state);
@@ -2046,8 +2138,11 @@ namespace CoastalSanctuary.Runtime
 
                 migrated = header.schemaVersion < CurrentSchemaVersion;
 
-                if (migrated)
+                if (header.schemaVersion < 3)
                     MigrateLegacy(loaded, json);
+
+                if (migrated && loaded.constellations != null && loaded.constellations.Length > 0)
+                    loaded.constellationLevel = loaded.constellations[0];
 
                 Normalize(loaded);
                 state = loaded;
@@ -2080,6 +2175,7 @@ namespace CoastalSanctuary.Runtime
 
         public void Load()
         {
+            BattleSummary = default;
             // WHY: Captures need the starting quest and must never migrate or overwrite a player's save.
             if (SanctuaryPlaytestCapture.Requested)
             {
@@ -2087,7 +2183,7 @@ namespace CoastalSanctuary.Runtime
                 Data = new SaveData();
                 Normalize(Data);
                 ApplyDailyReset(Data);
-                AudioListener.volume = Data.volume;
+                SanctuaryAudio.SetVolume(Data.volume);
                 if (initialized) OnStateChanged?.Invoke();
                 return;
             }
@@ -2174,7 +2270,7 @@ namespace CoastalSanctuary.Runtime
                     Save();
             }
 
-            AudioListener.volume = Data.volume;
+            SanctuaryAudio.SetVolume(Data.volume);
 
             if (initialized)
                 OnStateChanged?.Invoke();

@@ -308,6 +308,11 @@ namespace CoastalSanctuary.Runtime
                 Frame(hero + side * 4.25f + forward * 2.35f + Vector3.up * .83f, hero + Vector3.up * 1.59f, 50f);
                 Cast(4);
             });
+            Add("15-v24-victory-summary-ui.png", 10, () =>
+            {
+                HudVisible(true);
+                ui.OpenModalForPreview("victory");
+            });
         }
 
         void FrameFight(float lateral, float depth, float height, float aim, float fov)

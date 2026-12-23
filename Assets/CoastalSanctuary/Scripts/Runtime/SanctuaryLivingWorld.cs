@@ -1,15 +1,10 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
 
 namespace CoastalSanctuary.Runtime
 {
-    // Living-world layer: soaring coastal seagulls, lantern fireflies, sakura petals,
-    // 2 interactive Sanctuary NPCs,
-    // 3 interactive Treasure Chests, and the rotating Legendary Starblade Forge shrine.
     [DisallowMultipleComponent]
     public sealed class SanctuaryLivingWorld : MonoBehaviour
     {
@@ -48,7 +43,10 @@ namespace CoastalSanctuary.Runtime
 
         private readonly List<Gull> gulls = new();
         private readonly List<ChestSlot> chests = new();
-        private readonly List<Transform> npcs = new();
+        private enum Interaction { None, Chest, Cafe, Forge, Rest, Stand, Gate, Quay, Crown }
+        private GenshinCombatController combat;
+        private Transform cafe, forge;
+        private int lastInteractionFrame = -1;
         private Transform starbladePivot;
         private ParticleSystem fireflies;
         private ParticleSystem petals;
@@ -63,11 +61,9 @@ namespace CoastalSanctuary.Runtime
 
         private void Start()
         {
-            if (!PlayerTransform)
-            {
-                var combat = FindFirstObjectByType<GenshinCombatController>();
-                if (combat) PlayerTransform = combat.transform;
-            }
+            combat = PlayerTransform ? PlayerTransform.GetComponent<GenshinCombatController>()
+                : FindFirstObjectByType<GenshinCombatController>();
+            if (combat) PlayerTransform = combat.transform;
             if (!UIManager) UIManager = FindFirstObjectByType<GenshinUIManager>();
 
             CreateSharedMaterials();
@@ -337,11 +333,16 @@ namespace CoastalSanctuary.Runtime
             Transform parent = new GameObject("SanctuaryNPCs").transform;
             parent.SetParent(transform, false);
 
-            SpawnNpc(parent, CafeNpcModel, "NPC_CafeHost", new Vector3(8.2f, 0f, -4.6f), -135f, glowGoldMat);
-            SpawnNpc(parent, ForgeNpcModel, "NPC_ForgeMaster", new Vector3(-9.2f, 0f, -4.4f), 125f, glowSapphireMat);
+            var weather = combat ? combat.WeatherManager : null;
+            Vector3 cafePos = weather && weather.TryGetLandmark("CafePergola", out var host)
+                ? host.position : new Vector3(8.2f, 0f, -4.6f);
+            Vector3 forgePos = weather && weather.TryGetLandmark("ArtisanForge", out var smith)
+                ? smith.position : new Vector3(-9.2f, 0f, -4.4f);
+            cafe = SpawnNpc(parent, CafeNpcModel, "NPC_CafeHost", cafePos, -135f);
+            forge = SpawnNpc(parent, ForgeNpcModel, "NPC_ForgeMaster", forgePos, 125f);
         }
 
-        private void SpawnNpc(Transform parent, GameObject prefab, string name, Vector3 pos, float yaw, Material ringMat)
+        private Transform SpawnNpc(Transform parent, GameObject prefab, string name, Vector3 pos, float yaw)
         {
             var root = new GameObject(name).transform;
             root.SetParent(parent, false);
@@ -362,35 +363,7 @@ namespace CoastalSanctuary.Runtime
                 }
             }
 
-            else
-            {
-                var stand = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                stand.name = "Sanctuary Beacon";
-                stand.transform.SetParent(root, false);
-                stand.transform.localPosition = Vector3.up * 0.45f;
-                stand.transform.localScale = new Vector3(0.4f, 0.45f, 0.4f);
-                stand.GetComponent<Renderer>().sharedMaterial = bronze;
-                Destroy(stand.GetComponent<Collider>());
-            }
-
-            var ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder).transform;
-            ring.SetParent(root, false);
-            ring.localPosition = new Vector3(0f, 0.035f, 0f);
-            ring.localScale = new Vector3(1.5f, 0.02f, 1.5f);
-            ring.GetComponent<Renderer>().sharedMaterial = ringMat;
-            ring.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-            Destroy(ring.GetComponent<Collider>());
-
-            var marker = GameObject.CreatePrimitive(PrimitiveType.Cube).transform;
-            marker.SetParent(root, false);
-            marker.localPosition = new Vector3(0f, 2.25f, 0f);
-            marker.localRotation = Quaternion.Euler(45f, 45f, 0f);
-            marker.localScale = new Vector3(0.22f, 0.22f, 0.22f);
-            marker.GetComponent<Renderer>().sharedMaterial = ringMat;
-            marker.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-            Destroy(marker.GetComponent<Collider>());
-
-            npcs.Add(root);
+            return root;
         }
 
         private void BuildStarbladeShrine()
@@ -495,32 +468,93 @@ namespace CoastalSanctuary.Runtime
                 starbladePivot.localRotation = Quaternion.Euler(0f, t * 28f, 0f);
                 starbladePivot.localPosition = new Vector3(0f, 0.98f + Mathf.Sin(t * 2.1f) * 0.08f, 0f);
             }
+        }
 
-            for (int i = 0; i < npcs.Count; i++)
+        private Interaction Resolve(Vector3 playerPos, out ChestSlot chest, out float distance)
+        {
+            chest = null;
+            distance = float.PositiveInfinity;
+            if (!combat || !State || Time.timeScale <= 0f || combat.PlayerHp <= 0f) return Interaction.None;
+            var boss = combat.BossDirector;
+            if (boss && boss.IsActive) return Interaction.None;
+            if (combat.ActiveMode == GameScreenMode.Sit)
             {
-                Transform marker = npcs[i].childCount >= 3 ? npcs[i].GetChild(npcs[i].childCount - 1) : null;
-                if (marker)
-                {
-                    marker.localPosition = new Vector3(0f, 2.25f + Mathf.Sin(t * 2.6f + i) * 0.1f, 0f);
-                    marker.localRotation = Quaternion.Euler(45f, t * 55f, 0f);
-                }
+                distance = 0f;
+                return Interaction.Stand;
+            }
+            if (combat.ActiveMode != GameScreenMode.Play) return Interaction.None;
+
+            Interaction best = Interaction.None;
+            ChestSlot selected = null;
+            float closest = float.PositiveInfinity;
+            void Consider(Interaction kind, Vector3 position, float radius, ChestSlot candidate = null)
+            {
+                float d = (playerPos - position).sqrMagnitude;
+                if (d > radius * radius || d >= closest) return;
+                best = kind;
+                selected = candidate;
+                closest = d;
             }
 
-            if (Time.timeScale <= 0f || (UIManager && UIManager.Combat && UIManager.Combat.ActiveMode != GameScreenMode.Play)) return;
-            var k = Keyboard.current;
-            if (!PlayerTransform || k == null || !k.fKey.wasPressedThisFrame || State == null)
-                return;
-
-            for (int i = 0; i < chests.Count; i++)
+            foreach (var slot in chests)
             {
-                ChestSlot c = chests[i];
-                if (c.opened) continue;
-                if (Vector3.Distance(PlayerTransform.position, c.root.position) <= 3.2f)
-                {
-                    c.opened = true;
+                if (slot.opened || !slot.root || !slot.root.gameObject.activeInHierarchy) continue;
+                Consider(Interaction.Chest, slot.root.position, 3.2f, slot);
+            }
+            if (UIManager && UIManager.isActiveAndEnabled)
+            {
+                if (cafe) Consider(Interaction.Cafe, cafe.position, 3.8f);
+                if (forge) Consider(Interaction.Forge, forge.position, 3.8f);
+                if (starbladePivot) Consider(Interaction.Forge, starbladePivot.parent.position, 2.4f);
+                Consider(Interaction.Gate, combat.WarTablePosition, GenshinCombatController.WarTableRange);
+            }
+            if (combat.CanSit && combat.SitAnchors != null)
+                foreach (var seat in combat.SitAnchors)
+                    if (seat && seat.gameObject.activeInHierarchy)
+                        Consider(Interaction.Rest, seat.position, combat.BenchInteractionRange);
+            if (boss && boss.TryGetBeaconPosition(GameModeType.Campaign, out var quay))
+                Consider(Interaction.Quay, quay, CampaignBossDirector.BeaconRadius);
+            if (boss && boss.TryGetBeaconPosition(GameModeType.WorldBoss, out var crown))
+                Consider(Interaction.Crown, crown, CampaignBossDirector.BeaconRadius);
+
+            chest = selected;
+            distance = Mathf.Sqrt(closest);
+            return best;
+        }
+
+        public bool TryGetBestInteract(Vector3 playerPos, out string keyLabel, out string actionLabel, out float distance)
+        {
+            var kind = Resolve(playerPos, out _, out distance);
+            keyLabel = kind == Interaction.None ? "" : "F";
+            bool vi = State && State.Data.vietnamese;
+            actionLabel = kind switch
+            {
+                Interaction.Chest => vi ? "Mở Rương" : "Open Chest",
+                Interaction.Cafe => vi ? "Quán Cà Phê" : "Café",
+                Interaction.Forge => vi ? "Vào Lò Rèn" : "Visit Forge",
+                Interaction.Rest => vi ? "Ngồi nghỉ" : "Rest",
+                Interaction.Stand => vi ? "Đứng dậy" : "Stand up",
+                Interaction.Gate => vi ? "Cổng Tinh Tú" : "Arena Gate",
+                Interaction.Quay => vi ? "Bến Đèn Lồng" : "Start Lantern Quay",
+                Interaction.Crown => vi ? "Khiêu chiến 2204" : "Challenge 2204",
+                _ => ""
+            };
+            return kind != Interaction.None;
+        }
+
+        public bool TryExecuteBestInteract(Vector3 playerPos)
+        {
+            if (lastInteractionFrame == Time.frameCount) return false;
+            var kind = Resolve(playerPos, out var chest, out _);
+            if (kind == Interaction.None) return false;
+            lastInteractionFrame = Time.frameCount;
+            switch (kind)
+            {
+                case Interaction.Chest:
+                    chest.opened = true;
+                    chest.aura.gameObject.SetActive(false);
                     SanctuaryAudio.PlayChestOpen();
-                    c.aura.gameObject.SetActive(false);
-                    State.Data.ownedRelics.Add(c.id);
+                    State.Data.ownedRelics.Add(chest.id);
                     State.Data.coins += 120;
                     State.Data.runeDust += 15;
                     State.Data.soulStones += 3;
@@ -528,18 +562,24 @@ namespace CoastalSanctuary.Runtime
                     if (UIManager) UIManager.ShowNotice(State.Data.vietnamese
                         ? "Mở rương! +120 Vàng · +15 Bụi Ngọc · +3 Đá Hồn"
                         : "Chest opened! +120 Gold · +15 Dust · +3 Souls");
-                    return;
-                }
+                    break;
+                case Interaction.Rest:
+                case Interaction.Stand:
+                    combat.TriggerSitToggle();
+                    break;
+                case Interaction.Quay:
+                case Interaction.Crown:
+                    return combat.BossDirector.TryStartBeacon(kind == Interaction.Quay
+                        ? GameModeType.Campaign : GameModeType.WorldBoss);
+                case Interaction.Cafe:
+                case Interaction.Forge:
+                case Interaction.Gate:
+                    if (kind == Interaction.Cafe) State.RecordLandmarkVisited(SanctuaryGameState.CafeLandmarkIndex);
+                    UIManager.OpenWorldMenu(kind == Interaction.Gate ? GameScreenMode.Campaign : GameScreenMode.Shop,
+                        kind == Interaction.Forge);
+                    break;
             }
-
-            for (int i = 0; i < npcs.Count; i++)
-            {
-                if (Vector3.Distance(PlayerTransform.position, npcs[i].position) <= 3.8f)
-                {
-                    if (UIManager) UIManager.OpenModalForPreview("shop");
-                    return;
-                }
-            }
+            return true;
         }
     }
 }
