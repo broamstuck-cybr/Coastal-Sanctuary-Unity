@@ -18,6 +18,7 @@ namespace CoastalSanctuary.Editor
         public const string BodySdfPath = FontsDir + "/CoastalBody_SDF.asset";
         public const string MinimapDir = "Assets/CoastalSanctuary/Art/UI/Minimap";
         public const string MinimapPath = MinimapDir + "/sanctuary_minimap_topdown.png";
+        private const int MinimapSize = 2048;
         public static readonly Vector2 MinimapCenter = new Vector2(0f, -18f);
         public const float MinimapHalfExtent = 72f;
 
@@ -113,6 +114,42 @@ namespace CoastalSanctuary.Editor
 
             Directory.CreateDirectory(MinimapDir);
 
+            bool headless = SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
+            bool preserve = File.Exists(MinimapPath) &&
+                (headless || new FileInfo(MinimapPath).Length > 1024 * 1024);
+            if (!preserve)
+            {
+                if (headless)
+                    throw new FileNotFoundException("Headless import requires an existing minimap.", MinimapPath);
+                RenderTopDownMinimap(weather, playerRoot);
+            }
+
+            AssetDatabase.ImportAsset(MinimapPath, ImportAssetOptions.ForceSynchronousImport);
+            var importer = AssetImporter.GetAtPath(MinimapPath) as TextureImporter;
+            if (!importer)
+                throw new InvalidOperationException("Missing minimap importer for " + MinimapPath);
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single;
+            importer.alphaIsTransparency = false;
+            importer.sRGBTexture = true;
+            importer.mipmapEnabled = false;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.maxTextureSize = MinimapSize;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.SaveAndReimport();
+
+            ui.MinimapMapTexture = AssetDatabase.LoadAssetAtPath<Sprite>(MinimapPath);
+            if (!ui.MinimapMapTexture)
+                throw new InvalidOperationException("Could not load minimap sprite " + MinimapPath);
+            ui.MinimapWorldCenter = MinimapCenter;
+            ui.MinimapHalfExtent = MinimapHalfExtent;
+            EditorUtility.SetDirty(ui);
+            Debug.Log("[UiAssetBaker] Imported top-down minimap: " + MinimapPath);
+        }
+
+        private static void RenderTopDownMinimap(SanctuaryWeatherManager weather, GameObject playerRoot)
+        {
             int prevWeather = weather ? weather.WeatherIndex : 0;
             float prevTime = weather ? weather.TimeOfDay : SanctuaryWeatherManager.PlazaHour;
             bool prevPlayerActive = playerRoot && playerRoot.activeSelf;
@@ -126,7 +163,7 @@ namespace CoastalSanctuary.Editor
                 weather.ApplyPreview();
             }
 
-            const int size = 2048;
+            const int size = MinimapSize;
             var hdrRt = new RenderTexture(size, size, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear)
             {
                 filterMode = FilterMode.Bilinear,
@@ -206,28 +243,6 @@ namespace CoastalSanctuary.Editor
                     weather.ApplyPreview();
                 }
             }
-
-            AssetDatabase.ImportAsset(MinimapPath, ImportAssetOptions.ForceSynchronousImport);
-            var importer = AssetImporter.GetAtPath(MinimapPath) as TextureImporter;
-            if (importer != null)
-            {
-                importer.textureType = TextureImporterType.Sprite;
-                importer.spriteImportMode = SpriteImportMode.Single;
-                importer.alphaIsTransparency = false;
-                importer.sRGBTexture = true;
-                importer.mipmapEnabled = false;
-                importer.filterMode = FilterMode.Bilinear;
-                importer.wrapMode = TextureWrapMode.Clamp;
-                importer.maxTextureSize = size;
-                importer.textureCompression = TextureImporterCompression.Uncompressed;
-                importer.SaveAndReimport();
-            }
-
-            ui.MinimapMapTexture = AssetDatabase.LoadAssetAtPath<Sprite>(MinimapPath);
-            ui.MinimapWorldCenter = MinimapCenter;
-            ui.MinimapHalfExtent = MinimapHalfExtent;
-            EditorUtility.SetDirty(ui);
-            Debug.Log("[UiAssetBaker] Baked top-down minimap: " + MinimapPath);
         }
 
         // WHY: Lift deep HDR shadows into crisp Genshin-style slate-teal water & warm stone contours.

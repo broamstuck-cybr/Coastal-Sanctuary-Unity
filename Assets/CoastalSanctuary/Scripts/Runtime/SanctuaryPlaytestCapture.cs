@@ -216,8 +216,16 @@ namespace CoastalSanctuary.Runtime
             });
             Add("02b-afterlight-cafe-railing-closeup.png", 12, () =>
                 Frame(new Vector3(11.95f, 3.15f, 5.7f), new Vector3(17.5f, 3.65f, 2.8f), 42f));
+            Add("02c-v25-lantern-glass-closeup.png", 16, () =>
+            {
+                weather.SetTime(18.5f);
+                Frame(new Vector3(16.97f, 2.445f, .37f), new Vector3(17.96f, 2.505f, .12f), 32f);
+            });
             Add("03-afterlight-coastal-vista.png", 12, () =>
-                Frame(new Vector3(0f, 59f, -110f), new Vector3(0f, 1f, -43f), 60f));
+            {
+                weather.SetTime(17.55f);
+                Frame(new Vector3(0f, 59f, -110f), new Vector3(0f, 1f, -43f), 60f);
+            });
             Add("16-v21-rift-gate-closeup.png", 14, () =>
                 Frame(new Vector3(0f, 7.6f, 6.2f), GateFocus, 46f));
             Add("09-afterlight-rain-wet.png", 42, () =>
@@ -245,6 +253,12 @@ namespace CoastalSanctuary.Runtime
                 var hero = combat.HeroModels[0].transform;
                 var focus = heroHead ? heroHead.position : hero.position + Vector3.up * 1.48f;
                 Frame(focus + HeroFront() * 1.05f + hero.right * .11f + Vector3.up * .05f, focus, 32f);
+            });
+            Add("17b-v25-roxie-back-3q.png", 12, () =>
+            {
+                var focus = combat.HeroModels[0].transform.position + Vector3.up * .88f;
+                var rearLeft = Quaternion.AngleAxis(35f, Vector3.up) * -HeroFront();
+                Frame(focus + rearLeft * 2.6f + Vector3.up * .16f, focus, 44f);
             });
             Add("06-playmode-los1-modes-ui.png", 10, () =>
             {

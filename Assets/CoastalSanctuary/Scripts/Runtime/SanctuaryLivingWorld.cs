@@ -47,6 +47,7 @@ namespace CoastalSanctuary.Runtime
         private GenshinCombatController combat;
         private Transform cafe, forge;
         private int lastInteractionFrame = -1;
+        private float nextDiscoveryTime;
         private Transform starbladePivot;
         private ParticleSystem fireflies;
         private ParticleSystem petals;
@@ -443,6 +444,12 @@ namespace CoastalSanctuary.Runtime
         private void Update()
         {
             float t = Time.time;
+            if (t >= nextDiscoveryTime && combat && combat.ActiveMode == GameScreenMode.Play &&
+                combat.PlayerHp > 0f && Time.timeScale > 0f)
+            {
+                nextDiscoveryTime = t + 0.25f;
+                DiscoverNearby(combat.transform.position);
+            }
 
             for (int i = 0; i < gulls.Count; i++)
             {
@@ -467,6 +474,22 @@ namespace CoastalSanctuary.Runtime
             {
                 starbladePivot.localRotation = Quaternion.Euler(0f, t * 28f, 0f);
                 starbladePivot.localPosition = new Vector3(0f, 0.98f + Mathf.Sin(t * 2.1f) * 0.08f, 0f);
+            }
+        }
+
+        private void DiscoverNearby(Vector3 playerPos)
+        {
+            var weather = combat.WeatherManager;
+            if (!weather || weather.Landmarks == null || !State ||
+                State.Data.foundLandmarks.Count >= SanctuaryGameState.LandmarkCount) return;
+
+            foreach (var point in weather.Landmarks)
+            {
+                // WHY: The arena beacons stand 11.5 m from the deck centers.
+                float radius = point.id is "LanternQuay" or "OffshoreBossArena"
+                    ? 14f : GenshinCombatController.WarTableRange;
+                if ((point.position - playerPos).sqrMagnitude <= radius * radius)
+                    State.RecordLandmarkVisited(point.index);
             }
         }
 
@@ -534,9 +557,9 @@ namespace CoastalSanctuary.Runtime
                 Interaction.Forge => vi ? "Vào Lò Rèn" : "Visit Forge",
                 Interaction.Rest => vi ? "Ngồi nghỉ" : "Rest",
                 Interaction.Stand => vi ? "Đứng dậy" : "Stand up",
-                Interaction.Gate => vi ? "Cổng Tinh Tú" : "Arena Gate",
-                Interaction.Quay => vi ? "Bến Đèn Lồng" : "Start Lantern Quay",
-                Interaction.Crown => vi ? "Khiêu chiến 2204" : "Challenge 2204",
+                Interaction.Gate => State.GetLandmarkName("RiftBossArena"),
+                Interaction.Quay => State.GetLandmarkName("LanternQuay"),
+                Interaction.Crown => State.GetLandmarkName("OffshoreBossArena"),
                 _ => ""
             };
             return kind != Interaction.None;

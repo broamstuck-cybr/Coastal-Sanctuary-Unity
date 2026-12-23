@@ -2362,7 +2362,7 @@ namespace CoastalSanctuary.Runtime
                 stageTitle = completedMode switch
                 {
                     GameModeType.Campaign => gameState.GetStageName(CurrentChapter + 1, CurrentStage + 1),
-                    GameModeType.WorldBoss => gameState.Data.vietnamese ? "Vương Miện Tinh Tú" : "Astral Crown",
+                    GameModeType.WorldBoss => gameState.GetLandmarkName("OffshoreBossArena"),
                     _ => gameState.GetModeName(completedMode)
                 },
                 stars = stars,

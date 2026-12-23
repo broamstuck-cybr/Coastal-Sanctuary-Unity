@@ -77,6 +77,7 @@ namespace CoastalSanctuary.Runtime
         public Font BodyFont;
         public TMP_FontAsset HeadingTmpFont;
         public TMP_FontAsset BodyTmpFont;
+        public Sprite PotionElixirIcon;
         public Sprite MinimapMapTexture;
         public Vector2 MinimapWorldCenter = new Vector2(0f, -18f);
         public float MinimapHalfExtent = 72f;
@@ -150,6 +151,9 @@ namespace CoastalSanctuary.Runtime
         string questLandmark;
         int questMeters;
         Action refreshMap;
+        int trackedLandmark = -1;
+        bool previewArena;
+        RectTransform trackedPulse, questBearing;
         Image load, hp, energy, bossHp, balance, travelFade;
         GameObject bossBackdrop, firstFocus;
         CanvasGroup interactHint, potionGroup;
@@ -575,6 +579,7 @@ namespace CoastalSanctuary.Runtime
 
         public void OpenModalForPreview(string modalName)
         {
+            previewArena = modalName == "map";
             if (modalName == "victory")
             {
                 previewSummary = !State.BattleSummary.hasPendingSummary;
@@ -650,7 +655,7 @@ namespace CoastalSanctuary.Runtime
             }
             if (screen == M.Play) Tick();
             if (screen == M.Play || (screen == M.Sit && world)) UpdateInteraction();
-            if (screen == M.Map && Time.unscaledTime>=nextTick) refreshMap?.Invoke();
+            if (screen == M.Map) refreshMap?.Invoke();
             if (screen == M.TimeWeather && clock && Time.unscaledTime>=nextTick) { clock.text = TimeLabel(); nextTick=Time.unscaledTime+.1f; }
 
             var k = Keyboard.current;
@@ -668,7 +673,7 @@ namespace CoastalSanctuary.Runtime
                     break;
                 }
             }
-            else if (k.escapeKey.wasPressedThisFrame) Go(screen==M.Sit ? M.Play : back);
+            else if (k.escapeKey.wasPressedThisFrame || screen == M.Map && k.mKey.wasPressedThisFrame) Go(screen==M.Sit ? M.Play : back);
         }
 
         void OpenShortcut(int index)
@@ -703,6 +708,7 @@ namespace CoastalSanctuary.Runtime
             page = Box(safe,0,0,width,height);
             screen = Combat.ActiveMode;
             SyncPause(screen);
+            Shader.SetGlobalFloat("_SanctuaryReducedMotion",D.reducedMotion ? 1f : 0f);
             if (screen != M.Play) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
             if (CameraRig)
             {
@@ -881,14 +887,23 @@ namespace CoastalSanctuary.Runtime
             }
             Stroke(face,0,96,192,96,1,Hairline);
             Stroke(face,96,0,96,192,1,Hairline);
+            trackedPulse = null;
             dots = new RectTransform[Weather.Landmarks?.Length ?? 0];
             for (int i=0;i<dots.Length;i++)
             {
                 var pin = Art(face,jewel,Ink,0,0,14,14).rectTransform;
                 Center(pin);
-                Art(pin,jewel,Weather.Landmarks[i].id=="RiftBossArena" ? Amber : Ice,2,2,10,10);
+                var point = Weather.Landmarks[i];
+                bool tracked = trackedLandmark == point.index;
+                Art(pin,jewel,tracked ? KeyGold : PinColor(Category(point)),2,2,10,10);
+                if (tracked)
+                {
+                    trackedPulse = Art(pin,smallRing,KeyGold,-8,-8,30,30).rectTransform;
+                    Center(trackedPulse);
+                }
                 dots[i] = pin;
             }
+            if (trackedPulse) trackedPulse.parent.SetAsLastSibling();
             viewCone = Art(face,viewConeSprite,Color.white,0,0,184,184).rectTransform;
             needle = Art(face,arrowSprite,Color.white,0,0,28,28).rectTransform;
             Center(viewCone);
@@ -973,8 +988,8 @@ namespace CoastalSanctuary.Runtime
             var root = slot.transform;
             potionGroup = slot.gameObject.AddComponent<CanvasGroup>();
             Art(root,ring,KeyGold,0,0,80,80);
-            Vial(root,16,8,48);
-            potionSweep = Art(root,disc,Tint(Ink,.75f),2,2,76,76);
+            Art(root,PotionElixirIcon,White,8,4,64,64).preserveAspect = true;
+            potionSweep = Art(root,disc,Tint(Ink,.54f),2,2,76,76);
             potionSweep.type = Image.Type.Filled;
             potionSweep.fillMethod = Image.FillMethod.Radial360;
             potionSweep.fillOrigin = (int)Image.Origin360.Top;
@@ -983,21 +998,6 @@ namespace CoastalSanctuary.Runtime
             var count = Art(root,pill,Ink,52,40,48,32);
             potionCount = Label(count.transform,"",0,0,48,32,18,White);
             shownPotions = -1;
-        }
-
-        void Vial(Transform parent,float x,float y,float size)
-        {
-            var root = Box(parent,x,y,48,48);
-            root.localScale = Vector3.one*(size/48f);
-            Art(root,pill,KeyGold,16,2,16,6);
-            Art(root,null,White,19,8,10,10);
-            Art(root,disc,White,8,13,32,32);
-            Art(root,disc,Ink,10,15,28,28);
-            Art(root,disc,new Color32(193,44,73,255),12,18,24,24);
-            Art(root,pill,KeyGold,16,10,16,4);
-            Art(root,null,White,22,23,4,14);
-            Art(root,null,White,17,28,14,4);
-            Art(root,disc,White,15,20,4,4);
         }
 
         void QuestTracker()
@@ -1010,26 +1010,36 @@ namespace CoastalSanctuary.Runtime
                 if (found) opened++;
                 questChests[i] = found ? null : transform.Find("SanctuaryTreasureChests/TreasureChest_"+id);
             }
+            int tracked = TrackedIndex(Weather.Landmarks);
+            bool guiding = tracked >= 0;
             bool collecting = opened < questChests.Length;
             bool challenge = !collecting && D.bestBossDamage<=0 && D.bestWorldBossDamage<=0;
-            questLandmark = collecting ? null : challenge ? "RiftBossArena" : "ArtisanForge";
+            questLandmark = guiding ? Weather.Landmarks[tracked].id :
+                collecting ? null : challenge ? "OffshoreBossArena" : "ArtisanForge";
+            questBearing = null;
             questDistance = null;
             questMeters = -1;
-            if (!collecting && !challenge && (D.upgrades[0]>=1 || D.ownedRelics.Contains("starblade_forged"))) return;
+            if (!guiding && !collecting && !challenge && (D.upgrades[0]>=1 || D.ownedRelics.Contains("starblade_forged"))) return;
 
-            string quest = collecting ? L($"Mở Rương Thánh Địa · {opened}/3",$"Open Chests · {opened}/3")
+            string quest = guiding ? State.GetLandmarkName(Weather.Landmarks[tracked]) : collecting ? L($"Mở Rương Thánh Địa · {opened}/3",$"Open Chests · {opened}/3")
                 : challenge ? L("Khiêu chiến Boss 2204","Challenge Boss 2204") : L("Rèn Tinh Bàn","Forge Astrolabe");
             Art(page,questScrim,Color.white,0,296,472,120);
             var hit = Bind(Art(page,null,Color.clear,24,312,400,88),quest,()=>
             {
-                if (collecting) Go(M.Map);
+                if (guiding || collecting) Go(M.Map);
                 else if (challenge) { mode=GameModeType.WorldBoss; Go(M.Campaign); }
                 else { shopTab=1; Go(M.Shop); }
             });
-            var icon = Art(hit.transform,HudQuestStarIcon ? HudQuestStarIcon : jewel,
-                HudQuestStarIcon ? White : Gold,8,40,32,32);
+            var icon = Art(hit.transform,guiding ? arrowSprite : HudQuestStarIcon ? HudQuestStarIcon : jewel,
+                guiding || HudQuestStarIcon ? White : Gold,8,40,32,32);
+            if (guiding)
+            {
+                questBearing = icon.rectTransform;
+                questBearing.pivot = Vector2.one*.5f;
+                questBearing.anchoredPosition = new Vector2(24,-56);
+            }
             hit.GetComponent<Button>().targetGraphic = icon;
-            Label(hit.transform,L("NHIỆM VỤ","QUEST"),16,0,272,32,18,Gold,true,true).characterSpacing = 2;
+            Label(hit.transform,guiding ? L("ĐÃ GHIM","TRACKING") : L("NHIỆM VỤ","QUEST"),16,0,272,32,18,Gold,true,true).characterSpacing = 2;
             Art(hit.transform,null,Tint(Gold,.64f),16,32,280,1);
             Art(hit.transform,jewel,Gold,6,28,8,9);
             Label(hit.transform,quest,48,40,264,32,18,White,true,true);
@@ -1044,7 +1054,16 @@ namespace CoastalSanctuary.Runtime
             if (questLandmark != null)
             {
                 if (Weather.TryGetLandmark(questLandmark,out var target))
-                    distance = Vector3.Distance(player,target.position);
+                {
+                    Vector3 delta = target.position - player;
+                    distance = delta.magnitude;
+                    if (questBearing)
+                    {
+                        float heading = view ? view.transform.eulerAngles.y : Combat.transform.eulerAngles.y;
+                        questBearing.localRotation = Quaternion.Euler(0,0,heading-Mathf.Atan2(delta.x,delta.z)*Mathf.Rad2Deg);
+                        questBearing.gameObject.SetActive(distance > 1f);
+                    }
+                }
             }
             else
             {
@@ -1239,19 +1258,26 @@ namespace CoastalSanctuary.Runtime
             if (viewCone && view) viewCone.localRotation = Quaternion.Euler(0,0,-view.transform.eulerAngles.y);
             needle.localRotation = Quaternion.Euler(0,0,-Combat.transform.eulerAngles.y);
             float half = Mathf.Max(1f, MinimapHalfExtent);
-            float pxPerMeter = MapPixels / (half * 2f);
             Vector2 playerXZ = new Vector2(Combat.transform.position.x, Combat.transform.position.z);
-            if (minimapLayer)
-            {
-                Vector2 offsetFromCenter = (playerXZ - MinimapWorldCenter) * pxPerMeter;
-                minimapLayer.anchoredPosition = new Vector2(-offsetFromCenter.x, -offsetFromCenter.y);
-            }
+            Vector2 offset = playerXZ - MinimapWorldCenter;
+            // WHY: Keep the coastline in sight beyond the illustrated area, with dots on the same scale.
+            float beyond = Mathf.Max(Mathf.Abs(offset.x),Mathf.Abs(offset.y)) - half;
+            float pxPerMeter = Mathf.Min(MapPixels/(half*2f),40f/Mathf.Max(1f,beyond));
+            minimapLayer.localScale = Vector3.one * (2f*half*pxPerMeter/MapPixels);
+            minimapLayer.anchoredPosition = -offset * pxPerMeter;
             for(int i=0;i<dots.Length;i++)
             {
                 bool show=Weather.Landmarks!=null && i<Weather.Landmarks.Length;
                 if (!show) { dots[i].gameObject.SetActive(false); continue; }
                 Vector3 lm = Weather.Landmarks[i].position;
                 Vector2 delta = new Vector2(lm.x - playerXZ.x, lm.z - playerXZ.y) * pxPerMeter;
+                if (trackedLandmark == Weather.Landmarks[i].index && trackedPulse)
+                {
+                    dots[i].gameObject.SetActive(true);
+                    dots[i].anchoredPosition = Vector2.ClampMagnitude(delta,78f);
+                    Pulse(trackedPulse);
+                    continue;
+                }
                 bool inside = delta.sqrMagnitude <= 88*88 && delta.sqrMagnitude >= 14*14;
                 dots[i].gameObject.SetActive(inside);
                 if (inside) dots[i].anchoredPosition = delta;
@@ -1266,8 +1292,9 @@ namespace CoastalSanctuary.Runtime
                 t.fontSizeMax = pop.isCrit ? 32f : 25f;
                 t.text=pos.z>0?pop.text:"";
                 t.color=Color.Lerp(pop.color,Color.clear,Mathf.Clamp01((age-.55f)*2));
-                t.rectTransform.anchoredPosition=new Vector2((pos.x-area.xMin)/canvas.scaleFactor-72,
-                    (pos.y-area.yMax)/canvas.scaleFactor+age*68);
+                float y = (pos.y-area.yMax)/canvas.scaleFactor + age*68f;
+                if (Boss.BossActive) y = Mathf.Min(y,-215f);
+                t.rectTransform.anchoredPosition = new Vector2((pos.x-area.xMin)/canvas.scaleFactor-72,y);
             }
             bool updateText = Time.unscaledTime>=nextTick;
             for (int i=0;i<sweep.Length;i++)
@@ -1560,7 +1587,9 @@ namespace CoastalSanctuary.Runtime
                     Difficulties[i],()=>{if (diff!=row) { diff=row; Changed(); }},chosen);
                 Label(segment.transform,Difficulties[i],0,0,176,48,20,chosen ? Ink : Muted);
                 float y = 304+i*120;
-                Label(panel,L("Chương ","Chapter ")+(i+1),48,y,152,104,23,Gold,true);
+                Label(panel,L("Chương ","Chapter ")+(i+1),48,y+8,152,36,20,Gold,true);
+                var chapter = Label(panel,State.GetChapterName(i+1),48,y+44,152,56,18,White,true);
+                chapter.textWrappingMode = TextWrappingModes.Normal;
                 for (int j=0;j<3;j++)
                 {
                     int col = j;
@@ -1822,135 +1851,494 @@ namespace CoastalSanctuary.Runtime
             }
         }
 
-        void Map()
+        sealed class MapViewportController : MonoBehaviour, IScrollHandler, IPointerDownHandler, IBeginDragHandler, IDragHandler
         {
-            Heading(L("Bản Đồ","Waypoints"));
-            var chart = Card(48,128,608,624);
-            var frameBg = Art(chart,null,new Color(.06f,.13f,.20f,1f),32,40,544,544);
-            if (MinimapMapTexture)
-                Art(frameBg.transform,MinimapMapTexture,Color.white,0,0,544,544);
-            else
-                Art(frameBg.transform,halo,Tint(Ice,.15f),0,0,544,544);
-            Art(chart,chartRing,Tint(Gold,.52f),32,40,544,544);
-            Art(chart,null,Tint(Gold,.42f),32,40,544,1);
-            Art(chart,null,Tint(Gold,.42f),32,583,544,1);
-            Art(chart,null,Tint(Gold,.42f),32,40,1,544);
-            Art(chart,null,Tint(Gold,.42f),575,40,1,544);
+            RectTransform viewport, chart;
+            Vector2 grabOffset;
+            public float Zoom { get; private set; } = 1f;
+            public Vector2 Project(Vector2 pos) => chart.anchoredPosition + pos * Zoom;
+
+            public void Initialize(RectTransform image)
+            {
+                viewport = (RectTransform)transform;
+                chart = image;
+            }
+
+            void Move(Vector2 offset)
+            {
+                Vector2 limit = (chart.sizeDelta * Zoom - viewport.sizeDelta) * .5f;
+                chart.anchoredPosition = Vector2.Max(-limit,Vector2.Min(limit,offset));
+            }
+
+            public void Reveal(Vector2 pos)
+            {
+                Vector2 margin = viewport.sizeDelta * .5f - new Vector2(48,76);
+                Vector2 projected = Project(pos);
+                if (Mathf.Abs(projected.x)>margin.x || Mathf.Abs(projected.y)>margin.y)
+                    Move(-pos * Zoom);
+            }
+
+            void SetZoom(float target, Vector2 cursor)
+            {
+                float next = Mathf.Clamp(target,1f,2.2f);
+                Vector2 anchored = cursor + (chart.anchoredPosition - cursor) * (next / Zoom);
+                Zoom = next;
+                chart.localScale = Vector3.one * Zoom;
+                Move(anchored);
+            }
+
+            public void Step(float delta, Vector2 anchor)
+            {
+                SetZoom(Zoom+delta,viewport.rect.Contains(anchor) ? anchor : Vector2.zero);
+            }
+
+            public void ResetView()
+            {
+                SetZoom(1f,Vector2.zero);
+                Move(Vector2.zero);
+            }
+
+            bool Local(PointerEventData e,out Vector2 p) =>
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(viewport,e.position,e.pressEventCamera,out p);
+
+            public void OnScroll(PointerEventData e)
+            {
+                if (e.scrollDelta.y != 0f && Local(e,out var p))
+                    SetZoom(Zoom+Mathf.Sign(e.scrollDelta.y)*.15f,p);
+            }
+
+            public void OnPointerDown(PointerEventData e)
+            {
+                if (Local(e,out var p)) grabOffset = p - chart.anchoredPosition;
+            }
+
+            public void OnDrag(PointerEventData e)
+            {
+                if (e.button == PointerEventData.InputButton.Left && Local(e,out var p)) Move(p-grabOffset);
+            }
+
+            // WHY: A pin's Button receives pointer-down first, but the viewport owns its drag.
+            public void OnBeginDrag(PointerEventData e)
+            {
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(viewport,e.pressPosition,e.pressEventCamera,out var p))
+                    grabOffset = p - chart.anchoredPosition;
+            }
+        }
+
+        enum MapCategory { All, Combat, Service, Explore }
+
+        static MapCategory Category(SanctuaryLandmark point) => point.id switch
+        {
+            "RiftBossArena" or "OffshoreBossArena" or "LanternQuay" => MapCategory.Combat,
+            "ArtisanForge" or "CafePergola" or "PlazaFountain" or "HarborPergola" or "cafe" => MapCategory.Service,
+            _ => MapCategory.Explore
+        };
+
+        string CategoryName(MapCategory category) => category switch
+        {
+            MapCategory.Combat => L("Chiến Đấu","Combat"),
+            MapCategory.Service => L("Dịch Vụ","Services"),
+            MapCategory.Explore => L("Khám Phá","Explore"),
+            _ => L("Tất cả","All")
+        };
+
+        static Color PinColor(MapCategory category) => category switch
+        {
+            MapCategory.Combat => Amber,
+            MapCategory.Service => new Color32(97,235,217,255),
+            _ => new Color32(255,236,195,255)
+        };
+
+        string MapDescription(SanctuaryLandmark point) => point.id switch
+        {
+            "LanternQuay" => L("Vượt 4 đợt quái và hạ Thống Soái 2204.","Fight four waves and defeat Sovereign 2204."),
+            "OffshoreBossArena" => L("Thách đấu Boss 2204 để lập kỷ lục sát thương.","Challenge Boss 2204 for a new damage record."),
+            "RiftBossArena" => L("Vượt khe nứt để đối đầu Boss 2204.","Cross the rift to confront Boss 2204."),
+            "ArtisanForge" => L("Cường hóa trang bị và rèn Tinh Bàn.","Upgrade gear and forge the Astrolabe."),
+            "CafePergola" or "cafe" => L("Ghé quán mua bình máu và đá hồn.","Buy potions and Soul Stones at the café."),
+            "PlazaFountain" => L("Từ quảng trường, theo cầu ra hai đấu trường.","Follow the bridges to the two arenas."),
+            "HarborPergola" => L("Nghỉ chân dưới mái vòm nhìn ra cảng.","Rest beneath the arches overlooking the port."),
+            "WinterGarden" => L("Dạo vườn hoa phía tây quảng trường.","Stroll through the garden west of the plaza."),
+            "EastOverlook" => L("Ngắm toàn cảnh đảo từ sườn đồi phía đông.","Look across the island from the eastern hill."),
+            "WestOverlook" => L("Ngắm hoàng hôn bên vách đá phía tây.","Watch the sunset from the western cliffs."),
+            "NorthRidge" => L("Nhìn xuống khe nứt từ sống núi phía bắc.","Look down on the rift from the northern ridge."),
+            "ObservatorySpire" => L("Lên đỉnh tháp để quan sát hai cây cầu.","Survey both bridges from the top of the spire."),
+            _ => State.GetLandmarkName(point)
+        };
+
+        int TrackedIndex(SanctuaryLandmark[] points)
+        {
+            if (points != null && trackedLandmark >= 0)
+                for (int i=0;i<points.Length;i++)
+                    if (points[i].index == trackedLandmark) return i;
+            return -1;
+        }
+
+        void Pulse(RectTransform pulse)
+        {
+            float scale = D.reducedMotion ? 1f : 1f+.09f*Mathf.Sin(Time.unscaledTime*3.2f);
+            pulse.localScale = Vector3.one * scale;
+        }
+
+        void Visit(SanctuaryLandmark point, bool battle)
+        {
+            if (Boss.IsInCampaign)
+            {
+                Toast(L("Đang trong trận","Battle in progress"));
+                return;
+            }
+            var challenge = point.id == "LanternQuay" ? GameModeType.Campaign : GameModeType.WorldBoss;
+            if (battle)
+            {
+                mode = challenge;
+                if (mode == GameModeType.Campaign) ch = st = diff = 0;
+                Launch();
+                return;
+            }
+            Vector3 destination = point.position;
+            if (point.id is "OffshoreBossArena" or "LanternQuay")
+                destination = Boss.TryGetBeaconPosition(challenge,out var beacon)
+                    ? beacon + Vector3.back * 1.5f : destination + Vector3.up * OffshoreArena.DeckHeight;
+            Go(M.Play);
+            Combat.TeleportTo(destination,point.yaw);
+            State.RecordLandmarkVisited(point.index);
+            SanctuaryAudio.PlayTravelChime();
+        }
+
+        const float ChartSize = 740f, ChartHeight = 600f;
+
+        MapViewportController ChartViewport()
+        {
+            var bezel = Card(48,128,ChartSize+24,ChartHeight+24);
+            var surface = Art(bezel,null,Ink,12,12,ChartSize,ChartHeight);
+            surface.raycastTarget = true;
+            var viewport = surface.rectTransform;
+            Center(viewport);
+            viewport.gameObject.AddComponent<RectMask2D>();
+            var chart = Art(viewport,MinimapMapTexture,Color.white,0,0,ChartSize,ChartSize).rectTransform;
+            Center(chart);
+            var controller = viewport.gameObject.AddComponent<MapViewportController>();
+            controller.Initialize(chart);
+            for (int i=0;i<4;i++)
+            {
+                bool right = (i&1)!=0, bottom = (i&2)!=0;
+                float x = right ? ChartSize+12 : 12, y = bottom ? ChartHeight+12 : 12;
+                float dx = right ? -1 : 1, dy = bottom ? -1 : 1;
+                Stroke(bezel,x,y,x+dx*ChartSize*.5f,y,1,KeyGold);
+                Stroke(bezel,x,y,x,y+dy*ChartHeight*.5f,1,KeyGold);
+                Stroke(bezel,x+dx*32,y,x,y+dy*32,2,KeyGold);
+                Art(bezel,jewel,Ink,x+dx*16-8,y+dy*16-8,16,16);
+                Art(bezel,jewel,KeyGold,x+dx*16-5,y+dy*16-5,10,10);
+            }
             void Cardinal(string letter,float x,float y)
             {
-                var badge = Art(chart,disc,new Color(.03f,.05f,.09f,.98f),x,y,24,24);
-                Art(badge.transform,ring,Gold,0,0,24,24);
-                Label(badge.transform,letter,0,0,24,24,17,Gold);
+                var badge = Art(bezel,disc,Ink,x-16,y-16,32,32);
+                Art(badge.transform,ring,KeyGold,0,0,32,32);
+                Label(badge.transform,letter,0,0,32,32,18,Gold,false,true);
             }
-            Cardinal("N",292,28);
-            Cardinal("S",292,572);
-            Cardinal("W",20,300);
-            Cardinal("E",564,300);
+            Cardinal("N",382,12);
+            Cardinal("S",382,612);
+            Cardinal("W",12,312);
+            Cardinal("E",752,312);
+            return controller;
+        }
 
+        void ZoomControls(MapViewportController controller,RectTransform selection)
+        {
+            var bar = Art(controller.transform,pill,Tint(Ink,.94f),564,536,160,48);
+            void Step(int direction,float x)
+            {
+                var button = Bind(Art(bar.transform,disc,Tint(Gold,.12f),x,2,44,44),
+                    direction>0 ? L("Phóng to","Zoom in") : L("Thu nhỏ","Zoom out"),()=>controller.Step(.2f*direction,selection.anchoredPosition));
+                Stroke(button.transform,13,22,31,22,2,Gold);
+                if (direction>0) Stroke(button.transform,22,13,22,31,2,Gold);
+            }
+            Step(-1,4);
+            var reset = Bind(Art(bar.transform,null,Color.clear,52,0,56,48),L("Đặt lại","Reset"),controller.ResetView);
+            Label(reset.transform,"1×",0,0,56,48,19,Gold);
+            Step(1,112);
+        }
+
+        Image ChartPin(Transform viewport,SanctuaryLandmark point,Action click)
+        {
+            MapCategory group = Category(point);
+            Color color = PinColor(group);
+            var hit = Bind(Art(viewport,halo,Tint(color,.46f),0,0,44,44),State.GetLandmarkName(point),click);
+            Center(hit.rectTransform);
+            var pin = hit.transform;
+            if (group == MapCategory.Combat)
+            {
+                Art(pin,jewel,Ink,0,0,44,44);
+                Art(pin,jewel,color,2,2,40,40);
+                Art(pin,disc,Ink,7,7,30,30);
+                Art(pin,ring,color,7,7,30,30);
+                if (HudCombatIcon) Art(pin,HudCombatIcon,White,10,10,24,24).preserveAspect = true;
+                else Glyph(pin,0,22,22,.7f,color);
+            }
+            else if (group == MapCategory.Service)
+            {
+                Art(pin,disc,Ink,5,5,34,34);
+                Art(pin,smallRing,color,7,7,30,30);
+                Art(pin,jewel,color,15,13,14,18);
+                Art(pin,jewel,Ink,19,18,6,8);
+            }
+            else
+            {
+                Art(pin,disc,Ink,8,8,28,28);
+                Art(pin,ring,color,9,9,26,26);
+                Art(pin,jewel,color,18,12,8,20);
+                Art(pin,jewel,color,12,18,20,8);
+            }
+            return hit;
+        }
+
+        void Map()
+        {
             var points = Weather.Landmarks ?? Array.Empty<SanctuaryLandmark>();
-            float half = Mathf.Max(1f, MinimapHalfExtent);
-            Vector2 WorldToChart(Vector3 worldPos)
+            Art(panel,jewel,Gold,64,48,16,24);
+            Label(panel,L("Bản Đồ","World Map"),96,32,240,56,28,White,true,true);
+            var counter = Label(panel,"",1056,32,248,56,20,Gold,false,true);
+            counter.alignment = TextAlignmentOptions.Right;
+            var controller = ChartViewport();
+            var viewport = controller.transform;
+            if (points.Length == 0)
             {
-                float nx = (worldPos.x - MinimapWorldCenter.x) / (half * 2f);
-                float nz = (worldPos.z - MinimapWorldCenter.y) / (half * 2f);
-                return new Vector2(Mathf.Clamp(nx,-0.42f,0.42f),Mathf.Clamp(-nz,-0.42f,0.42f))*544f;
+                Label(panel,L("Chưa có địa danh","No locations"),832,368,552,64,22,Muted);
+                return;
             }
 
-            int rows = Mathf.Max(1,(points.Length+1)/2);
-            float stride = Mathf.Min(104,624f/rows);
-            const float rowWidth = 344;
-            Color amber = new Color32(255,198,102,255);
-            Color pinBase = new Color(.05f,.08f,.14f,.94f);
-            Art(panel,halo,Tint(Ink,.65f),608,80,864,720);
-            var highlight = Box(panel,0,0,rowWidth,stride);
-            Art(highlight,fade,Tint(amber,.16f),0,8,rowWidth,stride-16);
-            Art(highlight,halo,Tint(amber,.36f),-9,12,22,stride-24);
-            Art(highlight,null,amber,0,22,3,stride-44);
-            highlight.gameObject.SetActive(points.Length>0);
-            var entries = new (Image pin,TMP_Text number,TMP_Text name,TMP_Text meters,Vector2 rowPosition)[points.Length];
-            Vector2 playerOrigin = WorldToChart(Combat.transform.position);
-            var placed = new Vector2[points.Length];
-            for(int i=0;i<points.Length;i++)
+            float scale = ChartSize / (2f * Mathf.Max(1f,MinimapHalfExtent));
+            Vector2 ChartPoint(Vector3 worldPos) => (new Vector2(worldPos.x,worldPos.z)-MinimapWorldCenter)*scale;
+
+            // WHY: The two overlooks and the north ridge are beyond the painted 144 m square.
+            Vector2 Project(Vector2 pos)
             {
-                var point=points[i];
-                Vector2 origin = WorldToChart(point.position);
-                Vector2 marker = origin;
-                for(int attempt=0;attempt<48;attempt++)
+                Vector2 p = controller.Project(pos);
+                if (Mathf.Max(Mathf.Abs(pos.x),Mathf.Abs(pos.y)) <= ChartSize*.5f) return p;
+                float edge = Mathf.Max(Mathf.Abs(p.x)/330f,Mathf.Abs(p.y)/260f);
+                p /= Mathf.Max(1f,edge);
+                // WHY: Leave room for the compass letters and the rift directly below north.
+                if (Mathf.Abs(p.x)<56f) p.x = Mathf.Sign(p.x)*56f;
+                else if (Mathf.Abs(p.y)<48f) p.y = Mathf.Sign(p.y)*48f;
+                return p;
+            }
+
+            var cone = Art(viewport,viewConeSprite,White,0,0,176,176).rectTransform;
+            Center(cone);
+            var selection = Box(viewport,0,0,56,56);
+            Center(selection);
+            Art(selection,halo,Tint(Amber,.58f),-12,-12,80,80);
+            Art(selection,ring,Ink,-1,-1,58,58);
+            Art(selection,ring,KeyGold,0,0,56,56);
+            for (int i=0;i<4;i++)
+            {
+                float angle = i*Mathf.PI*.5f;
+                Art(selection,jewel,KeyGold,24+28*Mathf.Cos(angle),23+28*Mathf.Sin(angle),8,10);
+            }
+
+            int selected = previewArena ? -1 : TrackedIndex(points);
+            previewArena = false;
+            if (selected<0) selected = Mathf.Max(0,Array.FindIndex(points,p=>p.id=="LanternQuay"));
+            var detail = Card(832,128,560,240);
+            var badge = Art(detail,pill,Amber,32,24,136,32);
+            var category = Label(badge.transform,"",0,0,136,32,17,Ink);
+            var visited = Label(detail,"",184,24,344,32,18,Jade);
+            visited.alignment = TextAlignmentOptions.Right;
+            var title = Label(detail,"",32,64,408,48,26,White,true,true);
+            title.fontSizeMin = 22;
+            var meters = Label(detail,"",448,64,80,48,21,Gold);
+            meters.alignment = TextAlignmentOptions.Right;
+            var description = Label(detail,"",32,112,496,32,18,Muted,true);
+            Art(detail,null,Hairline,32,152,496,1);
+            var travel = ButtonAt(detail,"",32,168,160,48,()=>Visit(points[selected],false),true);
+            travel.name = L("Dịch Chuyển","Travel");
+            Center(Label(travel.transform,travel.name,0,0,152,48,18,Ink).rectTransform);
+            var track = Art(detail,glass,White,200,168,168,48);
+            var trackText = Label(track.transform,"",0,0,160,48,18,Gold);
+            Center(trackText.rectTransform);
+            Bind(track,"",ToggleTrack);
+            var fight = ButtonAt(detail,L("Vào Trận","Enter Battle"),376,168,152,48,()=>Visit(points[selected],true));
+            firstFocus = track.gameObject;
+            Label(panel,L("Địa danh","Locations"),848,376,360,40,21,Gold,true,true);
+            var listCount = Label(panel,"",1264,376,112,40,18,Muted);
+            listCount.alignment = TextAlignmentOptions.Right;
+
+            const int listHeight = 320, rowHeight = 48;
+            var list = Art(panel,null,Tint(Ink,.52f),832,424,560,listHeight);
+            list.raycastTarget = true;
+            list.gameObject.AddComponent<RectMask2D>();
+            var scroll = list.gameObject.AddComponent<ScrollRect>();
+            scroll.viewport = list.rectTransform;
+            scroll.horizontal = false;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 32;
+            scroll.inertia = !D.reducedMotion;
+            var content = Box(list.transform,0,0,544,listHeight);
+            scroll.content = content;
+            var thumb = Art(list.transform,pill,KeyGold,552,0,4,80).rectTransform;
+            var entries = new (RectTransform pin,Vector2 pos,Image row,Image bar,TMP_Text label,TMP_Text distance)[points.Length];
+            for (int i=0;i<points.Length;i++)
+            {
+                int index = i;
+                var point = points[i];
+                string name = State.GetLandmarkName(point);
+                var pos = ChartPoint(point.position);
+                var pin = ChartPin(viewport,point,()=>Select(index,false));
+                if (Mathf.Max(Mathf.Abs(pos.x),Mathf.Abs(pos.y)) > ChartSize*.5f)
                 {
-                    bool clear = (marker-playerOrigin).sqrMagnitude>34*34;
-                    for(int j=0;clear && j<i;j++) clear=(marker-placed[j]).sqrMagnitude>34*34;
-                    if(clear) break;
-                    float a = attempt*2.4f;
-                    marker = origin+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(24+attempt*1.1f);
-                    const float limit = 544f*0.42f;
-                    marker.x = Mathf.Clamp(marker.x,-limit,limit);
-                    marker.y = Mathf.Clamp(marker.y,-limit,limit);
+                    var bearing = Art(pin.transform,arrowSprite,White,0,0,16,16).rectTransform;
+                    Center(bearing);
+                    bearing.anchoredPosition = pos.normalized * 22f;
+                    bearing.localRotation = Quaternion.Euler(0,0,-Mathf.Atan2(pos.x,pos.y)*Mathf.Rad2Deg);
                 }
-                placed[i] = marker;
-                var pin = Art(chart,disc,pinBase,288+marker.x,296+marker.y,32,32);
-                Art(pin.transform,ring,Gold,0,0,32,32);
-                var number = Label(pin.transform,(i+1).ToString(),0,0,32,32,17,Gold);
-                string title = point.id=="RiftBossArena" ? L("Cổng Khe Nứt phía Bắc","North Rift Gate") :
-                    L(point.labelVi,point.labelEn);
-                var row = Art(panel,null,Color.clear,680+i%2*368,128+i/2*stride,rowWidth,stride);
-                Bind(row,title,()=>
-                {
-                    if(Boss.IsInCampaign){Toast(L("Đang trong trận","Battle in progress"));return;}
-                    Go(M.Play);
-                    Vector3 destination = point.position;
-                    if (point.id == "OffshoreBossArena" || point.id == "LanternQuay")
-                    {
-                        var challenge = point.id == "LanternQuay" ? GameModeType.Campaign : GameModeType.WorldBoss;
-                        destination = Boss.TryGetBeaconPosition(challenge, out var beacon)
-                            ? beacon + Vector3.back * 1.5f : destination + Vector3.up * OffshoreArena.DeckHeight;
-                    }
-                    Combat.TeleportTo(destination,point.yaw);
-                    State.RecordLandmarkVisited(point.index);
-                });
-                if (i>=2) Art(row.transform,null,new Color(1,.93f,.78f,.14f),0,0,rowWidth,1);
-                Label(row.transform,(i+1).ToString("00"),8,0,32,stride,18,Gold);
-                var name = Label(row.transform,title,48,8,216,stride-16,18,White,true);
-                name.textWrappingMode = TextWrappingModes.Normal;
-                row.GetComponent<Button>().targetGraphic = name;
-                var meters = Label(row.transform,"",272,0,64,stride,18,Muted);
-                meters.alignment = TextAlignmentOptions.Right;
-                entries[i] = (pin,number,name,meters,new Vector2(680+i%2*368,-(128+i/2*stride)));
+                var row = Bind(Art(content,null,Color.clear,8,0,536,rowHeight),name,()=>Select(index,true));
+                var bar = Art(row.transform,null,Amber,0,6,4,36);
+                Art(row.transform,null,Hairline,16,47,504,1);
+                var group = Category(point);
+                Art(row.transform,group==MapCategory.Service ? smallRing : group==MapCategory.Combat ? jewel : star,
+                    PinColor(group),16,16,16,16);
+                var label = Label(row.transform,name,48,0,360,rowHeight,18,White,true);
+                row.GetComponent<Button>().targetGraphic = label;
+                var distance = Label(row.transform,"",416,0,104,rowHeight,18,Muted);
+                distance.alignment = TextAlignmentOptions.Right;
+                entries[i] = (pin.rectTransform,pos,row,bar,label,distance);
+            }
+            var arrow = Art(viewport,arrowSprite,White,0,0,32,32).rectTransform;
+            Center(arrow);
+            ZoomControls(controller,selection);
+
+            var chips = new (Image bg,TMP_Text label)[4];
+            for (int i=0;i<chips.Length;i++)
+            {
+                var group = (MapCategory)i;
+                string caption = CategoryName(group);
+                var chip = Bind(Art(panel,pill,Ink,352+i*160,36,152,48),caption,()=>Filter(group));
+                chips[i] = (chip,Label(chip.transform,caption,0,0,152,48,18,White));
             }
 
-            var playerArrow = Art(chart,arrowSprite,Color.white,0,0,28,28).rectTransform;
-            playerArrow.pivot = Vector2.one*.5f;
-            int active = -1;
-            Vector3 lastPlayer = Vector3.positiveInfinity;
-            void Highlight(int index,bool selected)
+            void UpdateTrack()
             {
-                var entry = entries[index];
-                entry.pin.color = selected ? Gold : pinBase;
-                entry.number.color = selected ? Ink : Gold;
-                entry.name.color = selected ? Gold : White;
-                entry.meters.color = selected ? Gold : Muted;
-                if (selected) highlight.anchoredPosition = entry.rowPosition;
+                bool pinned = points[selected].index == trackedLandmark;
+                track.name = trackText.text = pinned ? L("Bỏ Ghim","Unpin") : L("Ghim Đường Đi","Track");
+                trackText.color = pinned ? Jade : Gold;
             }
-            refreshMap = () =>
+
+            void ToggleTrack()
             {
-                nextTick = Time.unscaledTime+.1f;
-                playerArrow.localRotation = Quaternion.Euler(0,0,-Combat.transform.eulerAngles.y);
-                Vector3 player = Combat.transform.position;
-                if (player==lastPlayer) return;
-                lastPlayer = player;
-                Vector2 pos = WorldToChart(player);
-                playerArrow.anchoredPosition = new Vector2(304+pos.x,-(312+pos.y));
-                int nearest = -1;
-                float closest = float.PositiveInfinity;
+                int index = points[selected].index;
+                trackedLandmark = trackedLandmark == index ? -1 : index;
+                UpdateTrack();
+            }
+
+            void RevealRow(RectTransform row)
+            {
+                float y = -row.anchoredPosition.y - rowHeight*.5f;
+                float offset = Mathf.Clamp(content.anchoredPosition.y,y+rowHeight-listHeight,y);
+                scroll.StopMovement();
+                content.anchoredPosition = new Vector2(0,Mathf.Max(0,offset));
+            }
+
+            void Select(int index,bool reveal)
+            {
+                selected = index;
+                var point = points[index];
+                var group = Category(point);
+                badge.color = PinColor(group);
+                category.text = CategoryName(group);
+                title.text = State.GetLandmarkName(point);
+                description.text = MapDescription(point);
+                bool known = D.foundLandmarks.Contains(point.index);
+                visited.text = known ? L("Đã khám phá","Discovered") : L("Chưa tới","Unvisited");
+                visited.color = known ? Jade : Muted;
+                bool combat = group == MapCategory.Combat;
+                fight.gameObject.SetActive(combat);
+                travel.rectTransform.sizeDelta = new Vector2(combat ? 160 : 240,48);
+                travel.rectTransform.anchoredPosition = new Vector2(combat ? 112 : 152,-192);
+                track.rectTransform.sizeDelta = new Vector2(combat ? 168 : 240,48);
+                track.rectTransform.anchoredPosition = new Vector2(combat ? 284 : 408,-192);
+                UpdateTrack();
+                for (int i=0;i<entries.Length;i++)
+                {
+                    bool active = i==index;
+                    var entry = entries[i];
+                    entry.bar.enabled = active;
+                    entry.row.color = active ? Tint(Amber,.13f) : Color.clear;
+                    entry.label.color = active ? Amber : White;
+                    entry.distance.color = active ? Amber : Muted;
+                }
+                RevealRow(entries[index].row.rectTransform);
+                if (reveal) controller.Reveal(entries[index].pos);
+                meters.SetText("{0}m",Mathf.RoundToInt(Vector3.Distance(Combat.transform.position,point.position)));
+            }
+
+            void Filter(MapCategory filter)
+            {
+                for (int i=0;i<chips.Length;i++)
+                {
+                    bool active = (MapCategory)i == filter;
+                    chips[i].bg.color = active ? KeyGold : Ink;
+                    chips[i].label.color = active ? Ink : Muted;
+                }
+                int count = 0, first = -1;
                 for (int i=0;i<points.Length;i++)
                 {
-                    float distance = Vector3.Distance(player,points[i].position);
-                    entries[i].meters.SetText("{0}m",Mathf.RoundToInt(distance));
-                    if (distance<closest) { closest=distance; nearest=i; }
+                    bool visible = filter == MapCategory.All || Category(points[i]) == filter;
+                    entries[i].row.gameObject.SetActive(visible);
+                    entries[i].pin.gameObject.SetActive(visible);
+                    if (!visible) continue;
+                    if (first<0) first=i;
+                    entries[i].row.rectTransform.anchoredPosition = new Vector2(276,-rowHeight*(count+.5f));
+                    count++;
                 }
-                if (nearest==active) return;
-                if (active>=0) Highlight(active,false);
-                if (nearest>=0) Highlight(nearest,true);
-                active=nearest;
+                listCount.SetText("{0} / {1}",count,points.Length);
+                content.sizeDelta = new Vector2(544,Mathf.Max(listHeight,count*rowHeight));
+                content.anchoredPosition = Vector2.zero;
+                thumb.gameObject.SetActive(content.sizeDelta.y>listHeight);
+                thumb.sizeDelta = new Vector2(4,listHeight*listHeight/content.sizeDelta.y);
+                detail.gameObject.SetActive(count>0);
+                selection.gameObject.SetActive(count>0);
+                if (first<0) return;
+                int next = entries[selected].row.gameObject.activeSelf ? selected : first;
+                Select(next,filter!=MapCategory.All || controller.Zoom>1f);
+            }
+
+            counter.SetText(L("Khám Phá {0}/{1}","Discovered {0}/{1}"),D.foundLandmarks.Count,SanctuaryGameState.LandmarkCount);
+            Filter(MapCategory.All);
+            Vector3 previous = Vector3.positiveInfinity;
+            Vector2 lastOffset = Vector2.positiveInfinity;
+            float lastZoom = 0;
+            GameObject lastFocus = null;
+            refreshMap = () =>
+            {
+                Vector3 player = Combat.transform.position;
+                var focus = EventSystem.current ? EventSystem.current.currentSelectedGameObject : null;
+                bool moved = player != previous;
+                Vector2 offset = controller.Project(Vector2.zero);
+                bool chartMoved = lastOffset != offset || lastZoom != controller.Zoom;
+                for (int i=0;i<entries.Length;i++)
+                {
+                    var entry = entries[i];
+                    // WHY: Only the chart scales. Its sibling markers retain their screen-sized hit areas.
+                    if (chartMoved) entry.pin.anchoredPosition = Project(entry.pos);
+                    if (moved)
+                    {
+                        int m = Mathf.RoundToInt(Vector3.Distance(player,points[i].position));
+                        entry.distance.SetText("{0}m",m);
+                        if (i==selected) meters.SetText("{0}m",m);
+                    }
+                    if (focus && focus!=lastFocus && focus==entry.row.gameObject) RevealRow(entry.row.rectTransform);
+                }
+                previous = player;
+                lastOffset = offset;
+                lastZoom = controller.Zoom;
+                lastFocus = focus;
+                thumb.anchoredPosition = new Vector2(552,-content.anchoredPosition.y*listHeight/content.sizeDelta.y);
+                selection.anchoredPosition = entries[selected].pin.anchoredPosition;
+                Pulse(selection);
+                arrow.anchoredPosition = cone.anchoredPosition = Project(ChartPoint(player));
+                arrow.localRotation = Quaternion.Euler(0,0,-Combat.transform.eulerAngles.y);
+                cone.localRotation = view ? Quaternion.Euler(0,0,-view.transform.eulerAngles.y) : arrow.localRotation;
+                cone.localScale = Vector3.one*Mathf.Sqrt(controller.Zoom);
             };
             refreshMap();
         }
@@ -1972,7 +2360,7 @@ namespace CoastalSanctuary.Runtime
                     var item = State.ShopItems[i];
                     var c = Card(48+i%2*680,208+i/2*280,664,264);
                     Color accent = i switch { 0=>Gold, 1=>Red, 2=>Violet, _=>Jade };
-                    if (item.potionBonus>0) Vial(c,40,48,168);
+                    if (item.potionBonus>0) ShowcaseIcon(c,PotionElixirIcon,Red,24,32,200);
                     else ShowcaseIcon(c,Icon(RuneIcons,icons[i]),accent,24,32,200);
                     Label(c,L(item.nameVi,item.nameEn),248,32,384,56,25,White,true,true);
                     string description = item.potionBonus>0 ? L("+1 Bình vào túi (H)","+1 Potion in bag (H)") :

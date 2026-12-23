@@ -350,7 +350,7 @@ namespace CoastalSanctuary.Runtime
         public const int CurrentSchemaVersion = 4;
 
         public const int HeroCount = 1;
-        public const int LandmarkCount = 8;
+        public const int LandmarkCount = 12;
         public const int CafeLandmarkIndex = 2;
         public const int MaxWeaponRank = 5;
         public const int MaxConstellation = 6;
@@ -460,42 +460,42 @@ namespace CoastalSanctuary.Runtime
 
         private static readonly string[] ChapterNamesVi =
         {
-            "Vịnh Thủy Triều",
-            "Quần Đảo Sương Lam",
-            "Thánh Địa Tinh Tú"
+            "Rừng Hắc Ám",
+            "Thành Cổ Đổ Nát",
+            "Hẻm Núi Vực Thẳm"
         };
 
         private static readonly string[] ChapterNamesEn =
         {
-            "Tidal Bay",
-            "Frostmist Isles",
-            "Astral Sanctuary"
+            "Dark Forest",
+            "Ruined Citadel",
+            "Abyssal Chasm"
         };
 
         private static readonly string[] StageNamesVi =
         {
-            "Bến Đèn Lồng",
-            "Bến Đèn",
-            "Rạn San Hô",
-            "Đảo Sương Lam",
-            "Rừng Trăng",
-            "Đỉnh Lôi Vũ",
-            "Cổng Khe Nứt",
-            "Điện Tinh Tú",
-            "Thiên Nghi"
+            "Biên Giới Bóng Tối",
+            "Đầm Lầy Tà Khí",
+            "Đấu Trường Hắc Ám",
+            "Cổng Thành Đổ Nát",
+            "Hành Lang Tử Thần",
+            "Ngai Vàng Lôi Ngục",
+            "Khe Nứt Ma Giới",
+            "Pháo Đài Hắc Vương",
+            "Đỉnh Vực Thẳm"
         };
 
         private static readonly string[] StageNamesEn =
         {
-            "Lantern Quay",
-            "Lantern Harbor",
-            "Coral Reef",
-            "Frostmist Island",
-            "Moon Grove",
-            "Thunderpeak",
-            "Rift Gate",
-            "Astral Palace",
-            "Celestial Axis"
+            "Shadow Frontier",
+            "Cursed Mire",
+            "Dark Arena",
+            "Ruined Gate",
+            "Death Corridor",
+            "Thunder Throne",
+            "Demon Rift",
+            "Shadow Fortress",
+            "Abyss Summit"
         };
 
         private static readonly string[] ArenaTierNamesVi =
@@ -856,6 +856,20 @@ namespace CoastalSanctuary.Runtime
 
         public string GetCurrentStageName() =>
             GetStageName(Data.selectedChapter, Data.selectedStage);
+
+        public static string CombatLandmarkName(string id, bool vietnamese) => id switch
+        {
+            "LanternQuay" => vietnamese ? "Đấu Trường Ải 1" : "Stage 1 Arena",
+            "OffshoreBossArena" => vietnamese ? "Đấu Trường Boss 2204" : "Boss 2204 Arena",
+            "RiftBossArena" => vietnamese ? "Cổng Khe Nứt Ma Giới" : "Demon Rift Gate",
+            _ => null
+        };
+
+        public string GetLandmarkName(string id) => CombatLandmarkName(id, Data.vietnamese);
+
+        // WHY: Existing scenes still serialize the old combat labels.
+        public string GetLandmarkName(SanctuaryLandmark landmark) =>
+            GetLandmarkName(landmark.id) ?? (Data.vietnamese ? landmark.labelVi : landmark.labelEn);
 
         public string GetModeName(GameModeType mode)
         {

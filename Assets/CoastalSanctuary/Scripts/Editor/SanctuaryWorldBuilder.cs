@@ -228,8 +228,9 @@ namespace CoastalSanctuary.Editor
 
             try
             {
-                BuildOriginalDistricts(root, materials);
-                BuildAfterlightArchitecture(root);
+                var afterlight = CreateAfterlightMaterials();
+                BuildOriginalDistricts(root, materials, afterlight["Mat_AL_AntiqueBrass"]);
+                BuildAfterlightArchitecture(root, afterlight);
                 BuildIslandColliders(root, meta);
                 BuildOffshoreArenas(root, meta, materials);
 
@@ -343,7 +344,9 @@ namespace CoastalSanctuary.Editor
                 string[] english =
                 {
                     "Plaza Fountain", "Winter Garden", "Café Pergola",
-                    "North Rift Gate", "Astral Crown", "Lantern Quay",
+                    SanctuaryGameState.CombatLandmarkName(rift.name, false),
+                    SanctuaryGameState.CombatLandmarkName(offshore.name, false),
+                    SanctuaryGameState.CombatLandmarkName(quay.name, false),
                     "East Overlook", "West Overlook", "North Ridge",
                     "Observatory Spire", "Artisan Forge", "Harbor Pergola"
                 };
@@ -351,8 +354,10 @@ namespace CoastalSanctuary.Editor
                 string[] vietnamese =
                 {
                     "Đài phun nước", "Vườn mùa đông", "Quán cà phê",
-                    "Cổng Khe Nứt phía Bắc", "Vương miện Tinh Tú",
-                    "Bến Đèn Lồng", "Đồi phía Đông", "Đồi phía Tây",
+                    SanctuaryGameState.CombatLandmarkName(rift.name, true),
+                    SanctuaryGameState.CombatLandmarkName(offshore.name, true),
+                    SanctuaryGameState.CombatLandmarkName(quay.name, true),
+                    "Đồi phía Đông", "Đồi phía Tây",
                     "Sống núi phía Bắc", "Tháp quan sát",
                     "Lò rèn nghệ nhân", "Nhà nghỉ ven cảng"
                 };
@@ -625,9 +630,10 @@ namespace CoastalSanctuary.Editor
         }
 
         private static void BuildOriginalDistricts(
-            Transform root, Material[] materials)
+            Transform root, Material[] materials, Material cage)
         {
             Transform districts = Node(root, "OriginalSanctuary");
+            Material amber = LanternGlass("LanternAmber");
 
             string[] files = Directory.GetFiles(
                 WorldPath, "*.glb", SearchOption.TopDirectoryOnly);
@@ -673,6 +679,17 @@ namespace CoastalSanctuary.Editor
                     }
 
                     renderer.sharedMaterials = slots;
+                    if (slots.Length == 1 && slots[0] == materials[3] &&
+                        (name == "Core_plaza_3" || name == "Core_pergola" || name.StartsWith("Core_streets_", StringComparison.Ordinal)))
+                        BindBatchedLanterns(renderer, amber, name, true);
+                    if (name == "Core_plaza_1" && slots.Length == 1 && slots[0] == materials[1])
+                    {
+                        // WHY: Only the lantern hardware rises above the railings in this bronze batch.
+                        Mesh mesh = CopyLanternMesh(renderer, name + "_Cages");
+                        Vector3[] vertices = mesh.vertices;
+                        SplitLanternMaterial(renderer, mesh, cage,
+                            (a, b, c) => (vertices[a].y + vertices[b].y + vertices[c].y) / 3f > 2.7f);
+                    }
                     renderer.shadowCastingMode = castsShadows
                         ? ShadowCastingMode.On
                         : ShadowCastingMode.Off;
@@ -704,9 +721,8 @@ namespace CoastalSanctuary.Editor
                 throw new InvalidDataException("No original districts were found.");
         }
 
-        private static void BuildAfterlightArchitecture(Transform root)
+        private static void BuildAfterlightArchitecture(Transform root, Dictionary<string, Material> materials)
         {
-            var materials = CreateAfterlightMaterials();
             foreach (string file in new[] { "CoastalCafe_Afterlight.glb", "CoastalPlazaDetails_Afterlight.glb" })
             {
                 var asset = RequireAsset<GameObject>(EnvironmentPath + "/" + file);
@@ -736,6 +752,8 @@ namespace CoastalSanctuary.Editor
                              (name == "Mat_AL_DarkWalnut" || name == "Mat_AL_LimestoneMoss"));
                     }
                     renderer.sharedMaterials = slots;
+                    if (slots.Length == 1 && slots[0] == materials["Mat_AL_LanternGlass"])
+                        BindBatchedLanterns(renderer, slots[0], instance.name);
                     renderer.shadowCastingMode = glass ? ShadowCastingMode.Off : ShadowCastingMode.On;
                     RecordPrefabChanges(renderer);
 
@@ -749,6 +767,114 @@ namespace CoastalSanctuary.Editor
                     }
                 }
             }
+        }
+
+        private static Material LanternGlass(string name, Vector4 pane = default)
+        {
+            Material glass = MaterialAsset(name, RequireShader("CoastalSanctuary/LanternGlass"));
+            glass.renderQueue = -1;
+            glass.SetColor("_CoreTint", Hex("#FFF6D6"));
+            glass.SetColor("_HoneyTint", Hex("#F29A38"));
+            glass.SetColor("_BronzeTint", Hex("#5A270B"));
+            glass.SetColor("_SkyTint", Hex("#A1C9FF"));
+            glass.SetFloat("_Intensity", 3400f);
+            glass.SetFloat("_Flicker", .045f);
+            glass.SetFloat("_Frost", .085f);
+            glass.SetVector("_Pane", pane);
+            return glass;
+        }
+
+        private static Mesh CopyLanternMesh(Renderer renderer, string name)
+        {
+            MeshFilter filter = renderer.GetComponent<MeshFilter>();
+            Mesh mesh = MeshAsset(name);
+            EditorUtility.CopySerialized(filter.sharedMesh, mesh);
+            mesh.name = name;
+            filter.sharedMesh = mesh;
+            EditorUtility.SetDirty(mesh);
+            RecordPrefabChanges(filter);
+            return mesh;
+        }
+
+        private static void SplitLanternMaterial(Renderer renderer, Mesh mesh, Material lantern,
+            Func<int, int, int, bool> belongsToLantern)
+        {
+            int[] indices = mesh.triangles;
+            var selected = new List<int>();
+            var trim = new List<int>();
+            for (int i = 0; i < indices.Length; i += 3)
+            {
+                int a = indices[i], b = indices[i + 1], c = indices[i + 2];
+                var target = belongsToLantern(a, b, c) ? selected : trim;
+                target.Add(a);
+                target.Add(b);
+                target.Add(c);
+            }
+
+            if (trim.Count == 0) renderer.sharedMaterial = lantern;
+            else if (selected.Count > 0)
+            {
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(trim, 0);
+                mesh.SetTriangles(selected, 1);
+                renderer.sharedMaterials = new[] { renderer.sharedMaterial, lantern };
+            }
+        }
+
+        private static void BindBatchedLanterns(Renderer renderer, Material glass, string name, bool mixed = false)
+        {
+            // WHY: The GLBs batch by material with planar UVs. Weld cap seams to find one axis per lantern.
+            Mesh mesh = CopyLanternMesh(renderer, name + "_Lanterns");
+            Vector3[] points = mesh.vertices;
+            int[] indices = mesh.triangles;
+            var parent = new Dictionary<Vector3, Vector3>();
+            foreach (Vector3 p in points) parent[p] = p;
+
+            Vector3 Root(Vector3 p)
+            {
+                while (!parent[p].Equals(p)) p = parent[p];
+                return p;
+            }
+
+            for (int i = 0; i < indices.Length; i += 3)
+            {
+                Vector3 root = Root(points[indices[i]]);
+                parent[Root(points[indices[i + 1]])] = root;
+                parent[Root(points[indices[i + 2]])] = root;
+            }
+
+            var bounds = new Dictionary<Vector3, Bounds>();
+            foreach (Vector3 point in points)
+            {
+                Vector3 root = Root(point);
+                if (!bounds.TryGetValue(root, out Bounds box)) box = new Bounds(point, Vector3.zero);
+                box.Encapsulate(point);
+                bounds[root] = box;
+            }
+
+            var panes = new Vector4[points.Length];
+            for (int i = 0; i < points.Length; i++)
+            {
+                Bounds box = bounds[Root(points[i])];
+                // WHY: Plaza light meshes also include flat floor inlays and signs below the hanging bulbs.
+                if (mixed && box.center.y < 2f) continue;
+                panes[i] = new Vector4(box.center.x, box.center.y, box.center.z, -box.extents.y);
+            }
+
+            mesh.SetUVs(2, panes);
+            if (mixed)
+                SplitLanternMaterial(renderer, mesh, glass, (a, b, c) => panes[a].w < 0f);
+        }
+
+        private static void OxidizedMetal(Material material)
+        {
+            // WHY: HDRP mask maps override the scalar controls unless the remap bounds agree.
+            material.SetFloat("_Metallic", .88f);
+            material.SetFloat("_Smoothness", .54f);
+            material.SetFloat("_MetallicRemapMin", .88f);
+            material.SetFloat("_MetallicRemapMax", .88f);
+            material.SetFloat("_SmoothnessRemapMin", .54f);
+            material.SetFloat("_SmoothnessRemapMax", .54f);
         }
 
         private static Dictionary<string, Material> CreateAfterlightMaterials()
@@ -789,15 +915,11 @@ namespace CoastalSanctuary.Editor
             Mapped("Mat_AL_WarmPlaster", "al_plaster_warm", .7f);
             Mapped("Mat_AL_WroughtIron", "al_wrought_iron", .75f);
             Mapped("Mat_AL_InteriorMarble", "marble_01", .6f, BasePath + "/Art/AfterlightSlice/Textures");
-            Surface("Mat_AL_AntiqueBrass", Hex("#C89040"), .93f, .72f);
+            OxidizedMetal(materials["Mat_AL_WroughtIron"]);
+            Surface("Mat_AL_AntiqueBrass", Hex("#765133"), .88f, .54f);
             Surface("Mat_AL_WarmCanvas", Hex("#E0CFAD"), 0f, .16f);
             Surface("Mat_AL_FoliageVine", Hex("#3F6536"), 0f, .23f, true);
             Surface("Mat_AL_BlossomPetal", Hex("#F1A9B8"), 0f, .27f, true);
-
-            var lantern = Surface("Mat_AL_LanternGlass", Hex("#FFBB64"), 0f, .8f);
-            HDMaterial.SetUseEmissiveIntensity(lantern, true);
-            HDMaterial.SetEmissiveColor(lantern, Hex("#FFB45B"));
-            HDMaterial.SetEmissiveIntensity(lantern, 2050f, EmissiveIntensityUnit.Nits);
 
             var window = Surface("Mat_AL_WindowGlass", new Color(.12f, .18f, .24f, .24f), 0f, .89f);
             window.SetFloat("_BlendMode", 0f);
@@ -811,6 +933,7 @@ namespace CoastalSanctuary.Editor
                 HDMaterial.ValidateMaterial(mat);
                 EditorUtility.SetDirty(mat);
             }
+            materials.Add("Mat_AL_LanternGlass", LanternGlass("Mat_AL_LanternGlass"));
             return materials;
         }
 
@@ -2105,8 +2228,18 @@ namespace CoastalSanctuary.Editor
                         throw new InvalidDataException($"Missing material in {glbPath} on {renderer.name}");
                     if (!converted.TryGetValue(source, out Material target))
                     {
+                        bool lantern = stem == "al_Lantern_01";
+                        if (lantern && source.name == "Lantern_01_glass")
+                        {
+                            Bounds box = renderer.GetComponent<MeshFilter>().sharedMesh.bounds;
+                            Vector4 pane = new Vector4(box.center.x, box.center.y, box.center.z, box.extents.y);
+                            slots[i] = LanternGlass(stem + "_1", pane);
+                            converted.Add(source, slots[i]);
+                            continue;
+                        }
                         bool sapphire = source.name.Contains("SapphireRune") || source.name.Contains("SapphireCore");
-                        target = MaterialAsset(stem + (sapphire ? "_SapphireCore" : "_" + converted.Count), lit);
+                        string suffix = lantern ? "_0" : sapphire ? "_SapphireCore" : "_" + converted.Count;
+                        target = MaterialAsset(stem + suffix, lit);
                         converted.Add(source, target);
                         // WHY: UniGLTF imports Standard or URP slots depending on which renderer was active at import.
                         string colorMap = source.HasProperty("_BaseMap") ? "_BaseMap" : "_MainTex";
@@ -2152,6 +2285,11 @@ namespace CoastalSanctuary.Editor
                         {
                             // WHY: The rune texture already carries the blue hue. Tint only the untextured fallback.
                             glow = emission ? Color.white : new Color(.06f, .51f, .96f);
+                        }
+                        if (lantern)
+                        {
+                            target.SetColor("_BaseColor", Hex("#765133"));
+                            OxidizedMetal(target);
                         }
                         HDMaterial.SetEmissiveColor(target, glow * (sapphire ? 1700f : 1000f));
                         HDMaterial.ValidateMaterial(target);

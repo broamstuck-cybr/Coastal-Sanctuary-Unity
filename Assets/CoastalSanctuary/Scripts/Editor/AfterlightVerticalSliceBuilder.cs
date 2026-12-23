@@ -672,11 +672,12 @@ namespace CoastalSanctuary.Editor
                 for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
                 go.transform.position += new Vector3(pos.x - b.center.x, pos.y - b.min.y, pos.z - b.center.z);
 
-                bool brighten = glbPath.Contains("fern") || glbPath.Contains("chalkboard") || glbPath.Contains("outdoor_table") || glbPath.Contains("Lantern") || glbPath.Contains("bench");
+                bool brighten = glbPath.Contains("fern") || glbPath.Contains("chalkboard") || glbPath.Contains("outdoor_table") || glbPath.Contains("bench");
                 foreach (var r in renderers)
                 {
-                    r.shadowCastingMode = ShadowCastingMode.On;
-                    r.receiveShadows = true;
+                    bool glass = r.sharedMaterial && r.sharedMaterial.shader.name == "CoastalSanctuary/LanternGlass";
+                    r.shadowCastingMode = glass ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                    r.receiveShadows = !glass;
                     if (brighten)
                     {
                         foreach (var m in r.sharedMaterials)

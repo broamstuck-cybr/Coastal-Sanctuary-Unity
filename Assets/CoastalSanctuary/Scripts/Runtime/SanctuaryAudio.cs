@@ -37,6 +37,7 @@ namespace CoastalSanctuary.Runtime
         public static void PlayBossTelegraph() => Play(Cue.Warning);
         public static void PlayChestOpen() => Play(Cue.Chest);
         public static void PlayUiClick() => Play(Cue.Click);
+        public static void PlayTravelChime() => Play(Cue.Heal, 1.25f, .85f);
         public static void PlayUiHover() => Play(Cue.Hover);
         public static void PlayError() => Play(Cue.Error);
         public static void PlayPlayerHurt() => Play(Cue.Hurt);

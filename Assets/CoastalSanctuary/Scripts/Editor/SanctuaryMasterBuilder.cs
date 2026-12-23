@@ -201,6 +201,7 @@ namespace CoastalSanctuary.Editor
                     ui.BodyFont = AssetDatabase.LoadAssetAtPath<Font>(bodyFontPath);
                 }
                 string chromeDir = UI + "/Chrome";
+                ui.PotionElixirIcon = ImportChromeSprite(UI + "/Icons/potion_elixir_rpg.png", Vector4.zero);
                 ui.UiBtnGold = ImportChromeSprite(chromeDir + "/ui_btn_gold.png", Vector4.zero);
                 ui.UiHpFrame = ImportChromeSprite(chromeDir + "/ui_hp_frame.png", new Vector4(54, 14, 54, 14));
                 ui.UiHpFillJade = ImportChromeSprite(chromeDir + "/ui_hp_fill_jade.png", Vector4.zero);
