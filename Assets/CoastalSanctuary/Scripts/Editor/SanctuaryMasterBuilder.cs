@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -30,7 +31,25 @@ namespace CoastalSanctuary.Editor
 
         private const int ShotWidth = 1280;
         private const int ShotHeight = 720;
-        private const int RoxieIndex = 0;
+        private const string RosterPath = Root + "/Art/Characters/HSR/roster_manifest.json";
+        private const string HeroAssets = Root + "/Prefabs/HSR";
+
+        [Serializable]
+        private struct Roster
+        {
+            public string defaultHero;
+            public int count;
+            public HeroEntry[] heroes;
+        }
+
+        [Serializable]
+        private struct HeroEntry
+        {
+            public string id, name, file, portrait;
+            public int tris;
+            public float height;
+            public bool hasStandby;
+        }
 
         [MenuItem("Coastal Sanctuary/1. Build Complete Game")]
         public static void BuildAll()
@@ -57,11 +76,11 @@ namespace CoastalSanctuary.Editor
                 ShowProgress("Importing interface artwork", 0.14f);
 
                 Sprite loading = AssetDatabase.LoadAssetAtPath<Sprite>(UI + "/loading-sanctuary.jpg");
-                var portrait = ImportSprite(UI + "/Portraits/portrait_roxie_aaa.png", 512);
-                var source = LoadModel("Roxie_AAA.glb");
-                var astrolabe = LoadModel("Astrolabe.glb");
-                if (!source || !astrolabe || !portrait)
-                    throw new InvalidOperationException("Missing Roxie_AAA.glb, Astrolabe.glb or portrait_roxie_aaa.png.");
+                var roster = JsonUtility.FromJson<Roster>(File.ReadAllText(RosterPath));
+                if (roster.count != SanctuaryGameState.HeroCount || roster.heroes?.Length != roster.count ||
+                    roster.defaultHero != "jingliu" || roster.heroes[0].id != roster.defaultHero ||
+                    roster.heroes.Select(h => h.id).Distinct().Count() != roster.count)
+                    throw new InvalidDataException("Invalid character roster in " + RosterPath);
 
                 ShowProgress("Preparing shaders and materials", 0.24f);
 
@@ -100,36 +119,9 @@ namespace CoastalSanctuary.Editor
                 controller.minMoveDistance = 0f;
 
                 var combat = player.AddComponent<GenshinCombatController>();
-                ShowProgress("Preparing Roxie", 0.42f);
                 var heroController = HumanoidAnimationControllerBuilder.BuildOrLoad();
-                var roxie = InstantiateModel(source, null);
-                roxie.name = "Roxie_AAA";
-                roxie.transform.localScale = Vector3.one;
-                roxie.SetActive(true);
-                var anim = GetOrAdd<Animator>(roxie);
-                if (!anim.avatar || !anim.avatar.isValid || !anim.avatar.isHuman)
-                    anim.avatar = CreateRoxieAvatar(roxie.transform);
-                anim.runtimeAnimatorController = heroController;
-                anim.applyRootMotion = false;
-                anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                roxie.transform.SetParent(player.transform, false);
-
-                GetOrAdd<HeroSecondaryMotion>(roxie);
-                var visual = GetOrAdd<HeroVisualUpgrader>(roxie);
-                visual.HeroName = roxie.name;
-                visual.UpgradeMaterials(Materials + "/Heroes/Roxie_AAA");
-
-                var weapon = InstantiateModel(astrolabe, roxie.transform);
-                SanctuaryWorldBuilder.UpgradeModelMaterials(weapon, AssetDatabase.GetAssetPath(astrolabe));
-                weapon.name = "Astrolabe";
-                weapon.SetActive(true);
-                foreach (Transform child in weapon.GetComponentsInChildren<Transform>(true))
-                    if (child.name is "Chiffon_L" or "Chiffon_R" or "Evenstar" or "Lunette" or "Talon_L" or "Talon_R")
-                        child.gameObject.SetActive(false);
-
-                if (!visual.BindWeaponSocket(weapon))
-                    throw new InvalidOperationException("Roxie_AAA is missing the right-hand grip.");
-
+                var starblade = PrepareColabPrefab("legendary_starblade", "_a100");
+                BuildRoster(roster, combat, ui, heroController, starblade);
                 AssetDatabase.SaveAssets();
 
                 ShowProgress("Connecting camera and gameplay", 0.82f);
@@ -162,10 +154,6 @@ namespace CoastalSanctuary.Editor
                 combat.CameraRig = rig;
                 combat.HeroContainer = player.transform;
                 combat.ShowcasePedestal = world.ShowcasePedestal;
-                combat.HeroModels = new[] { roxie };
-                combat.WeaponModels = new[] { weapon };
-                combat.MeleeHeroIndex = RoxieIndex;
-                combat.RangedHeroIndex = RoxieIndex;
                 combat.SitAnchors = world.SitAnchors;
                 combat.BossDirector = boss;
                 combat.WeatherManager = world.WeatherManager;
@@ -179,9 +167,6 @@ namespace CoastalSanctuary.Editor
                 bossSO.ApplyModifiedPropertiesWithoutUndo();
 
                 ui.LoadingArtwork = loading;
-                if (ui.HeroPortraits == null || ui.HeroPortraits.Length != 1)
-                    ui.HeroPortraits = new Sprite[1];
-                ui.HeroPortraits[0] = portrait;
                 string headingFontPath = File.Exists(UI + "/Fonts/CormorantGaramond-Bold.ttf")
                     ? UI + "/Fonts/CormorantGaramond-Bold.ttf"
                     : File.Exists(UI + "/Fonts/PlayfairDisplay-Bold.ttf")
@@ -274,7 +259,7 @@ namespace CoastalSanctuary.Editor
                 living.GullBodyTemplate = EnsureSimpleMat("LivingGullBody", litS, new Color(0.95f, 0.96f, 0.98f, 1f), false, null, true);
                 living.GullTipTemplate = EnsureSimpleMat("LivingGullTip", litS, new Color(0.18f, 0.22f, 0.29f, 1f), false, null, true);
                 living.TreasureChestModel = PrepareColabPrefab("sanctuary_treasure_chest", "_a100");
-                living.StarbladeModel = PrepareColabPrefab("legendary_starblade", "_a100");
+                living.StarbladeModel = starblade;
                 ui.Combat = combat;
                 ui.CameraRig = rig;
                 ui.Weather = world.WeatherManager;
@@ -374,10 +359,10 @@ namespace CoastalSanctuary.Editor
 
                 Vector3 origin = player != null ? player.position : Vector3.zero;
 
-                GameObject roxie = combat != null &&
+                GameObject hero = combat != null &&
                     combat.HeroModels != null &&
-                    combat.HeroModels.Length > RoxieIndex
-                    ? combat.HeroModels[RoxieIndex]
+                    combat.HeroModels.Length > 0
+                    ? combat.HeroModels[0]
                     : null;
 
                 Vector3 plaza = LandmarkPosition(
@@ -394,8 +379,8 @@ namespace CoastalSanctuary.Editor
                 SetSun(sun, new Vector3(21f, -118f, 0f),
                     new Color(1f, 0.78f, 0.54f), 5.80f);
 
-                if (roxie != null && roxie.TryGetComponent<HeroVisualUpgrader>(out var roxieUp))
-                    roxieUp.ApplyGracefulIdleFallback();
+                if (hero != null && hero.TryGetComponent<HeroVisualUpgrader>(out var visual))
+                    visual.ApplyGracefulIdleFallback();
 
                 ShowProgress("Capturing Afterlight Arched Hall & Reflecting Pool", 0.16f);
                 Capture(camera, "01-afterlight-plaza-mirror.png",
@@ -662,102 +647,190 @@ namespace CoastalSanctuary.Editor
             return material;
         }
 
-        private static GameObject LoadModel(string fileName)
+        private static void BuildRoster(Roster roster, GenshinCombatController combat, GenshinUIManager ui,
+            RuntimeAnimatorController controller, GameObject starblade)
         {
-            string[] folders =
+            EnsureFolder(HeroAssets);
+            combat.HeroModels = new GameObject[roster.count];
+            combat.WeaponModels = new GameObject[roster.count];
+            combat.HeroNames = new string[roster.count];
+            ui.HeroNames = new string[roster.count];
+            ui.HeroPortraits = new Sprite[roster.count];
+
+            for (int i = 0; i < roster.count; i++)
             {
-                Root + "/Art/Characters/",
-                Root + "/Art/Heroes/",
-                Root + "/Art/Models/",
-                Root + "/Art/Weapons/",
-                Root + "/Models/",
-                Root + "/Characters/"
-            };
+                HeroEntry entry = roster.heroes[i];
+                ShowProgress("Preparing " + entry.name, 0.42f + 0.39f * i / roster.count);
+                var source = AssetDatabase.LoadAssetAtPath<GameObject>(entry.file);
+                var portrait = ImportSprite(entry.portrait, 512);
+                if (!source || !portrait || string.IsNullOrWhiteSpace(entry.name))
+                    throw new InvalidDataException($"Incomplete roster entry {i} ({entry.id}).");
 
-            foreach (string folder in folders)
-            {
-                GameObject asset = AssetDatabase.LoadAssetAtPath<GameObject>(
-                    folder + fileName);
-
-                if (asset != null)
-                    return asset;
-            }
-
-            string name = Path.GetFileNameWithoutExtension(fileName);
-            string[] guids = AssetDatabase.FindAssets(name, new[] { "Assets" });
-
-            foreach (string guid in guids)
-            {
-                string path = AssetDatabase.GUIDToAssetPath(guid);
-
-                if (!string.Equals(Path.GetFileName(path), fileName,
-                        StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                GameObject asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-
-                if (asset != null)
-                    return asset;
-            }
-
-            return null;
-        }
-
-        private static GameObject InstantiateModel(GameObject source, Transform parent)
-        {
-            GameObject instance = PrefabUtility.IsPartOfPrefabAsset(source)
-                ? PrefabUtility.InstantiatePrefab(source, parent) as GameObject
-                : Object.Instantiate(source, parent, false);
-
-            if (instance == null)
-                throw new InvalidOperationException("Could not instantiate " + source.name);
-
-            instance.transform.localPosition = Vector3.zero;
-            instance.transform.localRotation = Quaternion.identity;
-            return instance;
-        }
-
-        private static Avatar CreateRoxieAvatar(Transform root)
-        {
-            // WHY: UniGLTF can import the complete skeleton without a Unity Avatar subasset.
-            var bones = new List<(Transform, HumanBodyBones)>();
-            Transform leftLeg = null, rightLeg = null;
-            foreach (Transform bone in root.GetComponentsInChildren<Transform>())
-            {
-                if (!bone.name.StartsWith("J_Bip_", StringComparison.Ordinal)) continue;
-                string key = bone.name.Substring(6).Replace("C_", "").Replace("L_", "Left")
-                    .Replace("R_", "Right").Replace("ToeBase", "Toes");
-                if (Enum.TryParse(key, out HumanBodyBones id))
+                // WHY: Build at the origin so the spawn yaw never contaminates the rest pose.
+                var model = Object.Instantiate(source, Vector3.zero, Quaternion.identity);
+                model.name = entry.id;
+                model.SetActive(true);
+                if (entry.id == "topaz" && !model.GetComponentInChildren<SkinnedMeshRenderer>())
                 {
-                    bones.Add((bone, id));
-                    if (id == HumanBodyBones.LeftUpperLeg) leftLeg = bone;
-                    else if (id == HumanBodyBones.RightUpperLeg) rightLeg = bone;
+                    var donor = Array.Find(roster.heroes, h => h.id == "guinaifen");
+                    TopazSkinBinding.Apply(model, AssetDatabase.LoadAssetAtPath<GameObject>(donor.file), HeroAssets);
+                }
+
+                // WHY: UniGLTF adds a legacy Animation that would also drive the skeleton.
+                foreach (var legacy in model.GetComponentsInChildren<Animation>(true))
+                    Object.DestroyImmediate(legacy);
+                var avatar = CreateStarRailAvatar(model.transform, entry.id);
+                GroundHero(model);
+                var animator = GetOrAdd<Animator>(model);
+                animator.avatar = avatar;
+                animator.runtimeAnimatorController = HeroController(entry, controller);
+                animator.applyRootMotion = false;
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                GetOrAdd<HeroSecondaryMotion>(model);
+                var visual = GetOrAdd<HeroVisualUpgrader>(model);
+                visual.HeroName = entry.name;
+                visual.UpgradeMaterials(Materials + "/Heroes/HSR/" + entry.id);
+
+                var weapon = new GameObject("Starblade");
+                var blade = Object.Instantiate(starblade, weapon.transform, false);
+                if (!TryGetVisualBounds(blade, out var bounds) || bounds.size.y < 0.001f)
+                    throw new InvalidDataException("Missing Starblade blade geometry.");
+                float scale = 1.18f / bounds.size.y;
+                blade.transform.localScale *= scale;
+                // WHY: The handle occupies 10–25% of the mesh height, measured from the pommel.
+                blade.transform.localPosition = -scale * new Vector3(bounds.center.x,
+                    bounds.min.y + bounds.size.y * 0.175f, bounds.center.z);
+                if (!visual.BindWeaponSocket(weapon))
+                    throw new InvalidDataException("Missing right-hand grip on " + entry.id);
+
+                model.transform.SetParent(combat.transform, false);
+                model.SetActive(i == 0);
+                combat.HeroModels[i] = model;
+                combat.WeaponModels[i] = weapon;
+                combat.HeroNames[i] = ui.HeroNames[i] = entry.name;
+                ui.HeroPortraits[i] = portrait;
+            }
+        }
+
+        private static RuntimeAnimatorController HeroController(HeroEntry entry, RuntimeAnimatorController controller)
+        {
+            // WHY: Generic and legacy Standby tracks cannot drive Humanoid muscles. Keep shared idle in that case.
+            var standby = AssetDatabase.LoadAllAssetsAtPath(entry.file).OfType<AnimationClip>()
+                .FirstOrDefault(c => c.name.Contains("Standby", StringComparison.OrdinalIgnoreCase)
+                    && !c.name.StartsWith("__preview__", StringComparison.Ordinal) && c.isHumanMotion && !c.legacy);
+            if (!standby) return controller;
+
+            var idle = controller.animationClips.First(c => c.name is "Genshin_Idle_Loop" or "Idle_Loop" or "Idle");
+            var overrides = new AnimatorOverrideController(controller) { name = entry.id + "_Standby" };
+            overrides[idle] = standby;
+            AssetDatabase.CreateAsset(overrides, HeroAssets + "/" + overrides.name + ".overrideController");
+            return overrides;
+        }
+
+        private static Avatar CreateStarRailAvatar(Transform root, string heroId)
+        {
+            var rig = root.GetComponentsInChildren<Transform>().ToDictionary(t => t.name);
+            var bones = new List<(Transform bone, HumanBodyBones id)>();
+            void Map(string name, HumanBodyBones id, bool optional = false)
+            {
+                if (rig.TryGetValue(name, out var bone)) bones.Add((bone, id));
+                else if (!optional) throw new InvalidDataException($"{heroId} is missing {name}.");
+            }
+
+            Map("Root_M", HumanBodyBones.Hips);
+            Map("Spine1_M", HumanBodyBones.Spine);
+            Map("Spine2_M", HumanBodyBones.Chest);
+            Map("Chest_M", HumanBodyBones.UpperChest, true);
+            Map("Neck_M", HumanBodyBones.Neck);
+            Map("Head_M", HumanBodyBones.Head);
+            foreach (bool left in new[] { true, false })
+            {
+                string side = left ? "_L" : "_R";
+                Map("Scapula" + side, left ? HumanBodyBones.LeftShoulder : HumanBodyBones.RightShoulder);
+                Map("Shoulder" + side, left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm);
+                Map("Elbow" + side, left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm);
+                Map("Wrist" + side, left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
+                Map("Hip" + side, left ? HumanBodyBones.LeftUpperLeg : HumanBodyBones.RightUpperLeg);
+                Map("Knee" + side, left ? HumanBodyBones.LeftLowerLeg : HumanBodyBones.RightLowerLeg);
+                Map("Ankle" + side, left ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot);
+                Map("Toes" + side, left ? HumanBodyBones.LeftToes : HumanBodyBones.RightToes, true);
+                string[] segments = { "Proximal", "Intermediate", "Distal" };
+                foreach (string finger in new[] { "Thumb", "Index", "Middle", "Ring", "Pinky" })
+                {
+                    string prefix = (left ? "Left" : "Right") + (finger == "Pinky" ? "Little" : finger);
+                    for (int i = 0; i < segments.Length; i++)
+                        Map($"{finger}Finger{i + 1}{side}", Enum.Parse<HumanBodyBones>(prefix + segments[i]), true);
                 }
             }
 
-            // WHY: Align rest pose to Unity Humanoid +Z forward so left/right arm muscle axes do not invert.
-            Transform armature = root.Find("Armature");
-            if (leftLeg && rightLeg && rightLeg.position.x < leftLeg.position.x)
+            // WHY: Tingyun omits Main and places Root_M directly under the scaled model node.
+            if (rig["Hip_R"].position.x < rig["Hip_L"].position.x)
+                rig["Root_M"].parent.Rotate(Vector3.up, 180f, Space.World);
+
+            // WHY: The imported arms rest at about 45 degrees. Humanoid interprets its reference pose as a T.
+            foreach (string side in new[] { "_L", "_R" })
             {
-                Debug.Log($"[RoxieAvatar] Flipping Armature 180 yaw (R.x={rightLeg.position.x:F3} < L.x={leftLeg.position.x:F3}).");
-                if (armature)
-                    armature.localRotation = Quaternion.Euler(0f, 180f, 0f) * armature.localRotation;
+                Vector3 axis = side == "_L" ? Vector3.left : Vector3.right;
+                Transform shoulder = rig["Shoulder" + side], elbow = rig["Elbow" + side];
+                shoulder.rotation = Quaternion.FromToRotation(elbow.position - shoulder.position, axis) * shoulder.rotation;
+                elbow.rotation = Quaternion.FromToRotation(rig["Wrist" + side].position - elbow.position, axis) * elbow.rotation;
+            }
+
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                Avatar avatar = null;
+                try
+                {
+                    avatar = UniHumanoid.HumanoidLoader.BuildHumanAvatarFromMap(root, bones);
+                }
+                catch (ArgumentException) when (attempt < 2)
+                {
+                    // WHY: Some malformed optional chains throw before Unity returns an invalid Avatar.
+                }
+                if (avatar && avatar.isValid && avatar.isHuman)
+                {
+                    avatar.name = heroId + "_Avatar";
+                    AssetDatabase.CreateAsset(avatar, HeroAssets + "/" + avatar.name + ".asset");
+                    return avatar;
+                }
+                if (avatar) Object.DestroyImmediate(avatar);
+                if (attempt == 2) break;
+                if (attempt == 0)
+                    bones.RemoveAll(pair => pair.id >= HumanBodyBones.LeftThumbProximal && pair.id <= HumanBodyBones.RightLittleDistal);
                 else
-                    root.localRotation = Quaternion.Euler(0f, 180f, 0f) * root.localRotation;
+                    bones.RemoveAll(pair => pair.id is HumanBodyBones.UpperChest or HumanBodyBones.LeftToes or HumanBodyBones.RightToes);
             }
-            else if (leftLeg && rightLeg)
+            throw new InvalidDataException("Invalid Humanoid skeleton for " + heroId);
+        }
+
+        private static void GroundHero(GameObject model)
+        {
+            float floor = float.PositiveInfinity, foot = float.PositiveInfinity;
+            foreach (var bone in model.GetComponentsInChildren<Transform>())
+                if (bone.name is "Ankle_L" or "Ankle_R" or "Toes_L" or "Toes_R")
+                    foot = Mathf.Min(foot, bone.position.y);
+
+            // WHY: Imported skinned bounds include animation padding. Sample the actual soles in world space.
+            var mesh = new Mesh();
+            try
             {
-                Debug.Log($"[RoxieAvatar] Rest pose OK (R.x={rightLeg.position.x:F3}, L.x={leftLeg.position.x:F3}).");
+                foreach (var renderer in model.GetComponentsInChildren<Renderer>())
+                {
+                    if (renderer.name.Contains("Icosphere", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (renderer is SkinnedMeshRenderer skin && skin.sharedMesh)
+                    {
+                        skin.BakeMesh(mesh, false);
+                        foreach (var v in mesh.vertices)
+                            floor = Mathf.Min(floor, skin.transform.TransformPoint(v).y);
+                    }
+                    else if (renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh)
+                        floor = Mathf.Min(floor, renderer.bounds.min.y);
+                }
             }
-
-            var avatar = UniHumanoid.HumanoidLoader.BuildHumanAvatarFromMap(root, bones);
-            if (!avatar || !avatar.isValid || !avatar.isHuman)
-                throw new InvalidOperationException("Invalid Roxie_AAA Humanoid skeleton.");
-
-            avatar.name = "Roxie_AAA";
-            EnsureFolder(Root + "/Prefabs");
-            AssetDatabase.CreateAsset(avatar, Root + "/Prefabs/Roxie_AAA.asset");
-            return avatar;
+            finally { Object.DestroyImmediate(mesh); }
+            if (!float.IsFinite(floor) || floor > foot || floor < foot - 0.15f) floor = foot;
+            if (!float.IsFinite(floor)) throw new InvalidDataException("Missing feet on " + model.name);
+            model.transform.localPosition = Vector3.down * floor;
         }
 
         private static Camera CreateMainCamera(Transform player)

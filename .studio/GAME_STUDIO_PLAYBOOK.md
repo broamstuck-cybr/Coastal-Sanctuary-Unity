@@ -19,7 +19,7 @@ Synthesized from the studio's open-source references (`awesome-gamedev-agent-ski
 - **Color restraint & contrast:** One cohesive nocturnal slate-navy + burnished gold palette. Active/primary gold buttons **must** use dark charcoal-navy ink (`#121824`, contrast `>= 8:1`) — never white text on bright gold.
 - **Framing & icon parity:** Use ornate 9-slice borders consistently. Every item/skill/potion icon must share the same painted RPG craft level — flag flat geometric/vector icons immediately as polish debt.
 - **Diegetic feedback & motion safety:** Subtle edge damage flash (`< 0.3s`), gentle low-HP vignette (`< 1.2 Hz`, WCAG 2.3.1 safe), hover/press button scale in `unscaledDeltaTime`, and full respect for `reducedMotion`.
-- **Single-source consistency:** Mode names (`Quyết Đấu 1v1`), stage names (`Bến Đèn Lồng`), weapon names (`Tinh Bàn`), enemy rosters, currencies (`Vàng`, `Đá Hồn`, `Bụi Ngọc`), and potion bags (`H`) must match across HUD, Shop, Campaign, and Combat.
+- **Single-source consistency:** Mode names (`Quyết Đấu 1v1`), stage names (`Bến Đèn Lồng`), weapon names (`Tinh Kiếm`), enemy rosters, currencies (`Vàng`, `Đá Hồn`, `Bụi Ngọc`), and potion bags (`H`) must match across HUD, Shop, Campaign, and Combat.
 
 ## 3. Shift-Left Verification (Check While Writing, Never After 20 Minutes)
 

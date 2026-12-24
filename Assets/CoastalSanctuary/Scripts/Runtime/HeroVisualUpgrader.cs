@@ -8,7 +8,7 @@ namespace CoastalSanctuary.Runtime
     [DefaultExecutionOrder(100)]
     public class HeroVisualUpgrader : MonoBehaviour
     {
-        public string HeroName = "Roxie_AAA";
+        public string HeroName = "Jingliu";
         public bool IsGoddess = false;
 
         [Header("Character Rig")]
@@ -180,6 +180,13 @@ namespace CoastalSanctuary.Runtime
                 offset = exists ? material.GetTextureOffset(property) : Vector2.zero;
             }
 
+            public bool Matches(Material material, int property)
+            {
+                if (!material.HasProperty(property)) return true;
+                return material.GetTexture(property) == Texture && (!Texture ||
+                    (material.GetTextureScale(property) == scale && material.GetTextureOffset(property) == offset));
+            }
+
             public void Apply(Material material, int property)
             {
                 if (!Texture || !material.HasProperty(property))
@@ -345,7 +352,7 @@ namespace CoastalSanctuary.Runtime
             {
                 rightSocket = rightHandBone.Find("WeaponSocket_R");
                 if (rightSocket)
-                    BindAstrolabeGrip(rightSocket.Find("Astrolabe"));
+                    weaponPose.Bone = boundWeapon = rightSocket.Find("Starblade");
             }
 
             CacheBlinkBindings();
@@ -410,6 +417,19 @@ namespace CoastalSanctuary.Runtime
                     {
                         string assetPath = $"{editorAssetFolder}/{SanitizeAssetName(source.name)}.mat";
                         Material existing = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(assetPath);
+                        var albedo = Diffuse(source);
+                        if (IsStarRail(source.name) && !albedo.Texture)
+                            throw new InvalidOperationException("Missing character texture on " + source.name);
+                        if (existing && existing.shader == shader && albedo.Matches(existing, BaseMapId) &&
+                            new TextureBinding(source, EmissionMapId).Matches(existing, EmissionMapId))
+                        {
+                            if (materials[i] != existing)
+                            {
+                                materials[i] = existing;
+                                changed = true;
+                            }
+                            continue;
+                        }
                         Material generated = CreateMaterial(source, shader, false);
                         ConfigureMaterial(generated, surface, source.name, source);
 
@@ -425,10 +445,6 @@ namespace CoastalSanctuary.Runtime
                             UnityEditor.AssetDatabase.CreateAsset(generated, assetPath);
                             target = generated;
                         }
-
-                        if ((surface == Surface.SkinFace || surface == Surface.EyesStarlight || surface == Surface.HairAniso)
-                            && !faceMaterials.Contains(target))
-                            faceMaterials.Add(target);
 
                         if (materials[i] != target)
                         {
@@ -475,11 +491,17 @@ namespace CoastalSanctuary.Runtime
             UpdateFaceVectors();
         }
 
+        private static TextureBinding Diffuse(Material source)
+        {
+            TextureBinding map = new(source, HdrpBaseMapId);
+            if (!map.Texture) map = new TextureBinding(source, BaseMapId);
+            if (!map.Texture) map = new TextureBinding(source, MainTexId);
+            return map;
+        }
+
         private Material CreateMaterial(Material source, Shader shader, bool transient)
         {
-            TextureBinding baseMap = new(source, BaseMapId);
-            if (!baseMap.Texture) baseMap = new TextureBinding(source, HdrpBaseMapId);
-            TextureBinding mainTex = new(source, MainTexId);
+            TextureBinding albedo = Diffuse(source);
             TextureBinding emission = new(source, EmissionMapId);
 
             Color baseColor = source.HasProperty(BaseColorId)
@@ -495,13 +517,13 @@ namespace CoastalSanctuary.Runtime
             // WHY: MToon and GLB importers can leave an incompatible queue or disabled passes on a cloned material.
             Material instance = new(shader)
             {
-                name = $"{HeroName} - {source.name}",
+                name = IsStarRail(source.name) ? source.name : $"{HeroName} - {source.name}",
                 hideFlags = transient ? HideFlags.DontSave : HideFlags.None
             };
 
-            TextureBinding albedo = baseMap.Texture ? baseMap : mainTex;
             albedo.Apply(instance, BaseMapId);
-            (mainTex.Texture ? mainTex : albedo).Apply(instance, MainTexId);
+            albedo.Apply(instance, MainTexId);
+            albedo.Apply(instance, HdrpBaseMapId);
             emission.Apply(instance, EmissionMapId);
 
             SetColor(instance, BaseColorId, baseColor);
@@ -517,6 +539,19 @@ namespace CoastalSanctuary.Runtime
 
             foreach (int property in SurfaceIds)
                 SetFloat(material, property, (float)surface);
+
+            if (IsStarRail(sourceName))
+            {
+                bool face = surface == Surface.SkinFace;
+                SetColor(material, ShadowColorId, face ? new Color(1f, .91f, .84f) : palette.Shadow);
+                SetColor(material, RimColorId, palette.Rim);
+                SetColor(material, OutlineColorId, palette.Outline);
+                SetFloat(material, RimStrengthId, face ? .22f : surface == Surface.HairAniso ? .56f : .38f);
+                SetFloat(material, OutlineWidthId, face ? .0008f : .85f);
+                SetFloat(material, CutoffId, 0f);
+                SetFloat(material, CullId, face ? 2f : 0f);
+                return;
+            }
 
             bool pale = IsGoddess && (surface == Surface.HairAniso || surface == Surface.SilkCloth);
             Color rim = IsGoddess && !pale
@@ -573,8 +608,17 @@ namespace CoastalSanctuary.Runtime
         }
 #endif
 
+        private static bool IsStarRail(string name) => name.StartsWith("SR_", StringComparison.OrdinalIgnoreCase);
+
         private static Surface Classify(string materialName)
         {
+            if (IsStarRail(materialName))
+            {
+                if (materialName.Contains("_Face", StringComparison.OrdinalIgnoreCase)) return Surface.SkinFace;
+                if (materialName.Contains("_Hair", StringComparison.OrdinalIgnoreCase)) return Surface.HairAniso;
+                if (materialName.Contains("_Body", StringComparison.OrdinalIgnoreCase)) return Surface.SilkCloth;
+            }
+
             if (materialName.IndexOf("hair_wear", StringComparison.OrdinalIgnoreCase) >= 0)
                 return Surface.SilkCloth;
 
@@ -671,6 +715,9 @@ namespace CoastalSanctuary.Runtime
             if (humanoid)
                 return humanoid;
 
+            Transform exact = left ? ResolveBoneByNames("Wrist_L", "LeftHand") : ResolveBoneByNames("Wrist_R", "RightHand");
+            if (exact) return exact;
+
             Transform best = null;
             int bestScore = int.MinValue;
             string side = left ? "left" : "right";
@@ -754,28 +801,27 @@ namespace CoastalSanctuary.Runtime
             if (socket.IsChildOf(weapon.transform))
                 return null;
 
-            weapon.transform.SetParent(socket, false);
+            // WHY: HSR wrists inherit a 0.01 scale. Preserve the blade's world length at attachment.
+            weapon.transform.SetParent(socket, true);
             weapon.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
-            if (!leftHand && weapon.name == "Astrolabe")
-                BindAstrolabeGrip(weapon.transform);
+            if (!leftHand && weapon.name == "Starblade")
+                BindStarbladeGrip(weapon.transform);
 
             return socket;
         }
 
-        private void BindAstrolabeGrip(Transform weapon)
+        private void BindStarbladeGrip(Transform weapon)
         {
             if (!weapon) return;
             boundWeapon = weapon;
             weaponPose.Bone = weapon;
-            // WHY: The child mesh retains the GLB's display offset (-0.34, 0.99, 0) after attaching the root.
-            Transform shaft = weapon.Find("Astrolabe");
-            if (shaft) shaft.localPosition = Vector3.zero;
-
-            var index = HumanoidBone(HumanBodyBones.RightIndexProximal) ?? ResolveBoneByNames("J_Bip_R_Index1", "RightHandIndex1");
-            var little = HumanoidBone(HumanBodyBones.RightLittleProximal) ?? ResolveBoneByNames("J_Bip_R_Little1", "RightHandPinky1");
+            var index = HumanoidBone(HumanBodyBones.RightIndexProximal) ?? ResolveBoneByNames("IndexFinger1_R", "RightHandIndex1");
+            var little = HumanoidBone(HumanBodyBones.RightLittleProximal) ?? ResolveBoneByNames("PinkyFinger1_R", "RightHandPinky1");
             if (!index || !little)
             {
-                weapon.localPosition = new Vector3(0.045f, 0.01f, -0.012f);
+                Vector3 reach = rightLowerArmBone ? (rightHandBone.position - rightLowerArmBone.position).normalized : transform.right;
+                weapon.position = rightHandBone.position + reach * .06f;
+                weapon.rotation = transform.rotation * Quaternion.Euler(65f, 15f, 0f);
                 return;
             }
 
@@ -787,17 +833,18 @@ namespace CoastalSanctuary.Runtime
             Vector3 axis = (indexBase - littleBase).normalized;
             Vector3 fingers = Vector3.ProjectOnPlane((indexBase + littleBase) * 0.5f - wrist, axis);
             if (axis.sqrMagnitude < 0.001f || fingers.sqrMagnitude < 0.000001f) return;
-            Vector3 grip = wrist + fingers * 0.88f + Vector3.Cross(fingers, axis) * 0.35f;
+            Vector3 grip = wrist + fingers * 0.88f + Vector3.Cross(fingers, axis) * 0.29f;
+            weapon.localScale = new Vector3(0.42f, 0.94f, 0.42f);
             weapon.SetLocalPositionAndRotation(grip, Quaternion.LookRotation(fingers, axis));
         }
 
-        private void HoldAstrolabe(float weight)
+        private void HoldStarblade(float weight)
         {
             Vector3 side = transform.right;
             Vector3 forward = transform.forward;
-            Vector3 axis = (transform.up + side * 0.18f - forward * 0.16f).normalized;
+            Vector3 axis = (forward + side * .32f + transform.up * .45f).normalized;
             Quaternion tilt = Quaternion.FromToRotation(boundWeapon.up, axis);
-            tilt = Quaternion.RotateTowards(Quaternion.identity, tilt, 16f);
+            tilt = Quaternion.RotateTowards(Quaternion.identity, tilt, 32f);
             Quaternion correction = Quaternion.Slerp(Quaternion.identity, tilt, weight * Mathf.Lerp(0.7f, 0.2f, motion.x));
             weaponPose.Apply(Quaternion.Inverse(boundWeapon.parent.rotation) * correction * boundWeapon.rotation);
         }
@@ -981,7 +1028,7 @@ namespace CoastalSanctuary.Runtime
             float stride = Mathf.Sin(state.normalizedTime * Mathf.PI * 2f) * motion.x;
             ApplyPosture(stride, weight);
             if (drawn)
-                HoldAstrolabe(weight * Mathf.SmoothStep(0f, 1f, drawWeight));
+                HoldStarblade(weight * Mathf.SmoothStep(0f, 1f, drawWeight));
         }
 
         private void ApplyPosture(float stride, float weight)

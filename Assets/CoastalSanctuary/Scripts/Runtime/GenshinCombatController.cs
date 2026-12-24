@@ -24,6 +24,7 @@ namespace CoastalSanctuary.Runtime
         public Transform HeroContainer;
         public Transform ShowcasePedestal;
         public GameObject[] HeroModels = new GameObject[1];
+        public string[] HeroNames = { "Jingliu" };
         public GameObject[] WeaponModels = new GameObject[1];
         public Transform[] SitAnchors;
         public CampaignBossDirector BossDirector;
@@ -69,6 +70,9 @@ namespace CoastalSanctuary.Runtime
         public float[] SkillMaxCooldowns { get; } = new float[5];
         internal float DashCooldownRemaining => dashCooldown;
         internal Vector3 CaptureMove { get; set; }
+        public int ActiveHeroIndex { get; private set; }
+        public string ActiveHeroName => HeroNames != null && ActiveHeroIndex < HeroNames.Length &&
+            !string.IsNullOrWhiteSpace(HeroNames[ActiveHeroIndex]) ? HeroNames[ActiveHeroIndex] : "Jingliu";
         public bool WeaponVisible { get; private set; }
         public bool ShowcasePoseActive { get; private set; }
         public int ShowcaseTab { get; private set; }
@@ -92,6 +96,7 @@ namespace CoastalSanctuary.Runtime
         static readonly float[] Damage = { 18f, 46f, 62f, 85f, 145f };
         static readonly float[] ComboDamage = { 1f, 1.2f, 1.65f };
 
+        static readonly int LocomotionId = Animator.StringToHash("Base Layer.Locomotion");
         static readonly int SpeedId = Animator.StringToHash("Speed");
         static readonly int GroundedId = Animator.StringToHash("Grounded");
         static readonly int JumpId = Animator.StringToHash("Jump");
@@ -201,14 +206,16 @@ namespace CoastalSanctuary.Runtime
             if (HeroContainer) visualOrigin = HeroContainer.localPosition;
 
             initialized = true;
-            SetActiveHeroModel(0);
-            RefreshWeapon();
+            state.BindRoster(HeroModels, HeroNames);
+            SetActiveHeroModel(state.GetActiveHeroIndex());
             FindNearestBench();
         }
 
         public void RefreshCombatStats()
         {
-            var stats = state.GetHeroCombatStats(0);
+            int selected = state.GetActiveHeroIndex();
+            if (ActiveHeroIndex != selected) SetActiveHeroModel(selected);
+            var stats = state.GetHeroCombatStats(ActiveHeroIndex);
             float ratio = PlayerMaxHp > 0f ? Mathf.Clamp01(PlayerHp / PlayerMaxHp) : 1f;
             if (PlayerMaxHp != stats.hp)
             {
@@ -229,7 +236,7 @@ namespace CoastalSanctuary.Runtime
         }
 
         public float GetSkillDamageMultiplier(int slotIndex) =>
-            slotIndex == 0 ? 1f : state.GetHeroSkillMultiplier(0, slotIndex - 1);
+            slotIndex == 0 ? 1f : state.GetHeroSkillMultiplier(ActiveHeroIndex, slotIndex - 1);
 
         void ResolveView()
         {
@@ -591,9 +598,8 @@ namespace CoastalSanctuary.Runtime
             // WHY: The master scene puts the controller on HeroContainer. Move only its visual child.
             if (!model || model == transform)
             {
-                if (ActiveMode != GameScreenMode.Showcase || HeroModels == null ||
-                    HeroModels.Length == 0 || !HeroModels[0]) return;
-                model = HeroModels[0].transform;
+                if (ActiveMode != GameScreenMode.Showcase || !ActiveModel) return;
+                model = ActiveModel.transform;
             }
             if (model == transform || ShowcasePedestal.IsChildOf(model)) return;
 
@@ -604,7 +610,7 @@ namespace CoastalSanctuary.Runtime
             originalScale = showcaseRoot.localScale;
 
             showcaseRoot.SetParent(ShowcasePedestal, false);
-            showcaseRoot.localPosition = Vector3.zero;
+            showcaseRoot.localPosition = Vector3.up * originalPosition.y;
             showcaseRoot.localRotation = Quaternion.identity;
         }
 
@@ -619,31 +625,58 @@ namespace CoastalSanctuary.Runtime
             showcaseRoot = null;
         }
 
-        public int SwapParty(int slot) => 0;
+        GameObject ActiveModel => HeroModels != null && ActiveHeroIndex < HeroModels.Length
+            ? HeroModels[ActiveHeroIndex] : null;
 
-        public void SetActiveHeroModel(int heroIndex)
+        public int SwapParty(int slot) => ActiveHeroIndex;
+
+        public void SetActiveHeroModel(int index)
         {
-            MeleeHeroIndex = RangedHeroIndex = 0;
             if (HeroModels == null || HeroModels.Length == 0) return;
-
-            for (int i = 0; i < HeroModels.Length; i++)
-                if (HeroModels[i] && HeroModels[i] != gameObject)
-                    HeroModels[i].SetActive(i == 0);
-
-            GameObject model = HeroModels[0];
-            visual = model ? model.GetComponentInChildren<HeroVisualUpgrader>(true) : null;
-            animator = model ? model.GetComponentInChildren<Animator>(true) : null;
-            parameters.Clear();
-
-            if (animator && animator.runtimeAnimatorController)
+            index = Mathf.Clamp(index, 0, HeroModels.Length - 1);
+            GameObject model = HeroModels[index];
+            if (!model || model == gameObject) return;
+            var next = model.GetComponentInChildren<Animator>(true);
+            if (!next || !next.runtimeAnimatorController || !next.avatar || !next.avatar.isValid || !next.avatar.isHuman)
             {
-                foreach (AnimatorControllerParameter parameter in animator.parameters)
-                    parameters[parameter.nameHash] = parameter.type;
+                Debug.LogError($"Invalid Humanoid animator for {model.name}.", model);
+                return;
             }
 
-            SetBool(PoseId, ShowcasePoseActive);
-            SetBool(SitId, ActiveMode == GameScreenMode.Sit);
+            if (index != ActiveHeroIndex || animator != next || !model.activeSelf || !next.enabled)
+            {
+                SetCastLift(0f);
+                RestoreShowcase();
+                for (int i = 0; i < HeroModels.Length; i++)
+                {
+                    if (i == index) continue;
+                    if (HeroModels[i] && HeroModels[i] != gameObject && HeroModels[i].activeSelf)
+                        HeroModels[i].SetActive(false);
+                    SetWeaponVisible(i, false);
+                }
+
+                ActiveHeroIndex = MeleeHeroIndex = RangedHeroIndex = index;
+                weaponTimer = WeaponStowDelay;
+                model.SetActive(true);
+                if (ActiveMode is GameScreenMode.Heroes or GameScreenMode.Showcase) PlaceShowcase();
+                visual = model.GetComponentInChildren<HeroVisualUpgrader>(true);
+                animator = next;
+                animator.enabled = true;
+                animator.speed = 1f;
+                animator.Rebind();
+                parameters.Clear();
+                foreach (AnimatorControllerParameter parameter in animator.parameters)
+                    parameters[parameter.nameHash] = parameter.type;
+
+                // WHY: Evaluate immediately even while the roster has paused the world.
+                animator.Play(LocomotionId, 0, 0f);
+                SetBool(PoseId, ShowcasePoseActive);
+                SetBool(SitId, ActiveMode == GameScreenMode.Sit);
+                animator.Update(0f);
+            }
+
             RefreshWeapon();
+            state.SetSelectedHero(index);
         }
 
         bool HasParameter(int id, AnimatorControllerParameterType type) =>
@@ -672,16 +705,15 @@ namespace CoastalSanctuary.Runtime
                 _ => false
             };
 
-            if (WeaponModels == null) return;
+            SetWeaponVisible(ActiveHeroIndex, WeaponVisible);
+        }
 
-            for (int i = 0; i < WeaponModels.Length; i++)
-            {
-                GameObject weapon = WeaponModels[i];
-                bool visible = WeaponVisible && i == 0;
-
-                if (weapon && weapon != gameObject && weapon.activeSelf != visible)
-                    weapon.SetActive(visible);
-            }
+        void SetWeaponVisible(int index, bool visible)
+        {
+            if (WeaponModels == null || index >= WeaponModels.Length) return;
+            GameObject weapon = WeaponModels[index];
+            if (weapon && weapon != gameObject && weapon.activeSelf != visible)
+                weapon.SetActive(visible);
         }
 
         public void ResetCooldownsForCapture()
@@ -871,8 +903,8 @@ namespace CoastalSanctuary.Runtime
         {
             if (liftRoot) liftRoot.localPosition = liftRest;
             liftRoot = null;
-            if (height <= 0f || HeroModels == null || HeroModels.Length == 0 || !HeroModels[0]) return;
-            Transform model = HeroModels[0].transform;
+            if (height <= 0f || !ActiveModel) return;
+            Transform model = ActiveModel.transform;
             if (model == transform) return;
             liftRoot = model;
             liftRest = model.localPosition;

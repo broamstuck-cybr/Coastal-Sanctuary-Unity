@@ -100,6 +100,29 @@ namespace CoastalSanctuary.Runtime
                     colliders.Add(new BodyCollider { bone = b, localOffset = offset, radius = radius, forHair = hair, forSkirt = skirt });
             }
 
+            if (bones.ContainsKey("Root_M"))
+            {
+                // WHY: HSR's long bone axis is local X. Derive offsets from the actual joints in mesh units.
+                void Along(string start, string end, float fraction, float radius, bool hair, bool skirt)
+                {
+                    if (!bones.TryGetValue(start, out var a) || !bones.TryGetValue(end, out var b)) return;
+                    Add(start, a.InverseTransformPoint(b.position) * fraction, radius, hair, skirt);
+                }
+                Along("Head_M", "Neck_M", -.8f, .12f, true, false);
+                Along("Neck_M", "Head_M", .3f, .065f, true, false);
+                Along("Chest_M", "Neck_M", .3f, .125f, true, false);
+                Along("Spine2_M", "Chest_M", .4f, .12f, true, true);
+                Add("Root_M", Vector3.zero, .125f, false, true);
+                foreach (var side in new[] { "_L", "_R" })
+                {
+                    Along("Hip" + side, "Knee" + side, .2f, .105f, false, true);
+                    Along("Hip" + side, "Knee" + side, .65f, .09f, false, true);
+                    Along("Knee" + side, "Ankle" + side, .25f, .075f, false, true);
+                    Along("Shoulder" + side, "Elbow" + side, .3f, .06f, true, false);
+                }
+                return;
+            }
+
             // Head & torso colliders prevent hair from sinking through face/shoulders
             Add("J_Bip_C_Head", new Vector3(0f, 0.08f, 0f), 0.125f, true, false);
             Add("J_Bip_C_Neck", new Vector3(0f, 0.02f, 0f), 0.075f, true, false);
@@ -134,7 +157,7 @@ namespace CoastalSanctuary.Runtime
             if (child && child.localPosition.sqrMagnitude > 0.00001f)
             {
                 localDir = child.localPosition.normalized;
-                length = child.localPosition.magnitude;
+                length = Vector3.Distance(bone.position, child.position);
             }
             else
             {
@@ -142,12 +165,11 @@ namespace CoastalSanctuary.Runtime
                 length = 0.09f;
             }
 
-            // Detect if parent chain belongs to UpperLeg (Roxie J_Sec_*_SkirtFront/Back are thigh-parented!)
             bool thighParented = false;
             Transform p = bone.parent;
             while (p && p != transform)
             {
-                if (p.name.Contains("UpperLeg")) { thighParented = true; break; }
+                if (p.name is "Hip_L" or "Hip_R" || p.name.Contains("UpperLeg")) { thighParented = true; break; }
                 p = p.parent;
             }
 

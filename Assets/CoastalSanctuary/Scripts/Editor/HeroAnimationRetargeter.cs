@@ -14,10 +14,8 @@ namespace CoastalSanctuary.Editor
         const string Dir = Art + "Animations/";
         const string Output = Dir + "Retargeted/";
         const string Path = Dir + "CoastalHeroController.controller";
-        const string VersionTag = "v23_roxie_aaa";
+        const string VersionTag = "v26_generic_selection";
         const float Fade = 0.14f;
-
-        static readonly string[] Heroes = { "Roxie_AAA.glb" };
 
         static readonly string[] Moves =
         {
@@ -195,11 +193,10 @@ namespace CoastalSanctuary.Editor
                     .OrderByDescending(c => c.length)
                     .ToArray());
 
-            var rigs = Heroes.Select(h => new Rig(
-                AssetDatabase.LoadAssetAtPath<GameObject>(
-                    Art + "Characters/" + h)
-                ?? throw new InvalidOperationException(
-                    "Missing hero: " + h))).ToArray();
+            var rigs = Selection.gameObjects
+                .Where(model => model.GetComponentsInChildren<Transform>(true).Any(t => t.name == "J_Bip_C_Hips"))
+                .Select(model => new Rig(model)).ToArray();
+            if (rigs.Length == 0) return HumanoidAnimationControllerBuilder.BuildOrLoad();
 
             var existing = AssetDatabase
                 .LoadAssetAtPath<AnimatorController>(Path);

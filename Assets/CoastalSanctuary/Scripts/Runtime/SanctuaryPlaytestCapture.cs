@@ -28,7 +28,7 @@ namespace CoastalSanctuary.Runtime
         Canvas[] canvases;
         string outputDir;
         Vector3 forward, side;
-        Transform heroHead, leftEye, rightEye;
+        Transform hero, heroHead, leftEye, rightEye;
         float revealSide;
 
         IEnumerator Start()
@@ -122,23 +122,13 @@ namespace CoastalSanctuary.Runtime
             weather = FindFirstObjectByType<SanctuaryWeatherManager>();
             cam = Camera.main;
             if (!combat || !ui || !ui.isActiveAndEnabled || !boss || !weather || !cam ||
-                combat.HeroModels == null || combat.HeroModels.Length == 0 || !combat.HeroModels[0] ||
-                ui.HeroPortraits == null || ui.HeroPortraits.Length == 0 || !ui.HeroPortraits[0] ||
                 !ui.MinimapMapTexture || !ui.HeadingTmpFont || !ui.BodyTmpFont)
-                throw new InvalidOperationException("Incomplete scene, Roxie_AAA or HUD assets.");
+                throw new InvalidOperationException("Incomplete scene or HUD assets.");
 
             canvases = ui.GetComponentsInChildren<Canvas>(true);
             if (canvases.Length == 0) throw new InvalidOperationException("Missing HUD canvas.");
             combat.SetMode(GameScreenMode.Play);
-            combat.SetActiveHeroModel(0);
-            var animator = combat.HeroModels[0].GetComponentInChildren<Animator>();
-            if (animator && animator.isHuman)
-                heroHead = animator.GetBoneTransform(HumanBodyBones.Head);
-            if (heroHead)
-            {
-                leftEye = heroHead.Find("EyeL");
-                rightEye = heroHead.Find("EyeR");
-            }
+            SelectHero(0);
             if (combat.CameraRig) combat.CameraRig.enabled = false;
             Time.timeScale = 1f;
             HudVisible(false);
@@ -147,6 +137,38 @@ namespace CoastalSanctuary.Runtime
             weather.SetWeather(0);
             weather.SetTime(Trailer >= 0 ? 18.1f : 16.8f);
             combat.TeleportTo(PlazaStone, 195f);
+        }
+
+        void SelectHero(int index)
+        {
+            if (combat.HeroModels == null || combat.HeroModels.Length <= index || !combat.HeroModels[index] ||
+                combat.WeaponModels == null || combat.WeaponModels.Length <= index || !combat.WeaponModels[index] ||
+                ui.HeroPortraits == null || ui.HeroPortraits.Length <= index || !ui.HeroPortraits[index])
+                throw new InvalidOperationException($"Missing model, sword or portrait for hero {index}.");
+
+            combat.SetActiveHeroModel(index);
+            if (combat.ActiveHeroIndex != index || !combat.HeroModels[index].activeInHierarchy)
+                throw new InvalidOperationException($"Could not activate hero {index}.");
+
+            hero = combat.HeroModels[index].transform;
+            var animator = hero.GetComponentInChildren<Animator>();
+            heroHead = animator && animator.avatar && animator.avatar.isValid && animator.isHuman
+                ? animator.GetBoneTransform(HumanBodyBones.Head) : null;
+            leftEye = rightEye = null;
+            foreach (var bone in hero.GetComponentsInChildren<Transform>(true))
+            {
+                if (!heroHead && bone.name == "Head_M") heroHead = bone;
+                if (bone.name is "eye_L" or "EyeL") leftEye = bone;
+                if (bone.name is "eye_R" or "EyeR") rightEye = bone;
+            }
+        }
+
+        void ShowcaseHero(int index, float offset)
+        {
+            SelectHero(index);
+            HudVisible(true);
+            Frame(hero.position + HeroFront() * 4.2f + hero.right * offset + Vector3.up * 1.13f,
+                hero.position + Vector3.up * .73f + hero.right * .76f, 36f);
         }
 
         void HudVisible(bool visible)
@@ -163,7 +185,7 @@ namespace CoastalSanctuary.Runtime
 
         Vector3 HeroFront()
         {
-            var facing = combat.HeroModels[0].transform.forward;
+            var facing = hero.forward;
             if (!heroHead || !leftEye || !rightEye) return facing;
             var gaze = (leftEye.position + rightEye.position) * .5f - heroHead.position;
             return Vector3.Dot(gaze, facing) < 0f ? -facing : facing;
@@ -174,6 +196,7 @@ namespace CoastalSanctuary.Runtime
         void StartBoss()
         {
             ui.OpenModalForPreview("none");
+            SelectHero(0);
             combat.CaptureMove = Vector3.zero;
             combat.SetMode(GameScreenMode.Play);
             Time.timeScale = 1f;
@@ -244,29 +267,32 @@ namespace CoastalSanctuary.Runtime
             Add("05-playmode-roxie-closeup.png", 14, () =>
             {
                 HudVisible(false);
-                var hero = combat.HeroModels[0].transform;
                 Frame(hero.position + HeroFront() * 3.12f + hero.right * .36f + Vector3.up * 1.08f,
                     hero.position + Vector3.up * .86f, 36f);
             });
             Add("17-v23-roxie-face-closeup.png", 12, () =>
             {
-                var hero = combat.HeroModels[0].transform;
-                var focus = heroHead ? heroHead.position : hero.position + Vector3.up * 1.48f;
+                var focus = leftEye && rightEye ? (leftEye.position + rightEye.position) * .5f :
+                    heroHead ? heroHead.position : hero.position + Vector3.up * 1.48f;
                 Frame(focus + HeroFront() * 1.05f + hero.right * .11f + Vector3.up * .05f, focus, 32f);
             });
             Add("17b-v25-roxie-back-3q.png", 12, () =>
             {
-                var focus = combat.HeroModels[0].transform.position + Vector3.up * .88f;
+                var focus = hero.position + Vector3.up * .88f;
                 var rearLeft = Quaternion.AngleAxis(35f, Vector3.up) * -HeroFront();
                 Frame(focus + rearLeft * 2.6f + Vector3.up * .16f, focus, 44f);
             });
+            Add("05b-v26-acheron-showcase.png", 24, () => ShowcaseHero(1, -.62f));
+            Add("05c-v26-kafka-showcase.png", 24, () => ShowcaseHero(2, 1.48f));
             Add("06-playmode-los1-modes-ui.png", 10, () =>
             {
+                SelectHero(0);
                 FrameHud();
                 HudVisible(true);
                 ui.OpenModalForPreview("modes");
             });
-            Add("08-playmode-equipment-runes-ui.png", 10, () => ui.OpenModalForPreview("heroes"));
+            Add("08-playmode-equipment-runes-ui.png", 10, () => ui.OpenModalForPreview("equipment"));
+            Add("08b-v26-roster-selector-ui.png", 10, () => ui.OpenModalForPreview("roster"));
             Add("11-playmode-shop-forge-ui.png", 10, () => ui.OpenModalForPreview("shop"));
             Add("12-playmode-world-map-ui.png", 10, () => ui.OpenModalForPreview("map"));
             Add("13-playmode-settings-ui.png", 10, () => ui.OpenModalForPreview("settings"));

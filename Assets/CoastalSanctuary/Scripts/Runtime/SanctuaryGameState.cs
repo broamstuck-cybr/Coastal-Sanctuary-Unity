@@ -153,7 +153,7 @@ namespace CoastalSanctuary.Runtime
         public int landmarksVisited;
 
         public int[] upgrades = new int[2];
-        public int[] constellations = new int[SanctuaryGameState.HeroCount];
+        public int[] constellations = new int[SanctuaryGameState.ProgressSlotCount];
         public int constellationLevel;
 
         public List<string> ownedRelics = new();
@@ -239,7 +239,7 @@ namespace CoastalSanctuary.Runtime
 
         private static HeroProgressData[] CreateHeroProgress()
         {
-            var result = new HeroProgressData[SanctuaryGameState.HeroCount];
+            var result = new HeroProgressData[SanctuaryGameState.ProgressSlotCount];
 
             for (int i = 0; i < result.Length; i++)
                 result[i] = new HeroProgressData();
@@ -266,6 +266,15 @@ namespace CoastalSanctuary.Runtime
         public string[] constellationNamesVi, constellationNamesEn;
         public int baseHp, baseAtk, baseDef;
         public float baseCrit, baseCritDmg;
+
+        internal HeroMeta ForHero(int position, string heroId, string displayName)
+        {
+            var hero = (HeroMeta)MemberwiseClone();
+            hero.index = position;
+            hero.id = heroId;
+            hero.name = displayName;
+            return hero;
+        }
     }
 
     public struct HeroStats
@@ -349,7 +358,9 @@ namespace CoastalSanctuary.Runtime
     {
         public const int CurrentSchemaVersion = 4;
 
-        public const int HeroCount = 1;
+        public const int HeroCount = 34;
+        // WHY: Switching the character preserves the player's v25 level, skills and upgrades.
+        internal const int ProgressSlotCount = 1;
         public const int LandmarkCount = 12;
         public const int CafeLandmarkIndex = 2;
         public const int MaxWeaponRank = 5;
@@ -416,7 +427,8 @@ namespace CoastalSanctuary.Runtime
             }
         }
 
-        public HeroMeta[] Heroes { get; } = CreateHeroes();
+        public HeroMeta[] Heroes { get; private set; } = CreateHeroes();
+        private HeroProgressData SharedProgress => Data.heroes[0];
         public CommissionDef[] Commissions { get; } = CreateCommissions();
         public ShopItemDef[] ShopItems { get; } = CreateShopItems();
 
@@ -650,15 +662,15 @@ namespace CoastalSanctuary.Runtime
             new HeroMeta
             {
                 index = 0,
-                id = "Roxie_AAA",
-                name = "Roxie",
+                id = "jingliu",
+                name = "Jingliu",
                 rarity = 5,
                 role = HeroRole.Melee,
                 elementEn = "Astral",
                 elementVi = "Tinh Tú",
                 elementColor = new Color32(185, 145, 255, 255),
-                weaponEn = "Celestial Spear",
-                weaponVi = "Thương Thiên Nghi",
+                weaponEn = "Starblade",
+                weaponVi = "Tinh Kiếm",
                 titleEn = "Sovereign of Starlight",
                 titleVi = "Chủ Nhân Ánh Sao",
                 passiveNameEn = "Astral Resonance",
@@ -669,15 +681,15 @@ namespace CoastalSanctuary.Runtime
                 quoteVi = "Những vì sao luôn nhớ con đường ta đã chọn.",
                 storiesEn = new[]
                 {
-                    "Roxie appeared when a silver star fell into the bay.",
-                    "Her spear follows the hidden movements of the heavens.",
-                    "She guards the sanctuary against the silence beyond the rift."
+                    "A silver star fell into the bay.",
+                    "The Starblade traces the paths of the stars.",
+                    "Its light guards the sanctuary against the silence beyond the rift."
                 },
                 storiesVi = new[]
                 {
-                    "Roxie xuất hiện khi một ngôi sao bạc rơi xuống vịnh.",
-                    "Mũi thương của cô chuyển động theo quỹ đạo bí ẩn của bầu trời.",
-                    "Cô bảo vệ thánh địa trước khoảng lặng bên kia khe nứt."
+                    "Một ngôi sao bạc rơi xuống vịnh.",
+                    "Tinh Kiếm vạch nên quỹ đạo của những vì sao.",
+                    "Ánh kiếm bảo vệ thánh địa trước khoảng lặng bên kia khe nứt."
                 },
                 constellationNamesEn = new[]
                 {
@@ -744,11 +756,11 @@ namespace CoastalSanctuary.Runtime
                 60, 0, false) { potionBonus = 1 },
 
             new ShopItemDef("tidePearl", "Tide Pearl", "Ngọc Thủy Triều",
-                "+120 HP for Roxie.", "+120 HP cho Roxie.",
+                "+120 HP.", "+120 HP.",
                 140, 0, true, 0, 120),
 
             new ShopItemDef("emberSeal", "Ember Seal", "Ấn Hỏa Đăng",
-                "+12 ATK for Roxie.", "+12 tấn công cho Roxie.",
+                "+12 ATK.", "+12 tấn công.",
                 180, 1, true, 12),
 
             new ShopItemDef("astralCrown", "Astral Crown", "Vương Miện Tinh Tú",
@@ -760,7 +772,7 @@ namespace CoastalSanctuary.Runtime
                 190, 1, true, 9, 90),
 
             new ShopItemDef("stormCore", "Storm Core", "Lõi Tinh Lôi",
-                "+18 ATK for Roxie.", "+18 tấn công cho Roxie.",
+                "+18 ATK.", "+18 tấn công.",
                 260, 2, true, 18),
 
             new ShopItemDef("moonJade", "Moon Jade", "Nguyệt Ngọc",
@@ -772,8 +784,7 @@ namespace CoastalSanctuary.Runtime
                 120, 0, false)
         };
 
-        private static bool ValidHero(int index) =>
-            (uint)index < HeroCount;
+        private bool ValidHero(int index) => (uint)index < Heroes.Length;
 
         private static bool ValidStage(int chapter, int stage) =>
             chapter >= 1 && chapter <= ChapterCount &&
@@ -813,26 +824,46 @@ namespace CoastalSanctuary.Runtime
 
         public int GetARLevel() => CalculateAccountLevel(Data.xp);
 
-        public int GetActiveHeroIndex() => 0;
+        internal void BindRoster(GameObject[] models, string[] names)
+        {
+            if (models == null || models.Length == 0) return;
+            var roster = new HeroMeta[Mathf.Min(HeroCount, models.Length)];
+            for (int i = 0; i < roster.Length; i++)
+            {
+                string id = models[i] ? models[i].name : string.Empty;
+                string displayName = names != null && i < names.Length ? names[i] : id;
+                roster[i] = Heroes[0].ForHero(i, id, displayName);
+            }
+            Heroes = roster;
+        }
 
-        public HeroMeta GetActiveHero() => Heroes[0];
+        public int GetActiveHeroIndex() => Mathf.Clamp(Data.selectedHeroIndex, 0, Heroes.Length - 1);
+
+        public HeroMeta GetActiveHero() => Heroes[GetActiveHeroIndex()];
+
+        public void SetSelectedHero(int index)
+        {
+            SetSaved(ref Data.selectedHeroIndex, Mathf.Clamp(index, 0, Heroes.Length - 1));
+        }
 
         public bool SelectHero(int heroIndex)
         {
-            SyncPartyFields(Data);
-            return ValidHero(heroIndex);
+            if (!ValidHero(heroIndex)) return false;
+            SetSelectedHero(heroIndex);
+            return true;
         }
 
         public bool SetActiveSlot(int slot) => SelectHero(slot);
 
         public bool SetParty(int meleeHeroIndex, int rangedHeroIndex) =>
-            SelectHero(meleeHeroIndex) && ValidHero(rangedHeroIndex);
+            ValidHero(rangedHeroIndex) && SelectHero(meleeHeroIndex);
 
         private static void SyncPartyFields(SaveData state)
         {
             state.selectedMeleeIndex = state.selectedRangedIndex = 0;
             state.partySlot0 = state.partySlot1 = 0;
-            state.selectedHeroIndex = state.activeSlot = 0;
+            state.activeSlot = 0;
+            state.selectedHeroIndex = Mathf.Clamp(state.selectedHeroIndex, 0, HeroCount - 1);
         }
 
         public string GetChapterName(int chapter)
@@ -1384,7 +1415,7 @@ namespace CoastalSanctuary.Runtime
 
         public HeroProgressData GetHeroProgress(int heroIndex)
         {
-            return ValidHero(heroIndex) ? Data.heroes[heroIndex] : null;
+            return ValidHero(heroIndex) ? SharedProgress : null;
         }
 
         public int GetHeroLevelUpgradeCost(int heroIndex)
@@ -1404,7 +1435,7 @@ namespace CoastalSanctuary.Runtime
             if (cost <= 0 || !Spend(cost, 0))
                 return false;
 
-            Data.heroes[heroIndex].level++;
+            SharedProgress.level++;
             Commit();
             return true;
         }
@@ -1414,7 +1445,7 @@ namespace CoastalSanctuary.Runtime
             if (!ValidHero(heroIndex) || (uint)skillIdx >= HeroSkillCount)
                 return 0;
 
-            int level = Data.heroes[heroIndex].skillLevels[skillIdx];
+            int level = SharedProgress.skillLevels[skillIdx];
 
             if (level < 1 || level >= MaxSkillLevel)
                 return 0;
@@ -1430,7 +1461,7 @@ namespace CoastalSanctuary.Runtime
             if (cost <= 0 || !Spend(cost, 0))
                 return false;
 
-            Data.heroes[heroIndex].skillLevels[skillIdx]++;
+            SharedProgress.skillLevels[skillIdx]++;
             Commit();
             return true;
         }
@@ -1440,7 +1471,7 @@ namespace CoastalSanctuary.Runtime
             if (!ValidHero(heroIndex) || (uint)skillIdx >= HeroSkillCount)
                 return 0f;
 
-            int level = Data.heroes[heroIndex].skillLevels[skillIdx];
+            int level = SharedProgress.skillLevels[skillIdx];
             return 1f + (level - 1) * (skillIdx == 3 ? 0.12f : 0.08f);
         }
 
@@ -1462,7 +1493,7 @@ namespace CoastalSanctuary.Runtime
                 return false;
 
             Data.soulStones -= cost;
-            Data.heroes[heroIndex].stars++;
+            SharedProgress.stars++;
 
             Commit();
             return true;
@@ -1481,7 +1512,7 @@ namespace CoastalSanctuary.Runtime
                 throw new ArgumentOutOfRangeException(nameof(heroIndex));
 
             HeroMeta hero = Heroes[heroIndex];
-            HeroProgressData progress = Data.heroes[heroIndex];
+            HeroProgressData progress = SharedProgress;
 
             int rank = Data.upgrades[(int)hero.role];
             float constellationBonus = 1f + ConstellationLevel * 0.04f;
@@ -1966,7 +1997,7 @@ namespace CoastalSanctuary.Runtime
                 state.lastDailyResetUtc = 0;
 
             Array.Resize(ref state.upgrades, 2);
-            Array.Resize(ref state.constellations, HeroCount);
+            Array.Resize(ref state.constellations, ProgressSlotCount);
 
             for (int i = 0; i < state.upgrades.Length; i++)
                 state.upgrades[i] = Mathf.Clamp(state.upgrades[i], 0, MaxWeaponRank);
@@ -2026,9 +2057,9 @@ namespace CoastalSanctuary.Runtime
 
         private static void NormalizeHeroes(SaveData state)
         {
-            Array.Resize(ref state.heroes, HeroCount);
+            Array.Resize(ref state.heroes, ProgressSlotCount);
 
-            for (int i = 0; i < HeroCount; i++)
+            for (int i = 0; i < ProgressSlotCount; i++)
             {
                 HeroProgressData hero = state.heroes[i] ??=
                     new HeroProgressData();
@@ -2090,12 +2121,13 @@ namespace CoastalSanctuary.Runtime
 
         private static void MigrateLegacy(SaveData state, string json)
         {
-            // WHY: Roxie occupied slot 2 before schema 3. Move her progress before resizing.
-            const int legacyRoxie = 2;
-            if (state.heroes != null && state.heroes.Length > legacyRoxie && state.heroes[legacyRoxie] != null)
-                state.heroes[0] = state.heroes[legacyRoxie];
-            if (state.constellations != null && state.constellations.Length > legacyRoxie)
-                state.constellations[0] = state.constellations[legacyRoxie];
+            // WHY: The main character occupied slot 2 before schema 3. Preserve progress before resizing.
+            const int legacyHero = 2;
+            state.selectedHeroIndex = 0;
+            if (state.heroes != null && state.heroes.Length > legacyHero && state.heroes[legacyHero] != null)
+                state.heroes[0] = state.heroes[legacyHero];
+            if (state.constellations != null && state.constellations.Length > legacyHero)
+                state.constellations[0] = state.constellations[legacyHero];
             SyncPartyFields(state);
 
             state.campaignWins = Mathf.Max(state.campaignWins, state.clears);
