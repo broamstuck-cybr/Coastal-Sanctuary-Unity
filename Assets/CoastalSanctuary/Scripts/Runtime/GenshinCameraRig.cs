@@ -1,5 +1,9 @@
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
+using UnityEngine.Rendering;
 
 namespace CoastalSanctuary.Runtime
 {
@@ -62,7 +66,14 @@ namespace CoastalSanctuary.Runtime
 
         [Header("Showcase Pedestal")]
         [SerializeField] private float showcaseYaw = 180f;
-        [SerializeField] private float showcasePitch = 3f;
+        [SerializeField] private float showcasePitch = 4f;
+        public Shader ShowcaseBackdropShader;
+
+        public bool ShowcaseAutoRotate { get; set; }
+        public bool ShowcasePanEnabled { get; set; }
+        public float ShowcaseDistance { get; private set; } = 3.25f;
+        public Vector2 ShowcasePanOffset { get; private set; }
+        public int ShowcaseBackdropIndex { get; private set; }
 
         [SerializeField, Min(0.001f)]
         private float showcaseSmoothTime = 0.18f;
@@ -143,9 +154,19 @@ namespace CoastalSanctuary.Runtime
 
         private static readonly ShowcasePreset[] ShowcasePresets =
         {
-            new ShowcasePreset(0.95f, 3.25f, 42f),
-            new ShowcasePreset(1.32f, 1.85f, 38f),
-            new ShowcasePreset(1.55f, 0.92f, 32f)
+            new ShowcasePreset(0.92f, 3.20f, 40f),
+            new ShowcasePreset(1.22f, 1.85f, 36f),
+            new ShowcasePreset(1.48f, 0.96f, 30f)
+        };
+
+        private static readonly Color32[] ShowcaseBackdrops =
+        {
+            new Color32(0, 0, 0, 0),
+            new Color32(0x17, 0x20, 0x33, 255),
+            new Color32(0x07, 0x11, 0x10, 255),
+            new Color32(0x19, 0x19, 0x19, 255),
+            new Color32(0x2b, 0x20, 0x24, 255),
+            new Color32(0xe8, 0xe2, 0xd8, 255)
         };
 
         private float OrbitSensitivity => Sensitivity *
@@ -180,7 +201,15 @@ namespace CoastalSanctuary.Runtime
         private int _showcasePreset;
         private float _showcaseAngularVelocity;
         private int _lastShowcaseInputFrame = -1;
-        private bool _showcaseDragging;
+        private ButtonControl _showcaseDragButton;
+        private bool _showcasePanning;
+        private Transform _showcaseHero;
+        private readonly List<Transform> _showcaseBones = new();
+        private float _showcaseFrontYaw;
+        private GameObject _backdrop;
+        private Mesh _backdropMesh;
+        private Material _backdropMaterial;
+        private Renderer _platform;
 
         private float _titleAngle;
         private float _titleTime;
@@ -221,6 +250,7 @@ namespace CoastalSanctuary.Runtime
             _snapPending = true;
             _skipMouseDelta = true;
             _wasPointerLocked = Cursor.lockState == CursorLockMode.Locked;
+            RefreshBackdrop();
         }
 
         private void OnDisable()
@@ -228,6 +258,14 @@ namespace CoastalSanctuary.Runtime
             SetCursorLock(false);
             ResetMotion();
             _trauma = _impact = 0f;
+            RefreshBackdrop();
+        }
+
+        private void OnDestroy()
+        {
+            if (_backdrop) Destroy(_backdrop);
+            if (_backdropMesh) Destroy(_backdropMesh);
+            if (_backdropMaterial) Destroy(_backdropMaterial);
         }
 
         private void OnApplicationFocus(bool hasFocus)
@@ -235,7 +273,7 @@ namespace CoastalSanctuary.Runtime
             _applicationFocused = hasFocus;
             if (!hasFocus) SetCursorLock(false);
             _skipMouseDelta = true;
-            _showcaseDragging = false;
+            _showcaseDragButton = null;
             _showcaseAngularVelocity = 0f;
         }
 
@@ -245,7 +283,7 @@ namespace CoastalSanctuary.Runtime
             gameplayPitch = Mathf.Clamp(gameplayPitch, MinPitch, MaxPitch);
             gameplayFov = Mathf.Clamp(gameplayFov, 15f, 100f);
 
-            showcasePitch = Mathf.Clamp(showcasePitch, -15f, 30f);
+            showcasePitch = Mathf.Clamp(showcasePitch, -18f, 38f);
             titleDistance = Mathf.Max(0.1f, titleDistance);
             titlePitch = Mathf.Clamp(titlePitch, -10f, 80f);
             titleFov = Mathf.Clamp(titleFov, 15f, 100f);
@@ -281,6 +319,7 @@ namespace CoastalSanctuary.Runtime
                     break;
 
                 case CameraMode.ShowcasePedestal:
+                    ResetShowcaseView();
                     _viewYaw = showcaseYaw;
                     _viewPitch = showcasePitch;
                     break;
@@ -290,11 +329,145 @@ namespace CoastalSanctuary.Runtime
                     _viewPitch = titlePitch;
                     break;
             }
+
+            RefreshBackdrop();
         }
 
         public void SetShowcaseZoom(int preset)
         {
             _showcasePreset = Mathf.Clamp(preset, 0, ShowcasePresets.Length - 1);
+            ShowcaseDistance = ShowcasePresets[_showcasePreset].Distance;
+        }
+
+        public void ResetShowcaseView()
+        {
+            SetShowcaseZoom(0);
+            ShowcasePanOffset = Vector2.zero;
+            showcasePitch = 4f;
+            _showcaseHero = ShowcaseHero();
+            showcaseYaw = _showcaseFrontYaw = FrontYaw(_showcaseHero);
+            _showcaseAngularVelocity = 0f;
+            _showcaseDragButton = null;
+            _lastShowcaseInputFrame = -1;
+            if (Mode == CameraMode.ShowcasePedestal) _snapPending = true;
+        }
+
+        private Transform ShowcaseHero()
+        {
+            if (!ShowcaseTarget || !_combat || _combat.HeroModels == null) return null;
+            int index = _combat.ActiveHeroIndex;
+            if ((uint)index >= _combat.HeroModels.Length) return null;
+            var model = _combat.HeroModels[index];
+            return model && model.transform.IsChildOf(ShowcaseTarget) ? model.transform : null;
+        }
+
+        private float FrontYaw(Transform hero)
+        {
+            Vector3 front = ShowcaseTarget ? ShowcaseTarget.forward : Vector3.forward;
+            if (hero)
+            {
+                front = hero.forward;
+                Transform head = null, left = null, right = null;
+                hero.GetComponentsInChildren(true, _showcaseBones);
+                foreach (var bone in _showcaseBones)
+                {
+                    if (bone.name == "Head_M") head = bone;
+                    if (bone.name is "eye_L" or "EyeL") left = bone;
+                    if (bone.name is "eye_R" or "EyeR") right = bone;
+                }
+                _showcaseBones.Clear();
+                if (head && left && right && Vector3.Dot((left.position + right.position) * .5f - head.position, front) < 0f)
+                    front = -front;
+            }
+            return WrapAngle(Mathf.Atan2(front.x, front.z) * Mathf.Rad2Deg + 180f);
+        }
+
+        public static Color ShowcaseBackdropColor(int index) =>
+            ShowcaseBackdrops[Mathf.Clamp(index, 0, ShowcaseBackdrops.Length - 1)];
+
+        public void SetShowcaseBackdrop(int index)
+        {
+            ShowcaseBackdropIndex = Mathf.Clamp(index, 0, ShowcaseBackdrops.Length - 1);
+            RefreshBackdrop();
+        }
+
+        private void RefreshBackdrop()
+        {
+            bool active = isActiveAndEnabled && Mode == CameraMode.ShowcasePedestal && ShowcaseTarget;
+            if (!active || ShowcaseBackdropIndex == 0)
+            {
+                if (_backdrop) _backdrop.SetActive(false);
+                if (_platform) _platform.forceRenderingOff = false;
+                return;
+            }
+
+            if (!_backdrop)
+            {
+                Shader shader = ShowcaseBackdropShader ? ShowcaseBackdropShader : Shader.Find("HDRP/Unlit");
+                if (!shader) shader = Shader.Find("Unlit/Color");
+                if (!shader)
+                {
+                    Debug.LogWarning("No unlit shader available for the showcase backdrop.", this);
+                    return;
+                }
+
+                _backdropMaterial = new Material(shader) { name = "ShowcaseBackdrop" };
+                _backdropMesh = CreateBackdropMesh();
+                _backdrop = new GameObject("ShowcaseBackdrop");
+                _backdrop.AddComponent<MeshFilter>().sharedMesh = _backdropMesh;
+                var surface = _backdrop.AddComponent<MeshRenderer>();
+                surface.sharedMaterial = _backdropMaterial;
+                surface.shadowCastingMode = ShadowCastingMode.Off;
+                surface.receiveShadows = false;
+                surface.lightProbeUsage = LightProbeUsage.Off;
+                surface.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            }
+
+            _backdrop.transform.position = ShowcaseTarget.position;
+            Color color = ShowcaseBackdropColor(ShowcaseBackdropIndex);
+            if (_backdropMaterial.HasProperty("_UnlitColor")) _backdropMaterial.SetColor("_UnlitColor", color);
+            else if (_backdropMaterial.HasProperty("_BaseColor")) _backdropMaterial.SetColor("_BaseColor", color);
+            else _backdropMaterial.color = color;
+            _backdrop.SetActive(true);
+        }
+
+        private static Mesh CreateBackdropMesh()
+        {
+            const int slices = 32, stacks = 16;
+            var vertices = new Vector3[slices * (stacks + 1)];
+            var indices = new int[slices * (stacks - 1) * 6];
+            int next = 0;
+            for (int y = 0; y <= stacks; y++)
+            {
+                float latitude = Mathf.PI * y / stacks;
+                float radius = y == stacks ? 0f : Mathf.Sin(latitude);
+                for (int x = 0; x < slices; x++)
+                {
+                    float angle = 2f * Mathf.PI * x / slices;
+                    int a = y * slices + x;
+                    int b = y * slices + (x + 1) % slices;
+                    vertices[a] = 12f * new Vector3(radius * Mathf.Cos(angle), Mathf.Cos(latitude), radius * Mathf.Sin(angle));
+                    if (y == stacks) continue;
+
+                    if (y < stacks - 1)
+                    {
+                        indices[next++] = a;
+                        indices[next++] = a + slices;
+                        indices[next++] = b + slices;
+                    }
+                    if (y > 0)
+                    {
+                        indices[next++] = a;
+                        indices[next++] = b + slices;
+                        indices[next++] = b;
+                    }
+                }
+            }
+
+            var mesh = new Mesh { name = "ShowcaseDome", vertices = vertices, triangles = indices };
+            mesh.RecalculateNormals();
+            mesh.UploadMeshData(true);
+            return mesh;
         }
 
         public void RotateShowcase(float deltaYaw)
@@ -521,79 +694,98 @@ namespace CoastalSanctuary.Runtime
         {
             if (ShowcaseTarget == null)
             {
+                _lastTarget = null;
+                RefreshBackdrop();
                 _snapPending = true;
                 return;
             }
 
-            TrackTarget(ShowcaseTarget);
+            if (_lastTarget != ShowcaseTarget)
+            {
+                TrackTarget(ShowcaseTarget);
+                if (_platform) _platform.forceRenderingOff = false;
+                var platform = ShowcaseTarget.Find("ObsidianPlatform");
+                _platform = platform ? platform.GetComponent<Renderer>() : null;
+                RefreshBackdrop();
+            }
 
-            bool dragging = allowInput && mouse.rightButton.isPressed;
+            Transform hero = ShowcaseHero();
+            if (hero != _showcaseHero)
+            {
+                float front = FrontYaw(hero);
+                showcaseYaw = WrapAngle(showcaseYaw + front - _showcaseFrontYaw);
+                _showcaseHero = hero;
+                _showcaseFrontYaw = front;
+                _snapPending = true;
+            }
 
             bool externalInput = _lastShowcaseInputFrame == Time.frameCount;
+            if (!allowInput || _showcaseDragButton?.isPressed != true)
+                _showcaseDragButton = null;
 
+            if (allowInput && !(EventSystem.current && EventSystem.current.IsPointerOverGameObject()))
+            {
+                if (_showcaseDragButton == null)
+                {
+                    if (mouse.middleButton.wasPressedThisFrame) _showcaseDragButton = mouse.middleButton;
+                    else if (mouse.rightButton.wasPressedThisFrame) _showcaseDragButton = mouse.rightButton;
+                    else if (mouse.leftButton.wasPressedThisFrame) _showcaseDragButton = mouse.leftButton;
+
+                    if (_showcaseDragButton != null)
+                    {
+                        _showcasePanning = _showcaseDragButton == mouse.middleButton ||
+                            (_showcaseDragButton == mouse.leftButton && ShowcasePanEnabled);
+                        _showcaseAngularVelocity = 0f;
+                        mouseDelta = Vector2.zero;
+                    }
+                }
+
+                float scroll = mouse.scroll.ReadValue().y;
+                float steps = Mathf.Abs(scroll) > 10f ? scroll / 120f : scroll;
+                ShowcaseDistance = Mathf.Clamp(ShowcaseDistance - steps * .18f, .85f, 4.4f);
+            }
+
+            bool dragging = _showcaseDragButton != null;
             if (dragging && !externalInput)
             {
-                if (!_showcaseDragging)
+                if (_showcasePanning)
                 {
-                    _showcaseAngularVelocity = 0f;
+                    float viewHeight = 2f * _smoothedDistance * Mathf.Tan(_smoothedFov * .5f * Mathf.Deg2Rad);
+                    Vector2 pan = ShowcasePanOffset - mouseDelta * (viewHeight / Mathf.Max(1, _camera.pixelHeight));
+                    ShowcasePanOffset = new Vector2(Mathf.Clamp(pan.x, -.9f, .9f), Mathf.Clamp(pan.y, -.55f, .75f));
                 }
                 else
                 {
-                    float delta = mouseDelta.x
-                        * showcaseDragSpeed
-                        * OrbitSensitivity;
-
-                    showcaseYaw = WrapAngle(showcaseYaw + delta);
-
-                    float speed = Mathf.Clamp(
-                        delta / dt,
-                        -showcaseMaxSpeed,
-                        showcaseMaxSpeed);
-
-                    _showcaseAngularVelocity = ReducedMotion
-                        ? 0f
-                        : Mathf.Lerp(
-                            _showcaseAngularVelocity,
-                            speed,
-                            1f - Mathf.Exp(-24f * dt));
+                    Vector2 delta = mouseDelta * (showcaseDragSpeed * OrbitSensitivity);
+                    showcaseYaw = WrapAngle(showcaseYaw + delta.x);
+                    showcasePitch = Mathf.Clamp(showcasePitch - delta.y, -18f, 38f);
+                    float speed = Mathf.Clamp(delta.x / dt, -showcaseMaxSpeed, showcaseMaxSpeed);
+                    _showcaseAngularVelocity = Mathf.Lerp(_showcaseAngularVelocity, speed, 1f - Mathf.Exp(-24f * dt));
                 }
             }
             else if (!externalInput && !ReducedMotion)
             {
                 float friction = Mathf.Max(0.1f, showcaseFriction);
                 float decay = Mathf.Exp(-friction * dt);
-
-                showcaseYaw = WrapAngle(
-                    showcaseYaw
-                    + _showcaseAngularVelocity * (1f - decay) / friction);
-
+                float auto = ShowcaseAutoRotate ? 22f * dt : 0f;
+                showcaseYaw = WrapAngle(showcaseYaw + auto + _showcaseAngularVelocity * (1f - decay) / friction);
                 _showcaseAngularVelocity *= decay;
-
                 if (Mathf.Abs(_showcaseAngularVelocity) < 0.05f)
                     _showcaseAngularVelocity = 0f;
             }
 
-            if (ReducedMotion)
-                _showcaseAngularVelocity = 0f;
-
-            _showcaseDragging = dragging;
+            if (ReducedMotion) _showcaseAngularVelocity = 0f;
 
             ShowcasePreset preset = ShowcasePresets[_showcasePreset];
             Vector3 focus = ShowcaseTarget.position + Vector3.up * preset.Height;
-
             float rotationTime = dragging || externalInput ? 0.035f : 0.085f;
+            ApplyOrbit(focus, showcaseYaw, showcasePitch, ShowcaseDistance, preset.Fov,
+                rotationTime, showcaseSmoothTime, showcaseSmoothTime, false, dt);
 
-            ApplyOrbit(
-                focus,
-                showcaseYaw,
-                showcasePitch,
-                preset.Distance,
-                preset.Fov,
-                rotationTime,
-                showcaseSmoothTime,
-                showcaseSmoothTime,
-                false,
-                dt);
+            bool studio = _backdrop && _backdrop.activeSelf;
+            if (studio) _backdrop.transform.position = ShowcaseTarget.position;
+            if (_platform)
+                _platform.forceRenderingOff = studio || _cachedTransform.position.y < ShowcaseTarget.position.y;
         }
 
         private void UpdateTitle(float dt)
@@ -770,6 +962,8 @@ namespace CoastalSanctuary.Runtime
             else
             {
                 position = _smoothedFocus + offset;
+                if (Mode == CameraMode.ShowcasePedestal)
+                    position += rotation * new Vector3(ShowcasePanOffset.x, ShowcasePanOffset.y, 0f);
             }
 
             _cachedTransform.SetPositionAndRotation(position, rotation);
@@ -901,7 +1095,7 @@ namespace CoastalSanctuary.Runtime
             _burstDuration = 0f;
 
             _showcaseAngularVelocity = 0f;
-            _showcaseDragging = false;
+            _showcaseDragButton = null;
             _lastShowcaseInputFrame = -1;
         }
 

@@ -119,9 +119,9 @@ namespace CoastalSanctuary.Editor
                 controller.minMoveDistance = 0f;
 
                 var combat = player.AddComponent<GenshinCombatController>();
-                var heroController = HumanoidAnimationControllerBuilder.BuildOrLoad();
+                var heroController = HumanoidAnimationControllerBuilder.BuildWithClips(out var genshin, out var quaternius);
                 var starblade = PrepareColabPrefab("legendary_starblade", "_a100");
-                BuildRoster(roster, combat, ui, heroController, starblade);
+                BuildRoster(roster, combat, ui, heroController, starblade, genshin, quaternius);
                 AssetDatabase.SaveAssets();
 
                 ShowProgress("Connecting camera and gameplay", 0.82f);
@@ -148,6 +148,7 @@ namespace CoastalSanctuary.Editor
 
                 rig.GameplayTarget = player.transform;
                 rig.ShowcaseTarget = world.ShowcasePedestal;
+                rig.ShowcaseBackdropShader = Shader.Find("HDRP/Unlit");
                 rig.FreeLookEnabled = true;
                 rig.ReducedMotion = false;
 
@@ -648,9 +649,15 @@ namespace CoastalSanctuary.Editor
         }
 
         private static void BuildRoster(Roster roster, GenshinCombatController combat, GenshinUIManager ui,
-            RuntimeAnimatorController controller, GameObject starblade)
+            RuntimeAnimatorController controller, GameObject starblade,
+            Dictionary<string, AnimationClip> genshin, Dictionary<string, AnimationClip> quaternius)
         {
+            const string anims = HeroAssets + "/Anims";
+            const string controllers = HeroAssets + "/Controllers";
             EnsureFolder(HeroAssets);
+            EnsureFolder(anims);
+            EnsureFolder(controllers);
+            int baked = 0;
             combat.HeroModels = new GameObject[roster.count];
             combat.WeaponModels = new GameObject[roster.count];
             combat.HeroNames = new string[roster.count];
@@ -683,7 +690,10 @@ namespace CoastalSanctuary.Editor
                 GroundHero(model);
                 var animator = GetOrAdd<Animator>(model);
                 animator.avatar = avatar;
-                animator.runtimeAnimatorController = HeroController(entry, controller);
+                var standby = HsrAnimationBaker.BakeNativeStandby(source, avatar, entry.id, entry.file, anims);
+                if (standby) baked++;
+                animator.runtimeAnimatorController = HsrAnimationBaker.BuildHeroOverrideController(entry.id,
+                    SanctuaryGameState.GetHeroArchetype(entry.id), controller, standby, genshin, quaternius, controllers);
                 animator.applyRootMotion = false;
                 animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                 GetOrAdd<HeroSecondaryMotion>(model);
@@ -710,21 +720,7 @@ namespace CoastalSanctuary.Editor
                 combat.HeroNames[i] = ui.HeroNames[i] = entry.name;
                 ui.HeroPortraits[i] = portrait;
             }
-        }
-
-        private static RuntimeAnimatorController HeroController(HeroEntry entry, RuntimeAnimatorController controller)
-        {
-            // WHY: Generic and legacy Standby tracks cannot drive Humanoid muscles. Keep shared idle in that case.
-            var standby = AssetDatabase.LoadAllAssetsAtPath(entry.file).OfType<AnimationClip>()
-                .FirstOrDefault(c => c.name.Contains("Standby", StringComparison.OrdinalIgnoreCase)
-                    && !c.name.StartsWith("__preview__", StringComparison.Ordinal) && c.isHumanMotion && !c.legacy);
-            if (!standby) return controller;
-
-            var idle = controller.animationClips.First(c => c.name is "Genshin_Idle_Loop" or "Idle_Loop" or "Idle");
-            var overrides = new AnimatorOverrideController(controller) { name = entry.id + "_Standby" };
-            overrides[idle] = standby;
-            AssetDatabase.CreateAsset(overrides, HeroAssets + "/" + overrides.name + ".overrideController");
-            return overrides;
+            Debug.Log($"[HSRStandbyBaker] Baked {baked}/{roster.count} native Standby Humanoid clips");
         }
 
         private static Avatar CreateStarRailAvatar(Transform root, string heroId)
@@ -763,9 +759,7 @@ namespace CoastalSanctuary.Editor
                 }
             }
 
-            // WHY: Tingyun omits Main and places Root_M directly under the scaled model node.
-            if (rig["Hip_R"].position.x < rig["Hip_L"].position.x)
-                rig["Root_M"].parent.Rotate(Vector3.up, 180f, Space.World);
+            HsrAnimationBaker.AlignRig(rig["Root_M"], rig["Hip_L"], rig["Hip_R"]);
 
             // WHY: The imported arms rest at about 45 degrees. Humanoid interprets its reference pose as a T.
             foreach (string side in new[] { "_L", "_R" })

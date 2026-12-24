@@ -8,6 +8,7 @@ using Random = UnityEngine.Random;
 namespace CoastalSanctuary.Runtime
 {
     public enum HeroRole { Melee = 0, Ranged = 1 }
+    public enum HeroArchetype { Swordmaster = 0, Assassin = 1, Brawler = 2, Arcane = 3 }
 
     public enum GameModeType
     {
@@ -170,6 +171,7 @@ namespace CoastalSanctuary.Runtime
         public int selectedHeroIndex;
         public int partySlot0;
         public int partySlot1;
+        public int[] squadSlots = { 0, 1, 2, 5 };
 
         public bool vietnamese = true;
         public bool freeLookCamera = true;
@@ -257,6 +259,14 @@ namespace CoastalSanctuary.Runtime
         public HeroRole role;
         public string elementEn, elementVi;
         public Color elementColor;
+        public Color elementSecondaryColor;
+        public string version;
+        public string pathEn, pathVi;
+        public HeroArchetype archetype;
+        public float attackSpeed = 1f;
+        public float impactScale = 1f;
+        public bool usesBlade = true;
+        public string[] skillNamesVi, skillNamesEn;
         public string weaponEn, weaponVi;
         public string titleEn, titleVi;
         public string passiveNameEn, passiveNameVi;
@@ -273,6 +283,8 @@ namespace CoastalSanctuary.Runtime
             hero.index = position;
             hero.id = heroId;
             hero.name = displayName;
+            hero.skillNamesVi = (string[])skillNamesVi?.Clone();
+            hero.skillNamesEn = (string[])skillNamesEn?.Clone();
             return hero;
         }
     }
@@ -427,7 +439,8 @@ namespace CoastalSanctuary.Runtime
             }
         }
 
-        public HeroMeta[] Heroes { get; private set; } = CreateHeroes();
+        public HeroMeta[] Heroes { get; private set; } =
+            new[] { HeroCatalog["jingliu"].ForHero(0, "jingliu", "Jingliu") };
         private HeroProgressData SharedProgress => Data.heroes[0];
         public CommissionDef[] Commissions { get; } = CreateCommissions();
         public ShopItemDef[] ShopItems { get; } = CreateShopItems();
@@ -657,54 +670,215 @@ namespace CoastalSanctuary.Runtime
             Instance = null;
         }
 
-        private static HeroMeta[] CreateHeroes() => new[]
+        private static readonly HeroMeta BaseHero = new()
         {
-            new HeroMeta
+            rarity = 5,
+            role = HeroRole.Melee,
+            elementEn = "Astral",
+            elementVi = "Tinh Tú",
+            elementColor = new Color32(185, 145, 255, 255),
+            elementSecondaryColor = new Color32(236, 211, 255, 255),
+            version = string.Empty,
+            pathEn = "Destruction",
+            pathVi = "Hủy Diệt",
+            weaponEn = "Starblade",
+            weaponVi = "Tinh Kiếm",
+            titleEn = "Sovereign of Starlight",
+            titleVi = "Chủ Nhân Ánh Sao",
+            passiveNameEn = "Astral Resonance",
+            passiveNameVi = "Cộng Hưởng Tinh Tú",
+            passiveDescEn = "Increases critical rate by 8 percentage points.",
+            passiveDescVi = "Tăng 8 điểm phần trăm tỷ lệ bạo kích.",
+            quoteEn = "The stars remember every path we choose.",
+            quoteVi = "Những vì sao luôn nhớ con đường ta đã chọn.",
+            storiesEn = new[]
             {
-                index = 0,
-                id = "jingliu",
-                name = "Jingliu",
-                rarity = 5,
-                role = HeroRole.Melee,
-                elementEn = "Astral",
-                elementVi = "Tinh Tú",
-                elementColor = new Color32(185, 145, 255, 255),
-                weaponEn = "Starblade",
-                weaponVi = "Tinh Kiếm",
-                titleEn = "Sovereign of Starlight",
-                titleVi = "Chủ Nhân Ánh Sao",
-                passiveNameEn = "Astral Resonance",
-                passiveNameVi = "Cộng Hưởng Tinh Tú",
-                passiveDescEn = "Increases critical rate by 8 percentage points.",
-                passiveDescVi = "Tăng 8 điểm phần trăm tỷ lệ bạo kích.",
-                quoteEn = "The stars remember every path we choose.",
-                quoteVi = "Những vì sao luôn nhớ con đường ta đã chọn.",
-                storiesEn = new[]
-                {
-                    "A silver star fell into the bay.",
-                    "The Starblade traces the paths of the stars.",
-                    "Its light guards the sanctuary against the silence beyond the rift."
-                },
-                storiesVi = new[]
-                {
-                    "Một ngôi sao bạc rơi xuống vịnh.",
-                    "Tinh Kiếm vạch nên quỹ đạo của những vì sao.",
-                    "Ánh kiếm bảo vệ thánh địa trước khoảng lặng bên kia khe nứt."
-                },
-                constellationNamesEn = new[]
-                {
-                    "Silver Orbit", "Falling Star", "Heavenly Axis",
-                    "Celestial Crown", "Eclipse Breaker", "Infinite Firmament"
-                },
-                constellationNamesVi = new[]
-                {
-                    "Quỹ Đạo Bạc", "Sao Băng", "Trục Thiên Nghi",
-                    "Vương Miện Tinh Tú", "Phá Nhật Thực", "Thiên Khung Vô Tận"
-                },
-                baseHp = 1280, baseAtk = 105, baseDef = 78,
-                baseCrit = 10f, baseCritDmg = 55f
-            }
+                "A silver star fell into the bay.",
+                "The Starblade traces the paths of the stars.",
+                "Its light guards the sanctuary against the silence beyond the rift."
+            },
+            storiesVi = new[]
+            {
+                "Một ngôi sao bạc rơi xuống vịnh.",
+                "Tinh Kiếm vạch nên quỹ đạo của những vì sao.",
+                "Ánh kiếm bảo vệ thánh địa trước khoảng lặng bên kia khe nứt."
+            },
+            constellationNamesEn = new[]
+            {
+                "Silver Orbit", "Falling Star", "Heavenly Axis",
+                "Celestial Crown", "Eclipse Breaker", "Infinite Firmament"
+            },
+            constellationNamesVi = new[]
+            {
+                "Quỹ Đạo Bạc", "Sao Băng", "Trục Thiên Nghi",
+                "Vương Miện Tinh Tú", "Phá Nhật Thực", "Thiên Khung Vô Tận"
+            },
+            baseHp = 1280, baseAtk = 105, baseDef = 78,
+            baseCrit = 10f, baseCritDmg = 55f
         };
+
+        private enum Element { Ice, Lightning, Quantum, Fire, Wind, Physical, Imaginary }
+        private enum StarPath { Destruction, Nihility, Harmony, Hunt, Erudition, Preservation, Abundance }
+
+        private static readonly Dictionary<string, HeroMeta> HeroCatalog = CreateHeroCatalog();
+
+        public static HeroArchetype GetHeroArchetype(string id) =>
+            id != null && HeroCatalog.TryGetValue(id, out var hero) ? hero.archetype : BaseHero.archetype;
+
+        private static Dictionary<string, HeroMeta> CreateHeroCatalog()
+        {
+            var catalog = new Dictionary<string, HeroMeta>(HeroCount, StringComparer.OrdinalIgnoreCase);
+
+            static Color Rgb(int hex) => new Color32((byte)(hex >> 16), (byte)(hex >> 8), (byte)hex, 255);
+
+            void Add(string id, int rarity, string version, Element element, StarPath path, HeroArchetype archetype,
+                (string vi, string en) q, (string vi, string en) x, (string vi, string en) e, (string vi, string en) r)
+            {
+                var hero = BaseHero.ForHero(0, id, id);
+                hero.rarity = rarity;
+                hero.version = version;
+                hero.elementEn = element.ToString();
+                (hero.elementVi, hero.elementColor, hero.elementSecondaryColor) = element switch
+                {
+                    Element.Ice => ("Băng", Rgb(0x7CE8FF), Rgb(0xD8F8FF)),
+                    Element.Lightning => ("Lôi", Rgb(0xC77DFF), Rgb(0xFF4D8D)),
+                    Element.Quantum => ("Lượng Tử", Rgb(0x7B6BFF), Rgb(0xFF8CF0)),
+                    Element.Fire => ("Hỏa", Rgb(0xFF6B4A), Rgb(0xFFD166)),
+                    Element.Wind => ("Phong", Rgb(0x5CE0A8), Rgb(0xB9FFE4)),
+                    Element.Physical => ("Vật Lý", Rgb(0xD8DCE8), Rgb(0xF5C77A)),
+                    Element.Imaginary => ("Số Ảo", Rgb(0xFFD86B), Rgb(0xFFF3B0)),
+                    _ => throw new ArgumentOutOfRangeException(nameof(element))
+                };
+                hero.pathEn = path.ToString();
+                hero.pathVi = path switch
+                {
+                    StarPath.Destruction => "Hủy Diệt",
+                    StarPath.Nihility => "Hư Vô",
+                    StarPath.Harmony => "Hòa Hợp",
+                    StarPath.Hunt => "Săn Bắn",
+                    StarPath.Erudition => "Tri Thức",
+                    StarPath.Preservation => "Bảo Hộ",
+                    StarPath.Abundance => "Trù Phú",
+                    _ => throw new ArgumentOutOfRangeException(nameof(path))
+                };
+                hero.archetype = archetype;
+                (hero.attackSpeed, hero.impactScale, hero.usesBlade, hero.role) = archetype switch
+                {
+                    HeroArchetype.Swordmaster => (1.12f, 1.04f, true, HeroRole.Melee),
+                    HeroArchetype.Assassin => (1.22f, 0.96f, true, HeroRole.Melee),
+                    HeroArchetype.Brawler => (1.04f, 1.18f, id != "luka" && id != "gallagher", HeroRole.Melee),
+                    HeroArchetype.Arcane => (1.00f, 1.02f, false, HeroRole.Ranged),
+                    _ => throw new ArgumentOutOfRangeException(nameof(archetype))
+                };
+                hero.skillNamesVi = new[] { q.vi, x.vi, e.vi, r.vi };
+                hero.skillNamesEn = new[] { q.en, x.en, e.en, r.en };
+                catalog.Add(id, hero);
+            }
+
+            Add("jingliu", 5, "v1.4", Element.Ice, StarPath.Destruction, HeroArchetype.Swordmaster,
+                ("Trảm Nguyệt", "Crescent Cut"), ("Sương Giáng", "Falling Frost"),
+                ("Gương Băng", "Ice Mirror"), ("Nguyệt Thực", "Lunar Eclipse"));
+            Add("acheron", 5, "v2.1", Element.Lightning, StarPath.Nihility, HeroArchetype.Swordmaster,
+                ("Lôi Trảm", "Thunder Slash"), ("Mưa Đỏ", "Crimson Rain"),
+                ("Mộng Tàn", "Slashed Dream"), ("Hoàng Tuyền", "River of Oblivion"));
+            Add("kafka", 5, "v1.2", Element.Lightning, StarPath.Nihility, HeroArchetype.Assassin,
+                ("Dây Đàn", "Violin String"), ("Mưa Đạn", "Bullet Rain"),
+                ("Lưới Nhện", "Spider Web"), ("Khúc Cầu Hồn", "Midnight Requiem"));
+            Add("blackSwan", 5, "v2.0", Element.Wind, StarPath.Nihility, HeroArchetype.Arcane,
+                ("Lá Bài Đen", "Black Card"), ("Điềm Gở", "Ill Omen"),
+                ("Màn Ký Ức", "Memory Veil"), ("Bí Ẩn Cuối", "Final Arcana"));
+            Add("ruanmei", 5, "v1.6", Element.Ice, StarPath.Harmony, HeroArchetype.Arcane,
+                ("Dây Tơ", "Silken Strings"), ("Mai Rơi", "Plum Blossom Fall"),
+                ("Hương Trà", "Tea Fragrance"), ("Khúc Sinh Thành", "Song of Creation"));
+            Add("seele", 5, "v1.0", Element.Quantum, StarPath.Hunt, HeroArchetype.Assassin,
+                ("Lưỡi Hái", "Reaping Scythe"), ("Bướm Đêm", "Night Butterfly"),
+                ("Ẩn Thân", "Vanish into Shadow"), ("Loạn Điệp", "Butterfly Flurry"));
+            Add("himeko", 5, "v1.0", Element.Fire, StarPath.Erudition, HeroArchetype.Arcane,
+                ("Cưa Nhiệt", "Thermal Saw"), ("Pháo Quỹ Đạo", "Orbital Cannon"),
+                ("Khiên Nhiệt", "Heat Shield"), ("Sao Băng Đỏ", "Red Comet"));
+            Add("sparkle", 5, "v2.0", Element.Quantum, StarPath.Harmony, HeroArchetype.Assassin,
+                ("Cá Vàng", "Golden Carp"), ("Pháo Hoa", "Festival Fireworks"),
+                ("Mặt Nạ", "Fox Mask"), ("Đại Hí Kịch", "Grand Farce"));
+            Add("silwolf", 5, "v1.1", Element.Quantum, StarPath.Nihility, HeroArchetype.Assassin,
+                ("Mã Độc", "Malicious Code"), ("Sập Máy", "System Crash"),
+                ("Tường Lửa", "Pixel Firewall"), ("Xóa Dữ Liệu", "Data Wipe"));
+            Add("fuxuan", 5, "v1.3", Element.Quantum, StarPath.Preservation, HeroArchetype.Arcane,
+                ("Pháp Nhãn", "Third Eye"), ("Tinh Bàn", "Star Chart"),
+                ("Ma Trận", "Divination Matrix"), ("Đảo Thiên Mệnh", "Fate Reversal"));
+            Add("mar7", 4, "v1.0", Element.Ice, StarPath.Preservation, HeroArchetype.Assassin,
+                ("Tên Băng", "Ice Arrow"), ("Mưa Tuyết", "Snow Shower"),
+                ("Khiên Pha Lê", "Crystal Shield"), ("Ảnh Băng Giá", "Frozen Snapshot"));
+            Add("argenti", 5, "v1.5", Element.Physical, StarPath.Erudition, HeroArchetype.Swordmaster,
+                ("Thương Hồng", "Rose Lance"), ("Mưa Cánh Hồng", "Petal Shower"),
+                ("Lời Thề", "Knightly Vow"), ("Vinh Quang Idrila", "Glory of Idrila"));
+            Add("aventurine", 5, "v2.1", Element.Imaginary, StarPath.Preservation, HeroArchetype.Arcane,
+                ("Gieo Xúc Xắc", "Dice Roll"), ("Mưa Xu", "Coin Shower"),
+                ("Cửa Thắng", "Winning Hand"), ("Tất Tay", "All In"));
+            Add("bailu", 5, "CB3", Element.Lightning, StarPath.Abundance, HeroArchetype.Arcane,
+                ("Đuôi Rồng", "Dragon Tail"), ("Mưa Cam Lộ", "Healing Rain"),
+                ("Hồ Lô", "Medicine Gourd"), ("Cải Tử Hoàn Sinh", "Second Life"));
+            Add("ren", 5, "v1.2", Element.Wind, StarPath.Destruction, HeroArchetype.Swordmaster,
+                ("Kiếm Vỡ", "Shattered Sword"), ("Sen Máu", "Blood Lotus"),
+                ("Thân Bất Tử", "Undying Flesh"), ("Nợ Máu", "Blood Debt"));
+            Add("danheng", 4, "v1.0", Element.Wind, StarPath.Hunt, HeroArchetype.Swordmaster,
+                ("Xuyên Phong", "Piercing Wind"), ("Thương Giáng", "Spearfall Strike"),
+                ("Mây Che", "Cloud Cover"), ("Rồng Phá Mây", "Cloudbreaker Dragon"));
+            Add("danhengil", 5, "v1.3", Element.Imaginary, StarPath.Destruction, HeroArchetype.Swordmaster,
+                ("Long Trảo", "Dragon Claw"), ("Thác Đổ", "Waterfall Crash"),
+                ("Vảy Ngọc", "Jade Scales"), ("Thương Long Xuất Hải", "Tidal Dragon"));
+            Add("drratio", 5, "v1.6", Element.Imaginary, StarPath.Hunt, HeroArchetype.Arcane,
+                ("Ném Phấn", "Chalk Toss"), ("Cột Đá", "Marble Pillar"),
+                ("Phản Chứng", "Proof by Contradiction"), ("Điểm Không", "Zero Marks"));
+            Add("gallagher", 4, "v2.1", Element.Fire, StarPath.Abundance, HeroArchetype.Brawler,
+                ("Vuốt Lửa", "Flaming Claw"), ("Đập Ly", "Glass Smash"),
+                ("Pha Chế", "Quick Mix"), ("Ly Cuối", "Last Call"));
+            Add("guinaifen", 4, "v1.4", Element.Fire, StarPath.Nihility, HeroArchetype.Brawler,
+                ("Phun Lửa", "Fire Breath"), ("Tràng Pháo", "Firecracker Barrage"),
+                ("Múa Lân", "Lion Dance"), ("Đại Náo Phố", "Street Spectacle"));
+            Add("hanya", 4, "v1.5", Element.Physical, StarPath.Harmony, HeroArchetype.Brawler,
+                ("Nét Mực", "Ink Stroke"), ("Bút Phán Quan", "Judge's Brush"),
+                ("Ấn Xá Tội", "Pardon Seal"), ("Sổ Sinh Tử", "Death Ledger"));
+            Add("huohuo", 5, "v1.5", Element.Wind, StarPath.Abundance, HeroArchetype.Arcane,
+                ("Bùa Gió", "Wind Talisman"), ("Cờ Trừ Tà", "Exorcist Banner"),
+                ("Ấn Trấn Hồn", "Spirit Ward"), ("Ngài Đuôi", "Mister Tail"));
+            Add("jingyuan", 5, "v1.0", Element.Lightning, StarPath.Erudition, HeroArchetype.Swordmaster,
+                ("Kích Sấm", "Thunder Glaive"), ("Lôi Đình", "Thunderclap Strike"),
+                ("Thế Cờ", "Opening Gambit"), ("Thần Quân", "Lightning Lord"));
+            Add("luka", 4, "v1.2", Element.Physical, StarPath.Nihility, HeroArchetype.Brawler,
+                ("Đấm Thẳng", "Straight Punch"), ("Cú Móc", "Rising Uppercut"),
+                ("Thủ Thế", "Tight Guard"), ("Hạ Đo Ván", "Knockout Blow"));
+            Add("luocha", 5, "v1.1", Element.Imaginary, StarPath.Abundance, HeroArchetype.Swordmaster,
+                ("Gai Trắng", "White Thorn"), ("Linh Cữu", "Coffin Fall"),
+                ("Hoa Trắng", "White Lily"), ("Vườn Tĩnh Lặng", "Silent Garden"));
+            Add("lynx", 4, "v1.3", Element.Quantum, StarPath.Abundance, HeroArchetype.Arcane,
+                ("Cuốc Băng", "Ice Pick"), ("Tuyết Lở", "Snow Slide"),
+                ("Túi Cứu Thương", "First Aid"), ("Trại Dã Chiến", "Field Camp"));
+            Add("misha", 4, "v2.0", Element.Ice, StarPath.Destruction, HeroArchetype.Brawler,
+                ("Chổi Quét", "Mop Sweep"), ("Hành Lý Rơi", "Falling Luggage"),
+                ("Dừng Đồng Hồ", "Stop Time"), ("Chuyến Tàu Đêm", "Midnight Express"));
+            Add("qingque", 4, "CB3", Element.Quantum, StarPath.Erudition, HeroArchetype.Arcane,
+                ("Bốc Bài", "Tile Draw"), ("Úp Bài", "Tile Slam"),
+                ("Đổi Vận", "Lucky Break"), ("Tứ Quý", "Four of a Kind"));
+            Add("tingyun", 4, "CB3", Element.Lightning, StarPath.Harmony, HeroArchetype.Arcane,
+                ("Quạt Lụa", "Silk Fan"), ("Lôi Hồ", "Fox Lightning"),
+                ("Ban Phúc", "Foxian Blessing"), ("Khúc Nghênh Khách", "Welcoming Song"));
+            Add("topaz", 5, "v1.4", Element.Fire, StarPath.Hunt, HeroArchetype.Assassin,
+                ("Giấy Nợ", "Debt Mark"), ("Numby Xung Phong", "Numby Charge"),
+                ("Bảo Hiểm", "Insurance Policy"), ("Thu Hồi Vốn", "Capital Recovery"));
+            Add("welt", 5, "v1.0", Element.Imaginary, StarPath.Nihility, HeroArchetype.Arcane,
+                ("Sóng Trọng Lực", "Gravity Wave"), ("Thiên Thạch", "Meteor Strike"),
+                ("Bẻ Cong Không Gian", "Space Warp"), ("Hố Đen", "Black Hole"));
+            Add("xueyi", 4, "v1.6", Element.Quantum, StarPath.Destruction, HeroArchetype.Assassin,
+                ("Song Đao", "Twin Blades"), ("Xích Hồn", "Soul Chains"),
+                ("Thân Rối", "Puppet Shell"), ("Thập Vương Phán Xét", "Ten Lords' Verdict"));
+            Add("yanqing", 5, "CB3", Element.Ice, StarPath.Hunt, HeroArchetype.Swordmaster,
+                ("Phi Kiếm", "Flying Sword"), ("Mưa Kiếm", "Sword Rain"),
+                ("Kiếm Hộ Thân", "Sword Guard"), ("Vạn Kiếm Quy Tông", "Blades Converge"));
+            Add("yukong", 4, "v1.1", Element.Imaginary, StarPath.Harmony, HeroArchetype.Assassin,
+                ("Tên Xé Gió", "Windsplitter Arrow"), ("Loạt Tên", "Arrow Volley"),
+                ("Lệnh Xuất Quân", "Marching Orders"), ("Cung Xuyên Trời", "Skyward Bow"));
+            return catalog;
+        }
 
         private static CommissionDef[] CreateCommissions() => new[]
         {
@@ -832,7 +1006,8 @@ namespace CoastalSanctuary.Runtime
             {
                 string id = models[i] ? models[i].name : string.Empty;
                 string displayName = names != null && i < names.Length ? names[i] : id;
-                roster[i] = Heroes[0].ForHero(i, id, displayName);
+                HeroMeta template = HeroCatalog.TryGetValue(id, out var meta) ? meta : BaseHero;
+                roster[i] = template.ForHero(i, id, string.IsNullOrWhiteSpace(displayName) ? id : displayName);
             }
             Heroes = roster;
         }
@@ -858,12 +1033,61 @@ namespace CoastalSanctuary.Runtime
         public bool SetParty(int meleeHeroIndex, int rangedHeroIndex) =>
             ValidHero(rangedHeroIndex) && SelectHero(meleeHeroIndex);
 
+        private const int SquadSize = 4;
+        private static readonly int[] SquadFallback = { 0, 1, 2, 5, 3, 4, 6, 7 };
+
+        private int[] Squad
+        {
+            get
+            {
+                if (Data.squadSlots?.Length != SquadSize) SyncPartyFields(Data);
+                return Data.squadSlots;
+            }
+        }
+
+        public int GetSquadSlot(int slot) => Squad[Mathf.Clamp(slot, 0, SquadSize - 1)];
+
+        public int GetSquadSlotOfHero(int heroIndex) =>
+            (uint)heroIndex < HeroCount ? Array.IndexOf(Squad, heroIndex) : -1;
+
+        public bool SetSquadSlot(int slot, int heroIndex)
+        {
+            if ((uint)slot >= SquadSize || (uint)heroIndex >= HeroCount)
+                return false;
+
+            int[] slots = Squad;
+            int previous = Array.IndexOf(slots, heroIndex);
+            if (previous == slot) return true;
+            if (previous >= 0) slots[previous] = slots[slot];
+            slots[slot] = heroIndex;
+            Commit();
+            return true;
+        }
+
         private static void SyncPartyFields(SaveData state)
         {
             state.selectedMeleeIndex = state.selectedRangedIndex = 0;
             state.partySlot0 = state.partySlot1 = 0;
             state.activeSlot = 0;
             state.selectedHeroIndex = Mathf.Clamp(state.selectedHeroIndex, 0, HeroCount - 1);
+
+            int provided = state.squadSlots?.Length ?? 0;
+            Array.Resize(ref state.squadSlots, SquadSize);
+            int[] slots = state.squadSlots;
+            // WHY: Reserve later valid picks before filling gaps left by duplicate or missing entries.
+            for (int i = 0; i < slots.Length; i++)
+            {
+                int hero = Mathf.Clamp(slots[i], 0, HeroCount - 1);
+                slots[i] = i < provided && Array.IndexOf(slots, hero, 0, i) < 0 ? hero : -1;
+            }
+
+            int fallback = 0;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                if (slots[i] >= 0) continue;
+                while (Array.IndexOf(slots, SquadFallback[fallback]) >= 0) fallback++;
+                slots[i] = SquadFallback[fallback++];
+            }
         }
 
         public string GetChapterName(int chapter)

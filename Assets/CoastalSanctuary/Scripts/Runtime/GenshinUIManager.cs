@@ -14,6 +14,7 @@ namespace CoastalSanctuary.Runtime
         IPointerDownHandler, IPointerUpHandler, ISubmitHandler
     {
         Button button;
+        internal bool PlayClick = true;
         bool hovering, pressed, animating;
         float target = 1f;
 
@@ -43,7 +44,7 @@ namespace CoastalSanctuary.Runtime
         {
             if (!button.IsInteractable() || e.button != PointerEventData.InputButton.Left) return;
             pressed = true;
-            SanctuaryAudio.PlayUiClick();
+            if (PlayClick) SanctuaryAudio.PlayUiClick();
             Animate();
         }
 
@@ -55,7 +56,7 @@ namespace CoastalSanctuary.Runtime
 
         public void OnSubmit(BaseEventData e)
         {
-            if (button.IsInteractable()) SanctuaryAudio.PlayUiClick();
+            if (PlayClick && button.IsInteractable()) SanctuaryAudio.PlayUiClick();
         }
 
         void Update()
@@ -139,7 +140,15 @@ namespace CoastalSanctuary.Runtime
         static readonly M[] MenuPages = { M.Campaign, M.Heroes, M.Heroes, M.Shop, M.Map, M.Settings };
         static Sprite Icon(Sprite[] icons, int index) => icons != null && (uint)index < icons.Length ? icons[index] : null;
         readonly System.Collections.Generic.List<Sprite> assets = new();
-        M screen, back = M.Title;
+        M screen, back = M.Title, showcaseReturn = M.Play;
+        bool viewerDrawerOpen = true, viewerPhotoMode;
+        int viewerBackdrop, viewerZoomPreset, rosterFilter;
+        string viewerAction = "Standby";
+        Action refreshViewer;
+        static readonly string[] ViewerActions =
+            { "Standby", "Walk", "Run", "Attack1", "Attack2", "Attack3", "SkillQ", "SkillX", "SkillE", "SkillR" };
+        static readonly string[] Elements = { "All", "Ice", "Lightning", "Quantum", "Fire", "Wind", "Physical", "Imaginary" };
+        static readonly string[] ElementsVi = { "Tất cả", "Băng", "Lôi", "Lượng Tử", "Hỏa", "Phong", "Vật Lý", "Số Ảo" };
         GameModeType mode;
         int tab, shopTab, ch, st, diff;
         string result;
@@ -267,7 +276,7 @@ namespace CoastalSanctuary.Runtime
         {
             bool blocking = mode is M.Settings or M.Map or M.Shop or M.Heroes or M.Campaign
                 or M.Inventory or M.Quests or M.System || (mode == M.TimeWeather && Boss && Boss.IsInCampaign);
-            if (blocking == paused) return;
+            if (blocking == paused && mode != M.Showcase) return;
             Time.timeScale = blocking ? 0f : 1f;
             paused = blocking;
         }
@@ -477,7 +486,7 @@ namespace CoastalSanctuary.Runtime
             return bg;
         }
 
-        Image Bind(Image bg, string name, Action click, bool hot = false)
+        Image Bind(Image bg, string name, Action click, bool hot = false, bool playClick = true)
         {
             bg.name = name; bg.raycastTarget = true;
             var b = bg.gameObject.AddComponent<Button>();
@@ -485,7 +494,7 @@ namespace CoastalSanctuary.Runtime
             var rt = bg.rectTransform;
             rt.pivot = Vector2.one*.5f;
             rt.anchoredPosition += new Vector2(rt.sizeDelta.x,-rt.sizeDelta.y)*.5f;
-            bg.gameObject.AddComponent<UiButtonJuice>();
+            bg.gameObject.AddComponent<UiButtonJuice>().PlayClick = playClick;
             b.targetGraphic = bg;
             var colors = b.colors;
             colors.normalColor = Color.white;
@@ -572,6 +581,7 @@ namespace CoastalSanctuary.Runtime
             var cut = Art(p,disc,Ink,x+3,y+3,size-6,size-6);
             cut.gameObject.AddComponent<Mask>();
             var picture = Art(cut.transform,null,Color.white,0,0,size-6,size-6);
+            picture.preserveAspect = true;
             var initial = Label(cut.transform,"",0,0,size-6,size-6,28,White);
             refreshHero = () =>
             {
@@ -593,6 +603,14 @@ namespace CoastalSanctuary.Runtime
                 if (!previewSummary) State.ClearPendingBattleSummary();
                 previewSummary = false;
             }
+            if (target == M.Showcase && Combat.ActiveMode != M.Showcase)
+            {
+                showcaseReturn = Combat.ActiveMode == M.Heroes ? M.Heroes : M.Play;
+                viewerPhotoMode = false;
+                viewerDrawerOpen = true;
+                viewerZoomPreset = 0;
+            }
+            if (target == M.Heroes && Combat.ActiveMode != M.Showcase) rosterFilter = 0;
             if (Combat.ActiveMode == M.Title || Combat.ActiveMode == M.Play) back = Combat.ActiveMode;
             if (target == M.Loading) started = Time.unscaledTime;
             if (target == M.Campaign && !Boss.IsInCampaign) State.RefreshDailyProgress();
@@ -635,6 +653,7 @@ namespace CoastalSanctuary.Runtime
         {
             if (!HasSystems || !Enum.TryParse(modeName,true,out M target)) return;
             preview = target == M.Loading || !ready;
+            if (target == M.Showcase && heroIdx >= 0) Combat.SetActiveHeroModel(heroIdx);
             Go(target);
             if (target == M.Loading) started -= 1.1f;
             tab = Mathf.Clamp(tabIdx,0,RosterTab);
@@ -651,6 +670,8 @@ namespace CoastalSanctuary.Runtime
                 Go(M.System);
             if (dirty || screen != Combat.ActiveMode) Draw();
             else RefreshHeroSelection();
+            if (screen == M.Showcase && viewerAction != Combat.ShowcaseAction)
+                refreshViewer?.Invoke();
             UpdateDamageEdges();
             if (focusMark && EventSystem.current)
             {
@@ -665,7 +686,7 @@ namespace CoastalSanctuary.Runtime
                 }
             }
             float travel = (Time.unscaledTime - Combat.LastTravelTime) / .24f;
-            travelFade.enabled = !D.reducedMotion && travel < 1f;
+            travelFade.enabled = screen != M.Showcase && !D.reducedMotion && travel < 1f;
             if (travelFade.enabled) travelFade.color = Tint(Ink,Mathf.SmoothStep(.96f,0f,travel));
             if(result!=null && screen==M.Play){Toast(result);result=null;}
             if (notice && Time.unscaledTime>=hideAt) notice.transform.parent.gameObject.SetActive(false);
@@ -694,6 +715,7 @@ namespace CoastalSanctuary.Runtime
                           focus.TryGetComponent<InputField>(out var input) && input.isFocused)) return;
             if (screen == M.Play)
             {
+                if (k.uKey.wasPressedThisFrame) { Go(M.Showcase); Draw(); return; }
                 for (int i=0;i<MenuKeys.Length;i++)
                 {
                     if (!k[MenuKeys[i]].wasPressedThisFrame) continue;
@@ -701,6 +723,12 @@ namespace CoastalSanctuary.Runtime
                     OpenShortcut(i);
                     break;
                 }
+            }
+            else if (screen == M.Showcase && k.escapeKey.wasPressedThisFrame)
+            {
+                if (viewerPhotoMode) { viewerPhotoMode = false; dirty = true; }
+                else Go(showcaseReturn);
+                Draw();
             }
             else if (k.escapeKey.wasPressedThisFrame || screen == M.Map && k.mKey.wasPressedThisFrame) Go(screen==M.Sit ? M.Play : back);
         }
@@ -721,7 +749,7 @@ namespace CoastalSanctuary.Runtime
             float age = Time.unscaledTime - Combat.LastDamagedTime;
             if (age >= 0f && age < .28f)
                 alpha = Mathf.Max(alpha,Mathf.SmoothStep(D.reducedMotion ? .22f : .68f,0f,age/.28f));
-            damageEdges.enabled = alpha > 0f && screen != M.Title && screen != M.Loading;
+            damageEdges.enabled = alpha > 0f && screen is not (M.Title or M.Loading or M.Showcase);
             if (damageEdges.enabled) damageEdges.color = new Color(.82f,.025f,.105f,alpha);
         }
 
@@ -732,6 +760,7 @@ namespace CoastalSanctuary.Runtime
             notice=null;
             refreshMap=null;
             refreshHero=null;
+            refreshViewer=null;
             revealHero=null;
             shownHero=-1;
             firstFocus=null;
@@ -753,7 +782,7 @@ namespace CoastalSanctuary.Runtime
 
             if (screen == M.Loading || screen == M.Title) Intro();
             else if (screen == M.Play) Hud();
-            else if (screen == M.Showcase) return;
+            else if (screen == M.Showcase) ModelViewer();
             else if (screen == M.Sit)
             {
                 if (world) InteractionPrompt(width/2-160,height-128);
@@ -790,12 +819,13 @@ namespace CoastalSanctuary.Runtime
                 if (!firstFocus) firstFocus = closeBtn.gameObject;
             }
             RefreshHeroSelection();
-            if (pendingNotice!=null)
+            if (pendingNotice!=null && screen != M.Showcase)
             {
                 float until = hideAt;
                 Toast(pendingNotice);
                 hideAt = until;
             }
+            if (screen == M.Showcase && viewerPhotoMode) return;
             if (!SanctuaryPlaytestCapture.Requested && screen is not (M.Play or M.Sit) && firstFocus)
             {
                 focusMark = Art(page,jewel,KeyGold,0,0,10,16).rectTransform;
@@ -808,6 +838,7 @@ namespace CoastalSanctuary.Runtime
 
         void Toast(string message)
         {
+            if (screen == M.Showcase) return;
             if (!notice || !notice.transform.IsChildOf(page))
             {
                 var bg = Ribbon(page,width/2-328,screen==M.Play ? 192 : height-56,656,48);
@@ -883,12 +914,60 @@ namespace CoastalSanctuary.Runtime
             HudMenu();
             BossRibbon(mid);
             HeroVitals(mid);
+            SquadBar();
             SkillBar();
 
             InteractionPrompt(mid+64,height-360);
             var combo = Art(page,centerFade,White,width-312,176,280,72);
             streak = Label(combo.transform,"",0,0,280,72,34,Gold);
             nextTick=0;
+        }
+
+        static Color ElementInk(Color hue) => Color.Lerp(hue,White,.32f);
+
+        Image RoundPortrait(Transform root,int index,float x,float y,float size)
+        {
+            Color hue = State.Heroes[index].elementColor;
+            var mask = Art(root,disc,Color.Lerp(Ink,hue,.3f),x,y,size,size);
+            mask.gameObject.AddComponent<Mask>();
+            var sprite = Icon(HeroPortraits,index);
+            if (sprite) Art(mask.transform,sprite,Color.white,0,0,size,size).preserveAspect = true;
+            else Label(mask.transform,HeroName(index).Substring(0,1),0,0,size,size,20,Gold);
+            return Art(root,ring,hue,x-1,y-1,size+2,size+2);
+        }
+
+        void SquadKey(Transform parent,int slot,float x,float y)
+        {
+            var cap = Art(parent,pill,KeyGold,x,y,24,24);
+            Label(cap.transform,(slot+1).ToString(),0,0,24,24,15,Ink).fontStyle = FontStyles.Bold;
+        }
+
+        void SquadBar()
+        {
+            for (int i=0;i<4;i++)
+            {
+                int slot = i, index = State.GetSquadSlot(i);
+                if (index >= State.Heroes.Length) continue;
+                var meta = State.Heroes[index];
+                var item = Bind(Art(page,glass,Color.white,width-252,256+76*i,228,68),
+                    HeroName(index),()=>Combat.SwapParty(slot),playClick:false);
+                var portrait = RoundPortrait(item.transform,index,16,9,50);
+                var highlight = Art(item.transform,ring,ButtonGold,14,7,54,54);
+                SquadKey(item.transform,slot,5,39);
+                var title = Label(item.transform,HeroName(index),76,7,142,28,18,White,true);
+                title.fontStyle = FontStyles.Bold;
+                var detail = Label(item.transform,L(meta.elementVi,meta.elementEn)+" · "+L(meta.pathVi,meta.pathEn),
+                    76,34,142,24,14,ElementInk(meta.elementColor),true);
+                detail.fontSizeMin = 11;
+                var bar = Art(item.transform,pill,meta.elementColor,222,12,4,44);
+                refreshHero += () =>
+                {
+                    bool active = Combat.ActiveHeroIndex == index;
+                    highlight.enabled = bar.enabled = active;
+                    portrait.color = active ? ButtonGold : meta.elementColor;
+                    title.color = active ? Gold : White;
+                };
+            }
         }
 
         void InteractionPrompt(float x,float y)
@@ -1155,7 +1234,7 @@ namespace CoastalSanctuary.Runtime
             // WHY: Slots follow the combat controller (X precedes E), positions follow the arc K-Q-E-X.
             (int x,int y,Color tint)[] positions =
             {
-                (328,88,Gold), (328,208,Ice), (136,328,Amber), (256,304,Jade), (152,144,Violet)
+                (328,88,Gold), (336,200,Ice), (136,280,Amber), (248,280,Jade), (152,144,Violet)
             };
             Art(page,halo,Tint(Ink,.66f),width-448,height-432,544,536);
             var orbit = Art(page,chartRing,Tint(Gold,.62f),width-344,height-336,384,384);
@@ -1655,7 +1734,7 @@ namespace CoastalSanctuary.Runtime
         {
             Heading(L("Nhân Vật","Character"));
             Combat.SetShowcaseTab(tab);
-            Showcase();
+            var viewerEntry = Showcase();
             string[] tabs = L("Đổi Nhân Vật|Kỹ Năng|Trang Bị|Ngọc Rune","Switch Hero|Skills|Equipment|Runes").Split('|');
             var buttons = new Button[tabs.Length];
             for (int i=0;i<tabs.Length;i++)
@@ -1666,7 +1745,7 @@ namespace CoastalSanctuary.Runtime
             }
             if (tab==RosterTab)
             {
-                Roster(buttons,close);
+                Roster(buttons,close,viewerEntry);
                 return;
             }
             string[] names = tab switch
@@ -1685,18 +1764,57 @@ namespace CoastalSanctuary.Runtime
             Constellations();
         }
 
-        void Roster(Button[] tabs,Button close)
+        Image Choice(Transform parent,string text,float x,float y,float w,float h,Action click,bool active=false)
         {
-            const int columns = 6, tileWidth = 144, tileHeight = 176, gap = 8;
-            const int rowHeight = tileHeight + gap, viewportHeight = rowHeight*3 + gap;
-            int count = Combat.HeroModels?.Length ?? 0;
+            var button = Bind(Art(parent,pill,active ? ButtonGold : Ink,x,y,w,h),text,click,active);
+            var label = Label(button.transform,text,4,0,w-8,h,17,active ? Ink : White);
+            label.fontSizeMin = 14;
+            return button;
+        }
+
+        void Roster(Button[] tabs,Button close,Button viewerEntry)
+        {
+            const int columns = 6, tileWidth = 144, tileHeight = 152, gap = 8;
+            const int rowHeight = tileHeight + gap, viewportHeight = 412;
+            var filters = new Button[Elements.Length];
+            for (int i=0;i<filters.Length;i++)
+            {
+                int filter = i;
+                filters[i] = Choice(panel,L(ElementsVi[i],Elements[i]),464+i*117,192,109,40,()=>
+                {
+                    if (rosterFilter == filter) return;
+                    rosterFilter = filter;
+                    dirty = true;
+                },i == rosterFilter).GetComponent<Button>();
+            }
+
+            var squad = Card(464,668,928,84);
+            Label(squad,L("Đội Hình Nhanh","Quick Squad"),16,0,160,84,19,Gold,true,true);
+            var slots = new Button[4];
+            for (int i=0;i<slots.Length;i++)
+            {
+                int slot = i, index = State.GetSquadSlot(i);
+                if (index >= State.Heroes.Length) continue;
+                var bg = Bind(Art(squad,glass,Color.white,184+i*184,12,176,60),HeroName(index),
+                    ()=>State.SetSquadSlot(slot,Combat.ActiveHeroIndex));
+                slots[i] = bg.GetComponent<Button>();
+                SquadKey(bg.transform,slot,8,18);
+                RoundPortrait(bg.transform,index,38,9,42);
+                Label(bg.transform,HeroName(index),86,0,84,60,17,White,true).fontSizeMin = 12;
+            }
+
+            var matches = new System.Collections.Generic.List<int>();
+            int available = Mathf.Min(Combat.HeroModels?.Length ?? 0,State.Heroes.Length);
+            for (int i=0;i<available;i++)
+                if (rosterFilter == 0 || State.Heroes[i].elementEn == Elements[rosterFilter]) matches.Add(i);
+            int count = matches.Count;
             if (count==0)
             {
                 Label(panel,L("Chưa có nhân vật","No heroes available"),464,424,928,56,22,Muted);
                 return;
             }
 
-            var view = Art(panel,null,Color.clear,464,192,928,viewportHeight);
+            var view = Art(panel,null,Color.clear,464,240,928,viewportHeight);
             view.raycastTarget = true;
             view.gameObject.AddComponent<RectMask2D>();
             var scroll = view.gameObject.AddComponent<ScrollRect>();
@@ -1722,16 +1840,21 @@ namespace CoastalSanctuary.Runtime
             var cards = new Button[count];
             for (int i=0;i<count;i++)
             {
-                int index = i;
-                string name = HeroName(i);
+                int index = matches[i];
+                var meta = State.Heroes[index];
+                string name = HeroName(index);
                 var bg = Art(content,card,White,12+i%columns*(tileWidth+gap),gap+i/columns*rowHeight,tileWidth,tileHeight);
                 Bind(bg,name,()=>Combat.SetActiveHeroModel(index));
                 cards[i] = bg.GetComponent<Button>();
-                cards[i].interactable = Combat.HeroModels[i];
-                var sprite = Icon(HeroPortraits,i);
-                if (sprite) Art(bg.transform,sprite,Color.white,8,8,128,128);
-                else Label(bg.transform,name.Substring(0,1),8,8,128,128,40,Gold);
-                Label(bg.transform,name,8,136,128,36,18,White);
+                cards[i].interactable = Combat.HeroModels[index];
+                Art(bg.transform,pill,meta.elementColor,12,4,120,3);
+                var sprite = Icon(HeroPortraits,index);
+                if (sprite) Art(bg.transform,sprite,Color.white,24,8,96,96).preserveAspect = true;
+                else Label(bg.transform,name.Substring(0,1),24,8,96,96,40,Gold);
+                Label(bg.transform,name,6,102,132,28,18,White).fontSizeMin = 15;
+                Stars(bg.transform,meta.rarity,meta.rarity,72,130,14,true);
+                int slot = State.GetSquadSlotOfHero(index);
+                if (slot >= 0) SquadKey(bg.transform,slot,8,10);
             }
 
             for (int i=0;i<count;i++)
@@ -1739,10 +1862,10 @@ namespace CoastalSanctuary.Runtime
                 cards[i].navigation = new Navigation
                 {
                     mode = Navigation.Mode.Explicit,
-                    selectOnLeft = i%columns==0 ? null : cards[i-1],
+                    selectOnLeft = i%columns==0 ? viewerEntry : cards[i-1],
                     selectOnRight = i%columns==columns-1 || i+1==count ? null : cards[i+1],
-                    selectOnUp = i<columns ? tabs[0] : cards[i-columns],
-                    selectOnDown = i+columns<count ? cards[i+columns] : null
+                    selectOnUp = i<columns ? filters[rosterFilter] : cards[i-columns],
+                    selectOnDown = i+columns<count ? cards[i+columns] : slots[Mathf.Min(i%columns,3)]
                 };
             }
 
@@ -1757,26 +1880,29 @@ namespace CoastalSanctuary.Runtime
             var mark = Box(content,0,0,tileWidth,tileHeight);
             if (UiCardFrame)
                 Art(mark,UiCardFrame,Color.white,0,0,tileWidth,tileHeight).pixelsPerUnitMultiplier = 4;
-            else Art(mark,null,KeyGold,8,136,128,3);
-            Art(mark,pill,Ink,16,104,112,32);
-            Label(mark,L("Đang dùng","Active"),16,104,112,32,17,KeyGold);
+            Art(mark,disc,ButtonGold,112,10,24,24);
+            Stroke(mark,118,22,122,26,2,Ink);
+            Stroke(mark,122,26,130,17,2,Ink);
             close.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnDown = tabs[0] };
+            for (int i=0;i<tabs.Length;i++)
+            {
+                tabs[i].navigation = new Navigation
+                {
+                    mode = Navigation.Mode.Explicit,
+                    selectOnLeft = i==0 ? viewerEntry : tabs[i-1],
+                    selectOnRight = i+1==tabs.Length ? null : tabs[i+1],
+                    selectOnUp = close,
+                    selectOnDown = filters[rosterFilter]
+                };
+            }
             refreshHero += () =>
             {
-                var active = cards[Mathf.Clamp(Combat.ActiveHeroIndex,0,count-1)];
+                int pos = matches.IndexOf(Combat.ActiveHeroIndex);
+                mark.gameObject.SetActive(pos>=0);
+                if (pos < 0) return;
+                var active = cards[pos];
                 mark.SetParent(active.transform,false);
                 revealHero(active.transform);
-                for (int i=0;i<tabs.Length;i++)
-                {
-                    tabs[i].navigation = new Navigation
-                    {
-                        mode = Navigation.Mode.Explicit,
-                        selectOnLeft = i==0 ? null : tabs[i-1],
-                        selectOnRight = i+1==tabs.Length ? null : tabs[i+1],
-                        selectOnUp = close,
-                        selectOnDown = active
-                    };
-                }
             };
         }
 
@@ -1811,36 +1937,244 @@ namespace CoastalSanctuary.Runtime
             unlock.GetComponent<Button>().interactable = cost>0;
         }
 
-        void Showcase()
+        string ArchetypeName(HeroArchetype type) => type switch
         {
-            var root = Card(48,128,384,624);
-            var stats = Stats(ProgressSlot);
-            var glow = Art(root,halo,Color.clear,8,0,368,304);
-            var title = Label(root,"",24,256,336,48,26,White,false,true);
-            ActivePortrait(root,96,40,192,title,true);
-            if (UiMinimapRing) Art(root,UiMinimapRing,White,64,8,256,256);
-            var element = Label(root,"",32,304,144,40,18,Ice);
+            HeroArchetype.Assassin => L("Thích Khách","Assassin"),
+            HeroArchetype.Brawler => L("Cận Chiến","Brawler"),
+            HeroArchetype.Arcane => L("Pháp Sư","Arcane"),
+            _ => L("Kiếm Sĩ","Swordmaster")
+        };
+
+        void HeroBadges(Transform parent,float x,float y,float w)
+        {
+            float size = (w-12)/3;
+            var element = Art(parent,pill,Ink,x,y,size,34);
+            var elementText = Label(element.transform,"",4,0,size-8,34,16,White);
+            var path = Art(parent,pill,Ink,x+size+6,y,size,34);
+            var pathText = Label(path.transform,"",4,0,size-8,34,16,White);
+            var role = Art(parent,pill,Tint(ButtonGold,.16f),x+2*(size+6),y,size,34);
+            var roleText = Label(role.transform,"",4,0,size-8,34,16,Gold);
+            elementText.fontSizeMin = pathText.fontSizeMin = roleText.fontSizeMin = 13;
             refreshHero += () =>
             {
                 var meta = State.GetActiveHero();
-                glow.color = Tint(meta.elementColor,.24f);
-                element.text = L(meta.elementVi,meta.elementEn);
+                element.color = Color.Lerp(Ink,meta.elementColor,.14f);
+                elementText.color = ElementInk(meta.elementColor);
+                elementText.text = L(meta.elementVi,meta.elementEn);
+                pathText.text = L(meta.pathVi,meta.pathEn);
+                roleText.text = ArchetypeName(meta.archetype);
             };
-            Stars(root,Rank(ProgressSlot),5,272,312,24);
-            void Stat(int row,string label,string value)
+        }
+
+        Button Showcase()
+        {
+            var root = Card(48,128,384,624);
+            var glow = Art(root,halo,Color.clear,32,0,320,240);
+            var title = Label(root,"",24,196,336,44,26,White,false,true);
+            ActivePortrait(root,116,36,152,title,true);
+            if (UiMinimapRing) Art(root,UiMinimapRing,White,92,12,200,200);
+            var four = Box(root,0,240,384,24);
+            var five = Box(root,0,240,384,24);
+            Stars(four,4,4,192,0,22,true);
+            Stars(five,5,5,192,0,22,true);
+            HeroBadges(root,20,276,344);
+            var values = new TMP_Text[6];
+            string[] labels = { "HP", "ATK", "DEF", "CRIT", "CDR", L("Hút máu","Lifesteal") };
+            for (int row=0;row<labels.Length;row++)
             {
-                const int lineHeight = 40;
-                int y=352+row*lineHeight;
+                int y=324+row*36;
                 Art(root,null,Hairline,32,y,320,1);
-                Label(root,label,32,y,208,lineHeight,18,Muted,true);
-                Label(root,value,248,y,104,lineHeight,18,White).alignment = TextAlignmentOptions.Right;
+                Label(root,labels[row],32,y,208,36,18,Muted,true);
+                values[row] = Label(root,"",248,y,104,36,18,White);
+                values[row].alignment = TextAlignmentOptions.Right;
             }
-            Stat(0,L("Sinh lực","Health"),stats.hp.ToString());
-            Stat(1,L("Tấn công","Attack"),stats.atk.ToString());
-            Stat(2,L("Phòng thủ","Defense"),stats.def.ToString());
-            Stat(3,L("Tỉ lệ bạo kích","Crit rate"),stats.critRate+"%");
-            Stat(4,L("Giảm hồi chiêu","Cooldown reduction"),$"{stats.cdr:0.#}%");
-            Stat(5,L("Hút máu","Lifesteal"),$"{stats.lifesteal:0.#}%");
+            refreshHero += () =>
+            {
+                var meta = State.GetActiveHero();
+                glow.color = Tint(meta.elementColor,.28f);
+                five.gameObject.SetActive(meta.rarity == 5);
+                four.gameObject.SetActive(meta.rarity == 4);
+                var stats = Stats(Combat.ActiveHeroIndex);
+                values[0].text = stats.hp.ToString();
+                values[1].text = stats.atk.ToString();
+                values[2].text = stats.def.ToString();
+                values[3].text = stats.critRate+"%";
+                values[4].text = $"{stats.cdr:0.#}%";
+                values[5].text = $"{stats.lifesteal:0.#}%";
+            };
+            return ButtonAt(root,L("Phòng Soi 3D","3D Viewer"),32,552,320,48,
+                ()=>Go(M.Showcase),true).GetComponent<Button>();
+        }
+
+        void CycleViewer(int step)
+        {
+            int count = State.Heroes.Length;
+            if (count < 2) return;
+            Combat.SetActiveHeroModel((Combat.ActiveHeroIndex+step+count)%count);
+            dirty = true;
+        }
+
+        void CycleButton(Transform parent,int direction,float x,float y)
+        {
+            var bg = Bind(Art(parent,disc,Tint(Gold,.12f),x,y,44,44),
+                direction < 0 ? L("Trước","Previous") : L("Sau","Next"),()=>CycleViewer(direction));
+            Stroke(bg.transform,22-4*direction,14,22+4*direction,22,2,Gold);
+            Stroke(bg.transform,22+4*direction,22,22-4*direction,30,2,Gold);
+        }
+
+        void ViewerChoice(Transform parent,string caption,float x,float y,float w,Func<bool> selected,Action click)
+        {
+            var button = Choice(parent,caption,x,y,w,40,()=>
+            {
+                click();
+                refreshViewer?.Invoke();
+            });
+            var label = button.GetComponentInChildren<TMP_Text>();
+            refreshViewer += () =>
+            {
+                bool active = selected();
+                button.color = active ? ButtonGold : new Color32(42,54,72,255);
+                label.color = active ? Ink : White;
+            };
+        }
+
+        void ViewerSwitch(Transform parent,string caption,float y,Func<bool> read,Action<bool> write)
+        {
+            var hit = Bind(Art(parent,null,Color.clear,20,y,300,48),caption,()=>
+            {
+                write(!read());
+                refreshViewer?.Invoke();
+            });
+            Label(hit.transform,caption,0,0,240,48,18,White,true);
+            var rail = Art(hit.transform,pill,Ink,252,11,48,26);
+            var knob = Art(rail.transform,disc,White,3,3,20,20);
+            refreshViewer += () =>
+            {
+                bool on = read();
+                rail.color = on ? ButtonGold : new Color32(86,102,124,255);
+                knob.color = on ? Ink : White;
+                knob.rectTransform.anchoredPosition = new Vector2(on ? 25 : 3,-3);
+            };
+        }
+
+        void ViewerDrawer()
+        {
+            var drawer = Art(page,glass,Color.white,width-372,92,340,700);
+            drawer.raycastTarget = true;
+            var root = drawer.transform;
+            CycleButton(root,-1,20,16);
+            CycleButton(root,1,276,16);
+            Label(root,ActiveHeroName(),68,10,204,32,21,White,false,true);
+            Label(root,$"{Combat.ActiveHeroIndex+1} / {State.Heroes.Length}",68,40,204,24,16,Gold);
+            Art(root,null,Hairline,20,76,300,1);
+            Label(root,L("Góc nhìn","Camera Framing"),20,86,300,36,19,Gold,true,true);
+            string[] frames = { L("Toàn thân","Full body"), L("Nửa người","Half body"), L("Cận mặt","Close-up") };
+            for (int i=0;i<frames.Length;i++)
+            {
+                int preset = i;
+                ViewerChoice(root,frames[i],20+102*i,132,96,()=>viewerZoomPreset==preset,()=>
+                {
+                    viewerZoomPreset = preset;
+                    CameraRig.SetShowcaseZoom(preset);
+                });
+            }
+            ButtonAt(root,L("Đặt lại góc nhìn","Reset view"),20,184,300,44,()=>
+            {
+                viewerZoomPreset = 0;
+                CameraRig.ResetShowcaseView();
+                refreshViewer?.Invoke();
+            });
+            Art(root,null,Hairline,20,244,300,1);
+            ViewerSwitch(root,L("Dáng đứng chờ gốc","Native standby"),256,
+                ()=>Combat.ShowcaseStandbyEnabled,Combat.SetShowcaseStandby);
+            ViewerSwitch(root,L("Tạm dừng động tác","Pause motion"),304,
+                ()=>Combat.ShowcasePaused,Combat.SetShowcasePaused);
+            ViewerSwitch(root,L("Tự xoay 360°","Auto-rotate 360°"),352,
+                ()=>CameraRig.ShowcaseAutoRotate,on=>CameraRig.ShowcaseAutoRotate=on);
+            ViewerSwitch(root,L("Kéo dịch góc nhìn","Pan camera"),400,
+                ()=>CameraRig.ShowcasePanEnabled,on=>CameraRig.ShowcasePanEnabled=on);
+            Art(root,null,Hairline,20,460,300,1);
+            Label(root,L("Tốc độ động tác","Playback speed"),20,474,220,36,19,Gold,true,true);
+            var speed = Label(root,"",244,474,76,36,18,White);
+            speed.alignment = TextAlignmentOptions.Right;
+            void SpeedLabel(float value) => speed.SetText("{0:1}×",value);
+            SpeedLabel(Combat.ShowcasePlaybackSpeed);
+            SliderAt(32,510,276,Combat.ShowcasePlaybackSpeed,v=>
+            {
+                Combat.SetShowcasePlaybackSpeed(v);
+                SpeedLabel(Combat.ShowcasePlaybackSpeed);
+            },.1f,2f,root);
+            Art(root,null,Hairline,20,576,300,1);
+            Label(root,L("Màu nền Studio","Studio backdrop"),20,590,300,36,19,Gold,true,true);
+            void Backdrop(int id)
+            {
+                viewerBackdrop = id;
+                CameraRig.SetShowcaseBackdrop(id);
+            }
+            ViewerChoice(root,L("Thánh Địa","Sanctuary"),20,636,94,()=>viewerBackdrop==0,()=>Backdrop(0));
+            for (int i=1;i<=5;i++)
+            {
+                int index = i;
+                var hit = Bind(Art(root,disc,Ink,120+40*(i-1),636,40,40),L("Nền ","Backdrop ")+i,()=>
+                {
+                    Backdrop(index);
+                    refreshViewer?.Invoke();
+                });
+                Art(hit.transform,disc,GenshinCameraRig.ShowcaseBackdropColor(index),5,5,30,30);
+                var outline = Art(hit.transform,ring,Hairline,1,1,38,38);
+                refreshViewer += ()=>outline.color = viewerBackdrop==index ? ButtonGold : Muted;
+            }
+        }
+
+        void ModelViewer()
+        {
+            if (viewerPhotoMode)
+            {
+                var show = ButtonAt(page,L("Hiện Giao Diện","Show UI"),width-212,28,180,48,
+                    ()=>{viewerPhotoMode=false; dirty=true;});
+                show.color = Tint(White,.76f);
+                return;
+            }
+
+            var meta = State.GetActiveHero();
+            var identity = Art(page,glass,Color.white,32,28,576,128);
+            identity.raycastTarget = true;
+            var root = identity.transform;
+            var exit = Bind(Art(root,pill,Tint(Gold,.13f),16,16,136,44),L("Quay Lại","Back"),()=>Go(showcaseReturn));
+            Stroke(exit.transform,14,22,32,22,2,Gold);
+            Stroke(exit.transform,14,22,22,14,2,Gold);
+            Stroke(exit.transform,14,22,22,30,2,Gold);
+            Label(exit.transform,exit.name,36,0,92,44,18,White);
+            Label(root,ActiveHeroName(),168,10,208,54,28,White,true,true);
+            Stars(root,meta.rarity,meta.rarity,432,28,19,true);
+            var version = Art(root,pill,Tint(Gold,.13f),504,22,56,32);
+            Label(version.transform,meta.version,0,0,56,32,16,Gold);
+            HeroBadges(root,16,76,424);
+            CycleButton(root,-1,460,70);
+            CycleButton(root,1,516,70);
+
+            ButtonAt(page,L("Ẩn Giao Diện","Hide UI"),width-404,28,176,48,()=>
+                { viewerPhotoMode=true; dirty=true; });
+            if (CameraRig)
+            {
+                viewerBackdrop = CameraRig.ShowcaseBackdropIndex;
+                ButtonAt(page,L("Bảng Điều Khiển","Controls"),width-216,28,184,48,()=>
+                    { viewerDrawerOpen=!viewerDrawerOpen; dirty=true; },viewerDrawerOpen);
+            }
+
+            refreshViewer = ()=>viewerAction = Combat.ShowcaseAction;
+            if (viewerDrawerOpen && CameraRig) ViewerDrawer();
+            var bar = Art(page,glass,Color.white,(width-1128)/2,height-84,1128,56);
+            bar.raycastTarget = true;
+            string[] actions = L("Đứng chờ|Đi bộ|Chạy|Đánh 1|Đánh 2|Đánh 3|Chiêu Q|Chiêu X|Chiêu E|Chiêu R",
+                "Standby|Walk|Run|Attack 1|Attack 2|Attack 3|Skill Q|Skill X|Skill E|Skill R").Split('|');
+            for (int i=0;i<ViewerActions.Length;i++)
+            {
+                string action = ViewerActions[i];
+                ViewerChoice(bar.transform,actions[i],8+112*i,8,104,()=>viewerAction==action,
+                    ()=>Combat.PreviewShowcaseAction(action));
+            }
+            refreshViewer();
         }
 
         void ItemSlot(int i,string name)
@@ -1855,12 +2189,15 @@ namespace CoastalSanctuary.Runtime
             var tile = Card(464+i%2*472,208+i/2*stride,456,stride-8);
             Sprite sprite = tab==0 ? Icon(SkillIcons,i+1) : Icon(tab==1 ? EquipmentIcons : RuneIcons,i);
             if (tab==1 && i==0) name = L("Tinh Kiếm","Starblade");
-            ShowcaseIcon(tile,sprite,rarity,16,tab==0 ? 20 : 32,112);
+            var meta = State.GetActiveHero();
+            ShowcaseIcon(tile,sprite,tab==0 ? meta.elementColor : rarity,16,tab==0 ? 20 : 32,112);
             Art(tile,jewel,Ink,96,24,32,40);
             Art(tile,star,rarity,102,34,20,20);
             string bonus;
             if (tab==0)
             {
+                if (meta.skillNamesVi?.Length > i && meta.skillNamesEn?.Length > i)
+                    name = L(meta.skillNamesVi[i],meta.skillNamesEn[i]);
                 name = Keys[i+1]+"   "+name;
                 bonus = L("Hệ số ","Multiplier ")+Mathf.RoundToInt(State.GetHeroSkillMultiplier(ProgressSlot,i)*100)+"%";
             }
@@ -1901,9 +2238,9 @@ namespace CoastalSanctuary.Runtime
             else Toast(L("Thiếu tài nguyên","Insufficient resources"));
         }
 
-        void SliderAt(float x,float y,float w,float value,Action<float> change,float min=0f,float max=1f)
+        void SliderAt(float x,float y,float w,float value,Action<float> change,float min=0f,float max=1f,Transform parent=null)
         {
-            var root = Box(panel,x,y,w,56);
+            var root = Box(parent ? parent : panel,x,y,w,56);
             var track = Art(root,null,Color.clear,0,0,w,56);
             track.raycastTarget = true;
             Art(root,pill,Ink,0,24,w,8);

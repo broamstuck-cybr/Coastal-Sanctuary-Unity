@@ -121,7 +121,7 @@ namespace CoastalSanctuary.Runtime
             boss = FindFirstObjectByType<CampaignBossDirector>();
             weather = FindFirstObjectByType<SanctuaryWeatherManager>();
             cam = Camera.main;
-            if (!combat || !ui || !ui.isActiveAndEnabled || !boss || !weather || !cam ||
+            if (!combat || !combat.CameraRig || !ui || !ui.isActiveAndEnabled || !boss || !weather || !cam ||
                 !ui.MinimapMapTexture || !ui.HeadingTmpFont || !ui.BodyTmpFont)
                 throw new InvalidOperationException("Incomplete scene or HUD assets.");
 
@@ -293,7 +293,26 @@ namespace CoastalSanctuary.Runtime
             });
             Add("08-playmode-equipment-runes-ui.png", 10, () => ui.OpenModalForPreview("equipment"));
             Add("08b-v26-roster-selector-ui.png", 10, () => ui.OpenModalForPreview("roster"));
-            Add("11-playmode-shop-forge-ui.png", 10, () => ui.OpenModalForPreview("shop"));
+            Add("08c-v27-model-viewer-3d.png", 24, () =>
+            {
+                ui.ShowScreenForCapture("Showcase", 0);
+                combat.CameraRig.enabled = true;
+                combat.CameraRig.ResetShowcaseView();
+                combat.PreviewShowcaseAction("Standby");
+            });
+            Add("08d-v27-model-viewer-action.png", 14, () =>
+            {
+                ui.ShowScreenForCapture("Showcase", 1);
+                combat.CameraRig.ResetShowcaseView();
+                combat.PreviewShowcaseAction("SkillQ");
+            });
+            Add("11-playmode-shop-forge-ui.png", 10, () =>
+            {
+                combat.CameraRig.enabled = false;
+                ui.OpenModalForPreview("shop");
+                SelectHero(0);
+                FrameHud();
+            });
             Add("12-playmode-world-map-ui.png", 10, () => ui.OpenModalForPreview("map"));
             Add("13-playmode-settings-ui.png", 10, () => ui.OpenModalForPreview("settings"));
 
@@ -335,8 +354,16 @@ namespace CoastalSanctuary.Runtime
                     Cast(1);
                 }
             });
+            Add("18b-v27-acheron-lightning-vfx.png", 8, () =>
+            {
+                SelectHero(1);
+                StageFight(5.3f);
+                FrameFight(5.05f, -.65f, 1.72f, 1.08f, 43f);
+                Cast(1);
+            });
             Add("19-v23-aegis-starfall-vfx.png", 33, () =>
             {
+                SelectHero(0);
                 StageFight(5.9f);
                 FrameFight(6.65f, -1.8f, 3.55f, 1.65f, 50f);
                 Cast(3);

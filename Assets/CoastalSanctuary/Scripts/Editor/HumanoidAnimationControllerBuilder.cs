@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -20,20 +18,19 @@ namespace CoastalSanctuary.Editor
         [MenuItem("Tools/Coastal Sanctuary/Rebuild Humanoid Controller")]
         public static void Rebuild() => BuildOrLoad();
 
-        public static RuntimeAnimatorController BuildOrLoad()
-        {
-            var clips = new Dictionary<string, AnimationClip>();
-            if (File.Exists(FbxPath))
-            {
-                ConfigureImporter();
-                clips = LoadClips(FbxPath);
-            }
+        public static RuntimeAnimatorController BuildOrLoad() => BuildWithClips(out _, out _);
 
-            Dictionary<string, AnimationClip> fallback = null;
+        internal static RuntimeAnimatorController BuildWithClips(out Dictionary<string, AnimationClip> genshin,
+            out Dictionary<string, AnimationClip> quaternius)
+        {
+            var clips = HsrAnimationBaker.LoadClips(FbxPath);
+            var fallback = HsrAnimationBaker.LoadClips(FallbackPath);
+            genshin = clips;
+            quaternius = fallback;
+
             AnimationClip Resolve(string name, string backup)
             {
                 if (clips.TryGetValue(name, out var clip)) return clip;
-                fallback ??= LoadClips(FallbackPath);
                 if (!fallback.TryGetValue(backup, out clip))
                     throw new InvalidOperationException($"Missing Humanoid clips {name} and {backup}.");
                 Debug.LogWarning($"[HumanoidAnim] Missing {name}, using Quaternius {backup}.");
@@ -78,17 +75,23 @@ namespace CoastalSanctuary.Editor
             tree.AddChild(walk, 0.5f);
             tree.AddChild(sprint, 1.0f);
 
-            AnimatorState AddState(string name, Motion motion, Vector3 pos)
+            AnimatorState AddState(string name, Motion motion, Vector3 pos, bool ikOnFeet = true)
             {
                 var state = sm.AddState(name, pos);
                 state.motion = motion;
-                state.iKOnFeet = true;
+                // WHY: Baked HSR Standby clips contain muscle curves without Foot IK goal tracks; Foot IK folds knees up.
+                state.iKOnFeet = ikOnFeet;
                 state.writeDefaultValues = false;
                 return state;
             }
 
-            var locomotion = AddState("Locomotion", tree, new Vector3(300f, 40f));
+            var locomotion = AddState("Locomotion", tree, new Vector3(300f, 40f), ikOnFeet: false);
             sm.defaultState = locomotion;
+            // WHY: Overrides replace every occurrence of a clip, so the viewer needs an independent idle key.
+            var neutral = UnityEngine.Object.Instantiate(idle);
+            neutral.name = "NeutralIdle";
+            AssetDatabase.AddObjectToAsset(neutral, controller);
+            AddState(neutral.name, neutral, new Vector3(540f, 40f));
             var sitState = AddState("Sit", sit, new Vector3(40f, 180f));
             Connect(locomotion, sitState, "Sit", AnimatorConditionMode.If);
             Connect(sitState, locomotion, "Sit", AnimatorConditionMode.IfNot);
@@ -152,55 +155,50 @@ namespace CoastalSanctuary.Editor
             controller.parameters = Array.Empty<AnimatorControllerParameter>();
             controller.layers = Array.Empty<AnimatorControllerLayer>();
             foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(ControllerPath))
-                if (asset is AnimatorStateMachine or AnimatorState or AnimatorStateTransition or BlendTree)
+                if (asset is AnimatorStateMachine or AnimatorState or AnimatorStateTransition or BlendTree
+                    || asset is AnimationClip { name: "NeutralIdle" })
                     UnityEngine.Object.DestroyImmediate(asset, true);
             controller.AddLayer("Base Layer");
             return controller;
         }
 
-        static Dictionary<string, AnimationClip> LoadClips(string path)
+        internal static string ClipName(string name) => name.Substring(name.LastIndexOf('|') + 1);
+
+        internal static void ConfigureImporter(string path)
         {
-            var assets = AssetDatabase.LoadAllAssetsAtPath(path);
-            var avatar = assets.OfType<Avatar>().FirstOrDefault();
-            if (!avatar || !avatar.isValid || !avatar.isHuman)
-                throw new InvalidOperationException($"No valid Humanoid avatar at {path}.");
-
-            var clips = assets.OfType<AnimationClip>()
-                .Where(c => c.humanMotion && c.length > 0f && !c.name.StartsWith("__preview__", StringComparison.Ordinal))
-                .ToDictionary(c => ClipName(c.name));
-            Debug.Log($"[HumanoidAnim] Valid Humanoid avatar {avatar.name}, {clips.Count} clips: {string.Join(", ", clips.Keys)}");
-            return clips;
-        }
-
-        static string ClipName(string name) => name.Substring(name.LastIndexOf('|') + 1);
-
-        static void ConfigureImporter()
-        {
-            AssetDatabase.ImportAsset(FbxPath, ImportAssetOptions.ForceSynchronousImport);
-            var importer = AssetImporter.GetAtPath(FbxPath) as ModelImporter;
-            if (!importer) throw new InvalidOperationException($"Cannot import {FbxPath}.");
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var importer = AssetImporter.GetAtPath(path) as ModelImporter;
+            if (!importer) throw new InvalidOperationException($"Cannot import {path}.");
 
             if (importer.animationType != ModelImporterAnimationType.Human
                 || importer.avatarSetup != ModelImporterAvatarSetup.CreateFromThisModel
                 || !importer.importAnimation || !importer.autoGenerateAvatarMappingIfUnspecified
                 || importer.materialImportMode != ModelImporterMaterialImportMode.None
-                || importer.animationCompression != ModelImporterAnimationCompression.Off)
+                || (path == FbxPath && importer.animationCompression != ModelImporterAnimationCompression.Off))
             {
                 importer.animationType = ModelImporterAnimationType.Human;
                 importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
                 importer.importAnimation = true;
                 importer.materialImportMode = ModelImporterMaterialImportMode.None;
                 importer.autoGenerateAvatarMappingIfUnspecified = true;
-                importer.animationCompression = ModelImporterAnimationCompression.Off;
+                if (path == FbxPath) importer.animationCompression = ModelImporterAnimationCompression.Off;
                 importer.SaveAndReimport();
-                importer = (ModelImporter)AssetImporter.GetAtPath(FbxPath);
+                importer = (ModelImporter)AssetImporter.GetAtPath(path);
             }
 
-            var clips = importer.defaultClipAnimations;
+            var clips = importer.clipAnimations;
+            bool changed = clips.Length == 0;
+            if (changed) clips = importer.defaultClipAnimations;
             foreach (var clip in clips)
             {
-                clip.name = ClipName(clip.name);
-                clip.loopTime = clip.name.EndsWith("_Loop", StringComparison.Ordinal);
+                string name = ClipName(clip.name);
+                bool loop = name.EndsWith("_Loop", StringComparison.Ordinal) || name == "Sword_Idle";
+                if (clip.name == name && clip.loopTime == loop && clip.lockRootRotation
+                    && clip.lockRootHeightY && clip.lockRootPositionXZ && clip.keepOriginalOrientation
+                    && clip.keepOriginalPositionY && clip.keepOriginalPositionXZ) continue;
+                changed = true;
+                clip.name = name;
+                clip.loopTime = loop;
                 clip.lockRootRotation = true;
                 clip.lockRootHeightY = true;
                 clip.lockRootPositionXZ = true;
@@ -208,6 +206,7 @@ namespace CoastalSanctuary.Editor
                 clip.keepOriginalPositionY = true;
                 clip.keepOriginalPositionXZ = true;
             }
+            if (!changed) return;
             importer.clipAnimations = clips;
             importer.SaveAndReimport();
         }
